@@ -48,9 +48,17 @@ export async function download(url, limit = 5 * 1024 * 1024) {
 
 // Deliberately independent of the desktop client's proxy and cache. URLs and
 // remote error text never enter logs or public responses.
-export function downloadIndependent(url,redirects=0,agent=false){return new Promise((resolve,reject)=>{
+export const webshareListURL='https://proxy.webshare.io/api/v2/proxy/list/?mode=direct';
+export function downloadIndependent(url,redirects=0,agent=false,webshareToken){return new Promise((resolve,reject)=>{
  const u=checkedURL(String(url));let done=false;
- const req=https.get(u,{agent,headers:{'User-Agent':'clash-verge/v2.4.2','Accept-Encoding':'identity'}},res=>{
+ const headers={'User-Agent':'clash-verge/v2.4.2','Accept-Encoding':'identity'};
+ if(webshareToken!==undefined){
+  if(u.origin+u.pathname!==webshareListURL.split('?')[0]||typeof webshareToken!=='string'||!/^[a-zA-Z0-9_-]{20,128}$/.test(webshareToken))throw Error('SUBSCRIPTION_WEBSHARE_AUTH');
+  headers.Authorization='Token '+webshareToken;
+  headers.Accept='application/json';
+ }
+ const req=https.get(u,{agent,headers,...webshareToken!==undefined?{rejectUnauthorized:true}:{}},res=>{
+  if(webshareToken!==undefined&&res.statusCode>=300&&res.statusCode<500){res.resume();return finish(Object.assign(Error('SUBSCRIPTION_WEBSHARE_HTTP'),{statusCode:res.statusCode}));}
   if([301,302,303,307,308].includes(res.statusCode)&&res.headers.location){res.resume();if(redirects>=3)return finish(Error('DOWNLOAD_REDIRECT'));let next;try{next=checkedURL(new URL(res.headers.location,u).href);}catch{return finish(Error('DOWNLOAD_REDIRECT'));}downloadIndependent(next,redirects+1,agent).then(b=>finish(null,b),e=>finish(e));return;}
   if(res.statusCode!==200){res.resume();return finish(Object.assign(Error('DOWNLOAD_HTTP'),{statusCode:res.statusCode}));}
   if(Number(res.headers['content-length'])>5*1024*1024){req.destroy();return finish(Error('DOWNLOAD_SIZE'));}

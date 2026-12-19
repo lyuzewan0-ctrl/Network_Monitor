@@ -11,6 +11,16 @@
 
 前置和后置均可使用 Clash YAML/JSON，支持 `proxies`、`payload` 和 inline 或 HTTPS 的 `proxy-providers`。后置也兼容原 Webshare 列表，每行 `IPv4:端口:用户名:密码`。同一份列表内不要混用两种格式。完整规则模板从前置来源另行捕获，也可在导出页导入。
 
+## Webshare API 后置
+
+可用 [Webshare 代理列表 API](https://apidocs.webshare.io/proxy-list/list/) 替换失效的下载链接。仅支持默认套餐的直连 IPv4 列表，沿用原来的 SOCKS5 连接方式，关闭 UDP。使用前请确认套餐支持 SOCKS5。住宅网关的 backbone 模式不在此范围内。
+
+1. 在运行账户下，从项目根目录执行 `node mihomo-kuma/webshare-key.mjs`，在隐藏提示符输入密钥。工具直连检查列表，在确认后将密钥绑定到唯一的后置来源，保存到 `mihomo-kuma/runtime/webshare-api.dpapi`。轮换时使用相同命令。不要把密钥写入命令行、订阅链接或配置文件。
+2. 在订阅管理中把该后置链接设为 `https://proxy.webshare.io/api/v2/proxy/list/?mode=direct`，保存后立即更新。已显示“Webshare API · 默认套餐”时只需立即更新。换回其他 HTTPS 订阅地址即可停止使用 API 密钥。
+3. 核对节点数、最近变更和固定成员。保留该来源的更新周期。API 的 `valid` 标记仅代表平台侧状态，实际可用性由链式监控验证。
+
+密钥仅通过 HTTPS 请求头发给官方列表接口，拒绝重定向。每页最多 100 条，合计最多 10000 条、5 MiB。仅导入 `valid: true` 的记录。分页不完整、重复 IP、无有效节点或认证失败时保留上次快照。401 或 403 时请检查密钥和套餐权限，429 时请等待限流解除。恢复备份时保留密文的访问权限，确保仅运行账户和 SYSTEM 可读。
+
 ## 更新与校验
 
 `mihomo-subscriptions` 负责更新，默认控制端口为本机 3013。每个来源有独立更新锁。修改设置后，仍在下载的旧请求不能覆盖新设置。来源快照与合并后的链式配置都按当前探测内核校验，两个发布目标另行按对应内核校验。探测内核在校验途中切换时，本次更新报告 `SUBSCRIPTION_PROBE_CHANGED`，保留上次快照并等待重试。文件内容相同时不重写。
@@ -40,5 +50,5 @@
 在项目根目录运行以下隔离测试。测试仅使用合成来源、临时数据库和回环服务。安装两个已验证的 Windows 内核及 Git OpenSSL 后可覆盖 HTTPS 重定向、失败重试、双内核配置校验与代理下载后备。
 
 ```powershell
-node --test mihomo-kuma/test/subscriptions.test.mjs mihomo-kuma/test/subscription-clients.test.mjs
+node --test mihomo-kuma/test/subscriptions.test.mjs mihomo-kuma/test/subscription-clients.test.mjs mihomo-kuma/test/webshare-api.test.mjs
 ```

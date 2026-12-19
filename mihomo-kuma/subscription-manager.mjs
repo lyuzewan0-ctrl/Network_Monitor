@@ -10,6 +10,7 @@ import {configHash,isolatedConfig} from './source-catalog.mjs';
 import {SourceVault,vaultName} from './source-vault.mjs';
 import {atomicWrite,readOptional} from '../shared/files.mjs';
 import {parseSubscription} from '../shared/subscriptions.mjs';
+import {usesWebshareAPI,readWebshareKey,webshareRecords} from './webshare-api.mjs';
 import {readProbeKernel} from './probe-choice.mjs';
 import {secureDirectory} from './export-files.mjs';
 import {adaptExport,validateExport} from './export-validation.mjs';
@@ -45,11 +46,12 @@ async function newLibrary(root,now){
 
 // Webshare lists are strict IPv4:port:user:password records. All other
 // backends use the same safe Clash YAML/JSON and provider parser as fronts.
+function resolveWebshare(records,fetch){
+ const proxies=records.map(p=>({name:'Webshare '+configHash([p.server,p.port,p.username]).slice(0,10),type:'socks5',...p,udp:false}));
+ return resolveDocument(Buffer.from(JSON.stringify({proxies})),fetch);
+}
 async function resolveSource(kind,raw,fetch){
- if(kind==='back'&&/^\s*\d+\.\d+\.\d+\.\d+:/.test(raw.toString())){
-  const proxies=parseSubscription(raw).map(p=>({name:'Webshare '+configHash([p.server,p.port,p.username]).slice(0,10),type:'socks5',...p,udp:false}));
-  return resolveDocument(Buffer.from(JSON.stringify({proxies})),fetch);
- }
+ if(kind==='back'&&/^\s*\d+\.\d+\.\d+\.\d+:/.test(raw.toString()))return resolveWebshare(parseSubscription(raw),fetch);
  return resolveDocument(raw,fetch);
 }
 // Compare exactly what the HTTPS client requests. Fragments are never sent.
@@ -58,7 +60,7 @@ function requestURL(value){
  try{const u=checkedURL(value);u.hash='';return u.href;}
  catch{return null;} // A malformed legacy value can still be replaced.
 }
-export const publicSources=data=>({version:2,revision:data.revision,exportAt:data.exportAt??null,sources:Object.values(data.sources??{}).map(s=>({id:s.id,slug:s.slug,name:s.name,kind:s.kind,enabled:s.enabled,intervalMinutes:s.intervalMs/60000,configured:!!s.url,pendingURL:!!s.pendingURL,urlMasked:s.url?'已保存 · ••••••••':'待配置',status:s.status??(s.url?'待刷新':'待配置'),lastAttemptAt:s.lastAttemptAt??null,lastSuccessAt:s.lastSuccessAt??null,nextAt:s.enabled&&s.url?s.nextAt:null,count:s.nodes?.length??0,stats:s.stats??null,error:s.error??null,refreshing:!!s.refreshing,snapshotAt:s.snapshotAt??null,templateError:s.templateError??null}))});
+export const publicSources=data=>({version:2,revision:data.revision,exportAt:data.exportAt??null,sources:Object.values(data.sources??{}).map(s=>({id:s.id,slug:s.slug,name:s.name,kind:s.kind,enabled:s.enabled,intervalMinutes:s.intervalMs/60000,configured:!!s.url,pendingURL:!!s.pendingURL,urlMasked:usesWebshareAPI(s)?'Webshare API · 默认套餐':s.url?'已保存 · ••••••••':'待配置',status:s.status??(s.url?'待刷新':'待配置'),lastAttemptAt:s.lastAttemptAt??null,lastSuccessAt:s.lastSuccessAt??null,nextAt:s.enabled&&s.url?s.nextAt:null,count:s.nodes?.length??0,stats:s.stats??null,error:s.error??null,refreshing:!!s.refreshing,snapshotAt:s.snapshotAt??null,templateError:s.templateError??null}))});
 export class SubscriptionManager{
  constructor(root,{vault=libraryVault(root),fetch,validate,clock=Date.now,retryDelay=1000,allowProxyFallback=false,onTemplate=null,
   start=startInstance,direct=downloadIndependent,readKernel=()=>readProbeKernel(root)}={}){
@@ -69,8 +71,8 @@ export class SubscriptionManager{
    await validateExport(adaptExport(doc,target).config,root,{target});
   });
  }
- async download(url){
-  try{const b=await this.direct(url);if(/<!doctype\s+html|<html[\s>]/i.test(b.subarray(0,2048).toString()))throw Error('DOWNLOAD_UNEXPECTED_CONTENT');return b;}catch(e){if(!this.allowProxyFallback||!/^DOWNLOAD_(NETWORK|TIMEOUT|HTTP|UNEXPECTED_CONTENT)$/.test(e.message))throw e;}
+ async download(url,webshareToken){
+  try{const b=await this.direct(url,0,false,webshareToken);if(/<!doctype\s+html|<html[\s>]/i.test(b.subarray(0,2048).toString()))throw Error('DOWNLOAD_UNEXPECTED_CONTENT');return b;}catch(e){if(!this.allowProxyFallback||!/^DOWNLOAD_(NETWORK|TIMEOUT|HTTP|UNEXPECTED_CONTENT)$/.test(e.message))throw e;}
   // Bootstrap through one already-observed node in our own isolated kernel.
   // This is a downloader, with no URLTest, health-check or sampling loop.
   const kernel=await this.readKernel();
@@ -79,7 +81,7 @@ export class SubscriptionManager{
   router.users++;
   try{const core=await router.core;
    const credentials=Buffer.from(core.authorization.slice(6),'base64').toString();
-   agent=new HttpsProxyAgent('http://'+credentials+'@127.0.0.1:'+core.port);return await this.direct(url,0,agent);
+   agent=new HttpsProxyAgent('http://'+credentials+'@127.0.0.1:'+core.port);return await this.direct(url,0,agent,webshareToken);
   }finally{agent?.destroy();if(--router.users===0&&this.routers.get(kernel)===router){this.routers.delete(kernel);await (await router.core.catch(()=>null))?.close();}}
  }
  async openRouter(kernel){
@@ -156,10 +158,18 @@ export class SubscriptionManager{
   const revision=initial.settingsRevision??0,at=this.clock();await this.commit(d=>{Object.assign(d.sources[id],{lastAttemptAt:at,refreshing:true,status:'更新中'});});
   try{
    let doc,error,fullTemplate;
+   const key=usesWebshareAPI(initial)?await readWebshareKey(this.root,id):null;
    for(let attempt=0;attempt<3;attempt++){
-    try{const raw=await this.fetch(checkedURL(initial.url));
-     fullTemplate=initial.kind==='front'?parseDocument(raw):null;
-     doc=await resolveSource(initial.kind,raw,this.fetch);error=null;break;
+    try{
+     if(key){
+      const records=await webshareRecords(key,(url,token)=>this.download(url,token));
+      doc=await resolveWebshare(records,this.fetch);
+     }else{
+      const raw=await this.fetch(checkedURL(initial.url));
+      fullTemplate=initial.kind==='front'?parseDocument(raw):null;
+      doc=await resolveSource(initial.kind,raw,this.fetch);
+     }
+     error=null;break;
     }catch(e){error=e;if(!/^DOWNLOAD_/.test(e.message)||attempt===2)break;await sleep(this.retryDelay*2**attempt);}
    }if(error)throw error;
    doc.proxies=doc.proxies.map(p=>({p,sort:signature(p)+p.name})).sort((a,b)=>a.sort.localeCompare(b.sort)).map(r=>r.p);
@@ -194,7 +204,7 @@ export class SubscriptionManager{
    const s=d.sources[id];s.refreshing=false;if((s.settingsRevision??0)!==revision)return;
    s.error=/^(DOWNLOAD_|SUBSCRIPTION_|PROVIDER_|NODE_|CORE_|MIHOMO_|EXPORT_|CONCORD_|PROBE_)[A-Z0-9_]+$/.test(e.message)?e.message:'SUBSCRIPTION_VALIDATION_FAILED';
    s.status=s.error==='SUBSCRIPTION_FILE_WRITE_FAILED'?'已验证 · 全量文件写入失败':s.nodes?.length?'更新失败 · 保留快照':'更新失败';
-   if(s.error==='DOWNLOAD_HTTP'&&Number.isInteger(e.statusCode)&&e.statusCode>=100&&e.statusCode<=599)s.status+=' · HTTP '+e.statusCode;
+   if(['DOWNLOAD_HTTP','SUBSCRIPTION_WEBSHARE_HTTP'].includes(s.error)&&Number.isInteger(e.statusCode)&&e.statusCode>=100&&e.statusCode<=599)s.status+=' · HTTP '+e.statusCode;
    s.nextAt=this.clock()+Math.min(s.intervalMs,300000);
   });}
  }

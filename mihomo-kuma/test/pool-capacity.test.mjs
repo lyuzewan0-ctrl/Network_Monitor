@@ -61,16 +61,16 @@ test('ordinary validates bounds and saving/preview never change membership or hi
  assert.equal(await f.r.finishRound({now:f.now}),false);assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);
  assert.deepEqual(f.r.expectedAdmission(f.r.state(),f.now).incoming,[]);
 });
-test('ordinary growth past 45 respects the five admissions shared by both reconciliations',async t=>{
+test('ordinary growth fills every available vacancy once, preserving active observations',async t=>{
  const f=await ordinary(t),live={profile:'p',multiSource:true,nodes:f.nodes};
  const original=f.r.state().profiles.p.active;
  assert.equal(f.r.capacityPreview(120).target,120);
  f.r.configure({capacity:90});
- for(const expected of [50,55]){
+ for(let round=0;round<2;round++){
   f.time(f.now+60000);f.r.beginRound(f.now);
   for(let i=0;i<2;i++){f.r.sync(live);await f.r.apply();}
   const active=f.r.state().profiles.p.active;
-  assert.equal(Object.keys(active).length,expected);
+  assert.equal(Object.keys(active).length,55);
   for(const [key,value] of Object.entries(original))assert.deepEqual(active[key],value);
  }
  assert.equal(new Rotation(f.store).report().capacity,90);

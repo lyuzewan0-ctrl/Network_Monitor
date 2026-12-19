@@ -63,9 +63,9 @@ test('exchange preview joins node proof and labels conditional time, preserving 
  r.enabled=false;assert.equal(exchangeRows(r,'incoming')[0].预计时间,'轮换已暂停');assert.equal(textValue('ratio',.9),'90.0%');assert.equal(textValue('periodMs',60000),'1.0 分钟');
 });
 
-test('pending and failed expected entrants remain visible with an explicit wait reason',()=>{
+test('pending and failed exits do not imply an admission hold',()=>{
  const r={enabled:true,nextDue:1700000000000,active:[],queue:[{key:'a',name:'甲',admissionVerified:false,admissionChecked:true,lookup:{error:'query_failed'}},{key:'b',name:'乙',admissionVerified:false}],preview:{incoming:[{key:'a'},{key:'b'}]}};
- const rows=exchangeRows(r,'incoming');assert.equal(rows.length,2);assert.match(rows[0].普通节点核验,/已完成尝试.*核验失败.*满足入场/);assert.match(rows[1].普通节点核验,/待执行核验.*保留位置/);assert.match(textValue('reason','verification_pending'),/预计轮入等待核验/);
+ const rows=exchangeRows(r,'incoming');assert.equal(rows.length,2);assert.match(rows[0].普通节点核验,/核验失败.*不影响监控/);assert.match(rows[1].普通节点核验,/尚无有效核验结果/);
 });
 
 test('everyday toolbar contains only source and region filters, no verification or manual controls',()=>{
@@ -75,7 +75,7 @@ test('everyday toolbar contains only source and region filters, no verification 
 });
 
 test('automatic preparation distinguishes scheduled, running, cache and timed retry in expected entry rows',()=>{
- assert.equal(preparationText({preparation:'scheduled'}),'已纳入自动核验');
+ assert.equal(preparationText({preparation:'scheduled'}),'手动核验已排队');
  assert.equal(preparationText({preparation:'running'}),'正在核验');
  assert.equal(preparationText({preparation:'cached'}),'复用有效缓存');
  const n={key:'a',preparation:'retry_wait',preparationRetryAt:1700000000000};
@@ -84,10 +84,11 @@ test('automatic preparation distinguishes scheduled, running, cache and timed re
  assert.equal(exchangeRows(r,'incoming')[0].自动核验,preparationText(n));
 });
 
-test('whole expected group progress counts cache, scheduled, running and retry separately',()=>{
- const rows=[{admissionVerified:true,preparation:'cached'},{admissionVerified:true,preparation:'cached'},{preparation:'scheduled'},{preparation:'running'},{preparation:'retry_wait'}];
- assert.equal(preparationProgress({preview:{incoming:rows}}),'预计轮入核验 2/5 已完成 · 2 有效 · 正在核验 1 · 等待依序核验 1 · 等待重试 1');
- assert.match(preparationProgress({preview:{incoming:[]}}),/0\/0/);
+test('exit progress counts only active nodes and distinguishes a disabled lookup',()=>{
+ const active=[{admissionVerified:true},{lookup:{error:'timeout'}},{}];
+ assert.equal(preparationProgress({active,geolocation:{enabled:true},preview:{incoming:[{admissionVerified:true}]}}),'在监出口核验 1/3 有效 · 待重试 1 · 每轮最多 1 个');
+ assert.equal(preparationProgress({active,geolocation:{enabled:false}}),'出口核验已关闭');
+ assert.equal(preparationText({preparation:'after_entry'}),'入池后后台核验');
 });
 
 test('chain preview presents side, tentative membership, proof scope and conditional times',()=>{

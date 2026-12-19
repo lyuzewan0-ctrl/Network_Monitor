@@ -81,13 +81,19 @@ test('default HTTP provider cache uses native URL MD5 path and watcher notices i
  assert.equal(f.catalog.report().sources[0].status,'synced');f.catalog.dirty=false;await f.write(filename,{proxies:[proxy('provider','v2')]});
  await new Promise(r=>setTimeout(r,40));assert.equal(f.catalog.dirty,true);await f.catalog.sync();assert.equal(f.catalog.report().sources[0].status,'synced');
 });
-test('new imports first remain candidates; vacancies and rotation together admit at most five a round',()=>{
+test('new imports fill ten vacancies before the first sample, leaving excess candidates in FIFO order',async()=>{
  const store=new StabilityStore(':memory:');try{const r=new Rotation(store);const old=Array.from({length:45},(_,i)=>({key:'old'+i,name:'old'+i,region:'US'}));
   r.sync({profile:'p',nodes:old},old.map(n=>n.key));let s=r.state();s.pending=null;for(const a of Object.values(s.profiles.p.active))Object.assign(a,{enteredAt:10,observeUntil:20});r.save(s);
   const added=Array.from({length:12},(_,i)=>({key:'new'+i,name:'new'+i,region:'US',sourceId:'s'}));r.beginRound(100);r.sync({profile:'p',multiSource:true,nodes:[...old.slice(10),...added]},[],100);
-  assert.equal(Object.keys(r.state().profiles.p.active).length,35);assert.equal(r.state().profiles.p.queue.length,12);
-  r.beginRound(200);r.sync({profile:'p',multiSource:true,nodes:[...old.slice(10),...added]},[],200);assert.equal(Object.keys(r.state().profiles.p.active).length,40);
-  r.sync({profile:'p',multiSource:true,nodes:[...old.slice(10),...added]},[],200);assert.equal(Object.keys(r.state().profiles.p.active).length,40);
+  await r.apply(()=>{},()=>100);
+  const filled=r.state().profiles.p;
+  assert.equal(Object.keys(filled.active).length,45);
+  assert.deepEqual(filled.queue,['new10','new11']);
+  assert.equal(filled.active.new0.enteredAt,100);
+  assert.equal(filled.active.old10.enteredAt,10);
+  assert.equal(r.state().roundAdmissions,0);
+  r.beginRound(200);r.sync({profile:'p',multiSource:true,nodes:[...old.slice(10),...added]},[],200);
+  assert.deepEqual(r.state().profiles.p.active,filled.active);
  }finally{store.close();}
 });
 test('isolated configuration cannot enable automatic tests, imports, TUN or daily selectors',()=>{

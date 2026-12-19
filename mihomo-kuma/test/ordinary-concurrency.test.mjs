@@ -6,7 +6,7 @@ import {StabilityStore} from '../stability-store.mjs';
 import {Rotation} from '../rotation.mjs';
 import {round} from '../service.mjs';
 
-test('fresh multi-source inventory queues first, then fills to 120 and samples each member once',async t=>{
+test('fresh multi-source inventory fills to 120 and samples each member once in the first round',async t=>{
  let clock=1800000000000;
  t.mock.method(Date,'now',()=>clock);
  const recorder=new StabilityStore(':memory:');recorder.start();t.after(()=>recorder.close());
@@ -14,13 +14,7 @@ test('fresh multi-source inventory queues first, then fills to 120 and samples e
  rotation.configure({capacity:120,regionRules:{}});
  const nodes=Array.from({length:135},(_,i)=>({key:'node'+i,name:'name'+i,id:'id'+i,sourceId:'s'+i%3,configVersion:'v1',region:'US'}));
  const live={profile:'test',nodes,multiSource:true};
- for(let i=0;i<=24;i++){
-  rotation.beginRound();
-  for(let j=0;j<2;j++){rotation.sync(live);await rotation.apply();}
-  assert.equal(rotation.selected(live).length,i*5);
-  clock+=60000;
- }
- recorder.touch();
+ assert.equal(rotation.state().currentProfile,null);
  const result=await round({recorder,rotation,previous:{},discoverLive:async()=>live,persist:async()=>{},
   probeNode:async()=>{await setImmediate();return {code:'HTTP_204_VERIFIED',phase:'evidence',startedAt:clock,completedAt:clock,detectedAt:clock,up:true,ping:1};}});
  assert.equal(result.collection.valid,120);assert.equal(result.peakConcurrency,8);

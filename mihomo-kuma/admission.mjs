@@ -47,17 +47,10 @@ export function admissionStatus(node,g,now) {
  return {admissionVerified:verified,admissionChecked:checked,
   admissionState:verified?'verified':checked?'attempted':'pending_verification'};
 }
-// Verification is a commit gate, never a FIFO filter.
+// Exit evidence is informational. Only explicit exclusions block a selected node.
 export function admissionQueue(queue) { return [...queue]; }
 export function admissionReady(keys,nodes,g,now) {
- return keys.every(k=>!excludedAt(g.manualExclusions??[],nodes[k],now)&&(!g.useLookup||admissionChecked(nodes[k],g,now)));
-}
-// The collector supplies the very same region/FIFO plan used for admission.
-// Do not expand the search when a selected candidate fails or is throttled.
-export function preAdmissionKeys(s,g,planned,now) {
- const p=s?.profiles?.[s.currentProfile];
- if(!p||!s.enabled||s.pending||!g.useLookup)return [];
- return (planned?.incoming??[]).filter(k=>p.queue.includes(k)&&!trustedExit(p.nodes[k],g,now));
+ return keys.every(k=>nodes[k]&&!excludedAt(g.manualExclusions??[],nodes[k],now));
 }
 export function syncFrontFifo(p) {
  if(!p)return [];

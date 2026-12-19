@@ -4,7 +4,7 @@ import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './p
 import {concurrencyPlan,thresholds} from './ordinary-concurrency.mjs';
 import {undoOrdinary,blocksEvaluation} from './exclusion-decisions.mjs';
 import {activeRules,readPolicy,excludedAt,excludedDuration,evaluationRecords} from './manual-exclusions.mjs';
-import {ADMISSION,admissionReady,admissionQueue,admissionStatus,admissionChecked,completedExitAttempt,preAdmissionKeys,syncFrontFifo,trustedExit} from './admission.mjs';
+import {ADMISSION,admissionReady,admissionStatus,syncFrontFifo} from './admission.mjs';
 import { randomUUID } from 'node:crypto';
 import {sameObservation,versionFilter,withEvidence} from './observation-policy.mjs';
 import { analyzeNode, evictionOrder, evaluationStart, observationReader, WINDOWS, SCORE_VERSION, RANKING_POLICY } from './stability-analysis.mjs';
@@ -16,6 +16,7 @@ import {EARLY,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligibl
 export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
 export const BATCH = ORDINARY_BATCH;
 export const MAX_PINNED = 5;
+const labelRegion=n=>n.region??'OTHER';
 const RETRY_MS = 60000;
 // Slow, healthy rounds can exceed 90 seconds. This freshness limit does not
 // invent samples or change the analyzer's continuity semantics.
@@ -156,10 +157,9 @@ export class Rotation {
       const s=this.state();
       if(s.lastStartedAt && now-s.lastStartedAt>FRESH_MS){s.recoveryAfter=now;resetEarly(s);}
       s.lastStartedAt=now;this.save(s);
-      // A batch recovered at this round's start also consumes its admission
-      // budget; acknowledgement loss must not permit a second five-node fill.
-      const pending=s.pending?this.store.db.prepare('SELECT data FROM rotation_log WHERE id=?').get(s.pending.id):null;
-      s.roundAdmissions=pending?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
+      // Only normal and early exchanges share the five-slot rotation budget.
+      const pending=s.pending?this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id):null;
+      s.roundAdmissions=['rotation','early_rotation'].includes(pending?.kind)?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
       s.roundExitedKeys=[];this.save(s);
       return {adaptiveConcurrency:s.adaptiveConcurrency,concurrencyGeneration:s.concurrencyGeneration};
     });
@@ -225,7 +225,7 @@ export class Rotation {
       notBefore:due,ready:excess>0&&outgoing.length===excess&&!s.pending&&now>=(s.nextDue??0),
       pending:Boolean(s.pending),fixed:scores.filter(n=>n.pinned).length,
       waitingReason:scores.some(n=>n.reason==='excluded_decision_window')?'评价窗口包含手动排除时段，等待保护解除':excess?'等待轮换时间、观察及有效覆盖达标':'按自然轮次应用',
-      note:excess?'轮次结束且观察及有效覆盖达标后，按风险排序缩容；固定节点保留。名单会在执行时复评，历史和保留成员的观察进度不变。':current<capacity?'下一自然轮次按已有 FIFO、地区规则和核验条件逐步补位，每轮最多 5 个。':'已达到目标容量。'};
+      note:excess?'轮次结束且观察及有效覆盖达标后，按风险排序缩容；固定节点保留。名单会在执行时复评，历史和保留成员的观察进度不变。':current<capacity?'下一轮按 FIFO 和标注地区名额一次补齐可用空位，入池后后台核验出口。':'已达到目标容量。'};
   }
   async finishCapacity(now,onProgress) {
     let changed=false;
@@ -254,8 +254,8 @@ export class Rotation {
     const geolocation=geoState(this.store);
     const data={admissionEvidence:incoming.map(key=>{
       const node=p.nodes[key],valid=geolocation.results?.[key]?.valid;
-      const attempt=completedExitAttempt(node,geolocation,now);
-      return {key,times:trustedExit(node,geolocation,now)?[valid.queriedAt,valid.verifiedAt]:attempt?[attempt.startedAt,attempt.finishedAt]:[]};
+      const usedLookup=['rotation','early_rotation'].includes(kind)&&node&&regionDetails(node,geolocation,now).regionBasis==='lookup';
+      return {key,times:usedLookup?[valid.queriedAt,valid.verifiedAt]:[]};
     }),undoBefore:s.admissionRollback??null,profile:s.currentProfile,period:s.period,window:s.window,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,
       outgoing:outgoing.map(k=>scores.find(n=>n.key===k)?summary(scores.find(n=>n.key===k)):{key:k}),
       incoming:incoming.map(k=>p.nodes[k]??{key:k}),...details};
@@ -300,13 +300,11 @@ export class Rotation {
           if(before.some((k,i)=>k!==p.queue[i])){s.revision++;this.log('candidate_mix',{profile:live.profile,before,after:p.queue},now);}
         }
       }else p.queue.push(...added);
-      const g=geoState(this.store),regionOf=n=>regionDetails(n,g,now).effectiveRegion;
-      const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),regionOf);
-      const available=admissionQueue(this.queue(s,p,now),p.nodes,g,now);
-      const slots=first&&!live.multiSource?ordinaryCapacity(s)-Object.keys(p.active).length:Math.min(BATCH-(s.roundAdmissions??0),ordinaryCapacity(s)-Object.keys(p.active).length);
-      const selected=takeCandidates(available,p.nodes,counts,s.regionRules,new Set(),slots,regionOf);
-      const incoming=admissionReady(selected.incoming,p.nodes,g,now)?selected.incoming:[],skipped=selected.skipped;
-      if(!first||live.multiSource)s.roundAdmissions=(s.roundAdmissions??0)+incoming.length;
+      // Vacancies use labels on both sides of the quota. Newly discovered
+      // nodes may fill them before this same round takes its probe snapshot.
+      const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),labelRegion);
+      const slots=Math.max(0,ordinaryCapacity(s)-Object.keys(p.active).length);
+      const {incoming,skipped}=takeCandidates(this.queue(s,p,now,true),p.nodes,counts,s.regionRules,new Set(),slots,labelRegion);
       s.admissionQueueBefore=[...p.queue];
       p.queue=p.queue.filter(k=>!incoming.includes(k));
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
@@ -344,17 +342,18 @@ export class Rotation {
   revalidatePending(now) {
     return this.store.transaction(()=>{
       const s=this.state(),p=s.profiles[s.currentProfile],g=geoState(this.store);if(!s.pending)return false;
-      const detail=JSON.parse(this.store.db.prepare('SELECT data FROM rotation_log WHERE id=?').get(s.pending.id).data);
+      const entry=this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id);
+      if(entry.kind==='exclusion_undo')return false;
+      const detail=JSON.parse(entry.data);
       const incoming=detail.incoming.filter(n=>p.active[n.key]?.enteredAt==null).map(n=>n.key);
-      const regionOf=n=>regionDetails(n,g,now).effectiveRegion;
+      const regionOf=['rotation','early_rotation'].includes(entry.kind)?n=>regionDetails(n,g,now).effectiveRegion:labelRegion;
       const counts=regionCounts(Object.keys(p.active).filter(k=>!incoming.includes(k)).map(k=>p.nodes[k]),regionOf);
       const policy=readPolicy(this.store);
       const valid=(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;
-      if(this.store.db.prepare('SELECT kind FROM rotation_log WHERE id=?').get(s.pending.id)?.kind==='exclusion_undo')return false;
       if(valid)return false;
       if(s.admissionRollback){p.active=s.admissionRollback.profile.active;p.frontFifo=s.admissionRollback.profile.frontFifo;s.nextDue=s.admissionRollback.nextDue;s.fairness=s.admissionRollback.fairness;if(s.admissionRollback.early)s.early=s.admissionRollback.early;s.roundExitedKeys=(s.roundExitedKeys??[]).filter(k=>!detail.outgoing.some(n=>n.key===k));}else for(const k of incoming)delete p.active[k];
       p.queue=[...new Set([...(s.admissionQueueBefore??[]),...p.queue])].filter(k=>p.nodes[k]&&!p.active[k]);
-      this.prepare(s,'admission_deferred',incoming,[],[],now,{reason:'verification_changed'});
+      this.prepare(s,'admission_deferred',incoming,[],[],now,{reason:'admission_rules_changed'});
       s.admissionRollback=null;s.retryAt=now+RETRY_MS;this.save(s);return true;
     });
   }
@@ -397,7 +396,7 @@ export class Rotation {
       this.save(latest);
     });
   }
-  queue(s,p,now){const rules=activeRules(this.store);return candidateQueue(s,p,now).filter(k=>!excludedAt(rules,p.nodes[k],now));}
+  queue(s,p,now,includeNew=false){const rules=activeRules(this.store);return candidateQueue(s,p,now,includeNew).filter(k=>!excludedAt(rules,p.nodes[k],now));}
   scores(s,now,check) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
@@ -432,13 +431,13 @@ export class Rotation {
     const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length;
     if(vacant<0)return {kind:'capacity',count:0,incoming:[],outgoing:[],awards:{},deferred:[],blocked:[],skipped:[],enriched,worst:[]};
     if(kind==='auto'&&p&&vacant>0){
-      const plan=takeCandidates(queue,nodes,regionCounts(Object.keys(p.active).map(k=>nodes[k]),regionOf),s.regionRules,new Set(),Math.min(vacant,remaining),regionOf);
+      const plan=takeCandidates(this.queue(s,p,now,true),nodes,regionCounts(Object.keys(p.active).map(k=>nodes[k]),labelRegion),s.regionRules,new Set(),vacant,labelRegion);
       return {...plan,kind:'vacancy',count:plan.incoming.length,outgoing:[],awards:{},deferred:[],blocked:[],enriched,worst:[]};
     }
     const healthy=healthyKeys===null?null:new Set(healthyKeys);
     const normal=()=>evictionOrder(enriched.filter(n=>n.eligible&&(!healthy||healthy.has(n.key))));
     const early=()=>evictionOrder(enriched.filter(n=>earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt, s.early?.evidence[n.key]?.lastAt)&&!n.exclusionActive&&!activeRules(this.store).some(r=>excludedDuration([r],n,s.early?.evidence[n.key]?.firstAt??now,now)>0)));
-    const plan=(worst,type)=>({...planRegions({worst,active:enriched,queue,nodes,rules:s.regionRules,fairness:s.fairness,regionOf,batch:type==='early'?Math.min(1,remaining):remaining,startCounts}),kind:type,enriched,worst});
+    const plan=(worst,type)=>({...planRegions({worst,active:enriched,queue,nodes,rules:s.regionRules,fairness:s.fairness,regionOf,correctExcess:type==='normal',batch:type==='early'?Math.min(1,remaining):remaining,startCounts}),kind:type,enriched,worst});
     if(kind==='normal')return plan(normal(),'normal');
     if(kind==='early')return plan(early(),'early');
     if(s.nextDue&&s.nextDue-now<=ADMISSION.leadMs){const selected=plan(normal(),'normal');if(selected.count)return selected;}
@@ -446,16 +445,13 @@ export class Rotation {
   }
   expectedAdmission(s,now,{geolocation=geoState(this.store),plan=null}={}) {
     const selected=plan??this.candidatePlan(s,now,{geolocation});
-    if(selected.kind==='capacity')return {...selected,tentative:false};
+    if(['capacity','vacancy'].includes(selected.kind))return {...selected,tentative:false};
     if(selected.incoming.length)return {...selected,tentative:false};
     const p=s.profiles[s.currentProfile];if(!p||s.pending)return {incoming:[],skipped:[],tentative:true};
     const regionOf=n=>regionDetails(n,geolocation,now).effectiveRegion;
     const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),regionOf);
-    // The visible next group is also the preparation group, regardless of the
-    // due window or outgoing recovery protections. This never commits entry.
-    const vacancies=ordinaryCapacity(s)-Object.keys(p.active).length;
-    const limit=vacancies>0?Math.min(vacancies,BATCH):BATCH;
-    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),limit,regionOf),tentative:true};
+    // Preview only. Candidates are never scheduled for automatic checks.
+    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),BATCH,regionOf),tentative:true};
   }
   preview(s,now,healthyKeys=null,kind='auto',{plan:preparedPlan,geolocation=geoState(this.store)}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
@@ -472,10 +468,9 @@ export class Rotation {
         overLimit:Boolean(rule?.enabled&&members.length>rule.limit),blocked:plan.blocked.includes(region),lastOpportunity:s.fairness.last[region]??null};
     });
     return {scores:enriched,kind:plan.kind,ready,count:available&&ready?plan.count:0,plannedCount:plan.count,outgoing:available?plan.outgoing.map(summary):[],
-      pendingVerification:(p?.queue??[]).filter(k=>g.useLookup&&!admissionChecked(p.nodes[k],g,now)).length,
       incoming:available?plan.incoming.map(k=>({...p.nodes[k],...regionDetails(p.nodes[k],g,now),...admissionStatus(p.nodes[k],g,now),decision:'fifo'})):[],available,
       awards:available?plan.awards:{},deferred:plan.deferred,skipped:plan.skipped,regions,
-      reason:!available?'collector':!p?.queue.length?'queue_empty':!plan.count&&!worst.length?'insufficient':!plan.count?'candidate_constraints':!ready?'verification_pending':null};
+      reason:!available?'collector':!p?.queue.length?'queue_empty':!plan.count&&!worst.length?'insufficient':!plan.count?'candidate_constraints':!ready?'candidate_constraints':null};
   }
   async finishRound({now=Date.now(),onProgress=()=>{},healthyKeys=[],roundId=null,sampledKeys=[]}={}) {
     if(await this.undoExclusions(onProgress,now))return true;
@@ -525,9 +520,6 @@ export class Rotation {
       if(!s.enabled||s.pending||!p||(s.roundAdmissions??0)>=BATCH||!earlyAllowance(s,now))return;
       if(!Object.keys(p.active).some(k=>earlyEligible(s,k,now)))return;
       const g=geoState(this.store);
-      // A due ordinary exchange waiting on verification keeps its selected group.
-      const normal=this.candidatePlan(s,now,{kind:'normal'});
-      if(s.nextDue<=now&&normal.count&&!admissionReady(normal.incoming,p.nodes,g,now))return;
       const view=this.candidatePlan(s,now,{kind:'early',startCounts});
       if(!view.count||!admissionReady(view.incoming,p.nodes,g,now))return;
       const outgoing=view.outgoing.map(n=>n.key),incoming=view.incoming;
@@ -562,20 +554,16 @@ export class Rotation {
         return {...p.nodes[key],...regionDetails(p.nodes[key],g,now),...admissionStatus(p.nodes[key],g,now),position:index+1,cooldownUntil:earlyState(s).cooldowns[key]??null,monitorId:monitor?.monitor_id??null,
           historical:row?{...JSON.parse(row.data),archivedAt:row.at}:null};
       });
-      // Read-only view of the SAME expected group used by the collector's
-      // preparation scheduler. Reading the page itself never queues a job.
       if(p&&!s.pending){
         const nodes=Object.fromEntries(queue.map(n=>[n.key,n]));
         const waitingReason=!s.enabled?'轮换已暂停':!view.available?'等待采集恢复':s.nextDue&&now<s.nextDue?'等待轮换时间及保护条件':'等待可轮出成员满足保护条件';
         view.incoming=expected.incoming.map(k=>({...nodes[k],decision:expected.tentative?'fifo_forecast':'fifo',forecast:expected.tentative,waitingReason}));
         if(expected.tentative)view.incomingTentative=true;
-        view.forecastNote='按 FIFO、冷却及地区名额确定预计轮入，补位时每轮最多核验 5 个节点，同时最多 3 个。满池后每轮最多核验 1 个。整批成员完成一次核验尝试即可入场，成功和失败均计入完成；有效成功缓存可复用。失败后每小时重试，实际入场同时等待轮换时间和保护条件。';
+        view.forecastNote='空位按 FIFO 和标注地区名额一次补齐。入池即开始观察，出口核验在后台执行。正常轮换沿用观察期、固定保护和地区规则，逐步纠正超额。';
         view.forecastSkipped=expected.skipped;
         for(const n of view.incoming){
-          const result=g.results[n.key]??{};
-          n.preparation=n.admissionVerified?'cached':checkingExit(g,n.key)?'running':!g.enabled||!g.useLookup?'disabled':!s.enabled?'paused':result.attemptedVersion===(n.configVersion??n.id)&&now<(result.nextAt??0)?'retry_wait':'scheduled';
-          n.preparationRetryAt=n.preparation==='retry_wait'?result.nextAt:null;
-          Object.assign(nodes[n.key],{preparation:n.preparation,preparationRetryAt:n.preparationRetryAt});
+          n.preparation=n.admissionVerified?'cached':checkingExit(g,n.key)?'running':g.jobs.includes(n.key)?'scheduled':g.enabled?'after_entry':'disabled';
+          Object.assign(nodes[n.key],{preparation:n.preparation});
         }
       }
       const logs=this.store.db.prepare('SELECT * FROM rotation_log WHERE rowid<? ORDER BY rowid DESC LIMIT ?')
@@ -590,7 +578,7 @@ export class Rotation {
         revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:BATCH,maxPinned:MAX_PINNED,profile:s.currentProfile,
         regionRules:s.regionRules,excludedNames:s.excludedNames,fairness:s.fairness,regions:view.regions,
         geolocation:{enabled:g.enabled,useLookup:g.useLookup,manualQueued:g.jobs.length,
-          queued:new Set([...g.jobs,...(g.enabled?preAdmissionKeys(s,g,expected,now):[])]).size},
+          queued:g.jobs.length},
         earlyRotation:{thresholds:EARLY,events:earlyState(s).events,allowance:earlyAllowance(s,now),lastRoundId:earlyState(s).lastRoundId},
         scoreVersion:SCORE_VERSION,active:view.scores.map(n=>({...n,...admissionStatus(n,g,now),earlyEvidence:earlyState(s).evidence[n.key]??null,earlyEligible:earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt,s.early?.evidence[n.key]?.lastAt)})),queue,preview:{...view,scores:undefined},logs:withCursor,
         nextLogCursor:limit&&withCursor.length===limit?withCursor.at(-1).cursor:null};

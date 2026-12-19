@@ -5,7 +5,7 @@
   <header><div><p class="eyebrow">MIHOMO / LOCAL OBSERVATORY</p><h1>节点稳定性<span class="local">仅本机</span></h1><p class="subtitle">从每一次真实检测，观察长期表现与眼下的连接状态。</p></div><div class="live"><i id="dot"></i><span id="refresh-state">正在连接</span><small id="updated">—</small></div></header>
   <section class="rotation" aria-label="配置来源">
     <div class="section-title"><h2>配置来源</h2><label>来源筛选 <select id="source-filter"><option value="all">全部来源</option></select></label></div>
-    <p class="method">所有来源共用普通监控池名额，每轮最多换入 5 个。新旧候选按数量比例在整个队列中均匀穿插，旧节点不享有优先次序。Network Monitor 独立更新订阅，更新失败保留上次有效库存。</p>
+    <p class="method">所有来源共用普通监控池名额，空位按 FIFO 和标注地区名额一次补齐，日常轮换每轮最多换入 5 个。新旧候选按数量比例在整个队列中均匀穿插，旧节点不享有优先次序。Network Monitor 独立更新订阅，更新失败保留上次有效库存。</p>
     <p id="source-status" class="method" role="status"></p><div id="source-list" class="table-wrap"></div><p id="source-acceptance" class="method"></p>
   </section>
   <section class="rotation" aria-label="定时轮换">
@@ -25,7 +25,7 @@
       </form><p id="region-exclusions" class="method"></p>
     </details>
     <details><summary>出口 IP 地区核验 · 可选</summary>
-      <p class="method">默认关闭。启用后首次入场及每周核验，独立于稳定性检测；页面刷新不触发查询。候选仅展示上次结果与历史时间。API 地区仅作地理归属参考，不是节点质量结论。</p>
+      <p class="method">默认关闭。启用后入池再核验，每轮最多 1 个节点，有效缓存复用 7 天，独立于稳定性检测；页面刷新不触发查询。候选仅展示上次结果与历史时间。API 地区仅作地理归属参考，不是节点质量结论。</p>
       <p class="method">使用按需启动的独立 Mihomo 指定目标节点，并核对实际连接链。主 TUN 开启、配置变化或不兼容时明确标记未核实。独立实例不测速、不刷新订阅；Token 仅在后端安全使用。</p>
       <form id="geo-settings" class="toolbar"><label class="check"><input id="geo-enabled" type="checkbox">启用核验</label><label class="check"><input id="geo-use-lookup" type="checkbox">约束优先使用有效查询地区（未核实或过期回退标注）</label><button type="submit">保存核验设置</button><span id="geo-status" class="method"></span></form>
       <div class="toolbar" aria-label="核验及覆盖节点筛选">

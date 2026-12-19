@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {StabilityStore} from '../stability-store.mjs';
 import {Rotation} from '../rotation.mjs';
 import {Geolocation,geoState} from '../geolocation.mjs';
-import {preAdmissionKeys} from '../admission.mjs';
 import {earlyState} from '../early-rotation.mjs';
 import {exchangeRows} from '../stability-web/presentation.mjs';
 const now=1800000000000;
@@ -20,17 +19,17 @@ async function fixture(t){
  return {r,store,nodes,kuma,g};
 }
 
-test('full pool before due and during recovery still forecasts FIFO; it shares preparation membership but cannot become an entry transaction',async t=>{
+test('full pool before due and during recovery still forecasts FIFO; preview neither queues checks nor commits entries',async t=>{
  const f=await fixture(t),before=JSON.stringify(f.r.state()),geoBefore=JSON.stringify(geoState(f.store));
  const report=f.r.report(now);
  assert.equal(report.preview.count,0);assert.equal(report.preview.outgoing.length,0);assert.equal(report.preview.incomingTentative,true);
  assert.deepEqual(report.preview.incoming.map(n=>n.key),['n45','n46','n47','n48','n49']);
  assert.equal(report.preview.incoming[0].admissionVerified,false);assert.equal(report.preview.incoming[1].admissionVerified,true);
  assert.equal(JSON.stringify(f.r.state()),before);assert.equal(JSON.stringify(geoState(f.store)),geoBefore);
- assert.deepEqual(preAdmissionKeys(f.r.state(),f.g,f.r.expectedAdmission(f.r.state(),now),now),['n45','n47','n48','n49']);assert.equal(report.geolocation.queued,4);
+ assert.equal(report.geolocation.queued,0);
  assert.equal(await f.r.finishRound({now,healthyKeys:f.nodes.slice(0,45).map(n=>n.key)}),false);
  assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);assert.equal(f.r.state().profiles.p.queue[0],'n45');
- const rows=exchangeRows(report,'incoming');assert.match(rows[0].原因,/FIFO.*暂定/);assert.match(rows[0].等待条件,/等待轮换时间/);assert.match(rows[0].普通节点核验,/待执行核验/);
+ const rows=exchangeRows(report,'incoming');assert.match(rows[0].原因,/FIFO.*暂定/);assert.match(rows[0].等待条件,/等待轮换时间/);assert.match(rows[0].普通节点核验,/尚无有效核验结果/);
 });
 
 test('paused or unavailable collection keeps a forecast with its real waiting reason',async t=>{
@@ -53,26 +52,18 @@ test('an actual planned incoming group takes precedence over a tentative forecas
  const report=f.r.report(now);assert.equal(report.preview.incoming.length,1);assert.equal(report.preview.incoming[0].key,'n45');assert.equal(report.preview.incomingTentative,undefined);
 });
 
-test('a forecast head is automatically verified before the due window; cache reuse, failure throttle and restart retain FIFO without expanding the group',async t=>{
- const f=await fixture(t),g=geoState(f.store),before=structuredClone(f.r.state());let clock=now,calls=[];
+test('automatic checks never query forecast candidates, even after a restart',async t=>{
+ const f=await fixture(t),g=geoState(f.store);
  for(const n of f.nodes.slice(0,45))g.results[n.key]={valid:{...g.results.n46.valid,nodeKey:n.key}};
  f.store.meta('geolocation',g);
- let geo=new Geolocation(f.store,{admissionPlan:(s,t)=>f.r.expectedAdmission(s,t)});
- const deps={now:()=>clock,token:async()=>'fixture',resolveNode:async job=>f.r.state().profiles.p.nodes[job.key],openSession:async n=>({lookupSelf:true,requestJSON:async()=>{calls.push(n.key);if(n.key==='n45'&&calls.filter(k=>k==='n45').length===1)throw Error('request_timeout');return {ip:'192.0.2.2',country_code:'US'};},close:async()=>{}})};
- await geo.tick(deps);assert.deepEqual(calls,['n45']);assert.equal(geoState(f.store).results.n45.nextAt,now+3600000);
- let report=f.r.report(now);assert.equal(report.preview.incoming[0].preparation,'retry_wait');assert.equal(report.preview.incoming[0].preparationRetryAt,now+3600000);
- const restarted=new Rotation(f.store);geo=new Geolocation(f.store,{admissionPlan:(s,t)=>restarted.expectedAdmission(s,t)});
- for(let i=0;i<10;i++)await geo.tick(deps);
- assert.deepEqual(calls,['n45','n47','n48','n49']);assert.equal(f.r.state().profiles.p.queue[0],'n45');
- assert.deepEqual(f.r.state().profiles.p.active,before.profiles.p.active);assert.equal(f.r.state().nextDue,before.nextDue);
- clock+=3600000;await geo.tick(deps);assert.deepEqual(calls,['n45','n47','n48','n49','n45']);
- report=f.r.report(clock);assert.equal(report.preview.incoming[0].preparation,'cached');assert.equal(report.preview.incoming[0].admissionVerified,true);assert.equal(report.preview.count,0);assert.ok(clock<report.nextDue);
-});
-
-test('paused rotation or disabled lookup does not automatically verify forecast candidates',async t=>{
- const f=await fixture(t),s=f.r.state();s.enabled=false;f.r.save(s);
- assert.deepEqual(preAdmissionKeys(s,f.g,f.r.expectedAdmission(s,now),now),[]);
- s.enabled=true;f.r.save(s);f.g.useLookup=false;f.store.meta('geolocation',f.g);
- assert.deepEqual(preAdmissionKeys(s,f.g,f.r.expectedAdmission(s,now),now),[]);
+ for(const enabled of [true,false]){
+  f.r.configure({enabled},now);
+  assert.deepEqual(new Geolocation(f.store).planChecks(now),[]);
+  const report=new Rotation(f.store).report(now);
+  assert.equal(report.preview.incoming[0].preparation,'after_entry');
+  assert.equal(report.preview.incoming[1].preparation,'cached');
+  assert.equal(report.geolocation.queued,0);
+ }
+ g.enabled=false;f.store.meta('geolocation',g);
  assert.equal(f.r.report(now).preview.incoming[0].preparation,'disabled');
 });

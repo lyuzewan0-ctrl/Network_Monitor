@@ -55,13 +55,13 @@ test('single failure retains valid history; unprovable routes and changed exit I
   f.advance(61000);f.geo.request(['a'],f.now());f.deps.requestJSON=async(n,url)=>{if(url.includes('ipify'))return {ip:'1.1.1.1'};throw new Error('query_failed');};await f.geo.tick(f.deps);
   const d=regionDetails(f.nodes[0],geoState(f.store),f.now());assert.equal(d.lookup.ip,'8.8.8.8');assert.equal(d.lookup.observedIP,'1.1.1.1');assert.equal(d.lookup.fallback,true);
 });
-test('weekly refresh expires cache; reentry schedules a fresh exit verification without per-round requests',async t=>{
+test('weekly refresh expires cache; reentry reuses a still valid exit without additional requests',async t=>{
   const f=await fixture(t);f.geo.configure({enabled:true});await f.geo.tick(f.deps);await f.geo.tick(f.deps);
   f.advance(WEEK+1);await f.geo.tick(f.deps);assert.equal(f.calls.filter(c=>c.url.includes('ipinfo')).length,2);
   await f.geo.tick(f.deps);const count=f.calls.length;
   for(let i=0;i<10;i++)await f.geo.tick(f.deps);assert.equal(f.calls.length,count);
   f.advance(61000);const s=f.r.state();s.profiles.test.active.a.enteredAt=f.now();f.r.save(s);await f.geo.tick(f.deps);
-  assert.equal(f.calls.length,count+1);assert.equal(geoState(f.store).results.a.entry,f.now());
+  assert.equal(f.calls.length,count);assert.ok(geoState(f.store).results.a.entry<f.now());
 });
 test('manual jobs and IP cache survive restart; interrupted claims back off and disabled clears queued requests',async t=>{
   const dir=mkdtempSync(path.join(os.tmpdir(),'geo-test-'));const f=await fixture(t,path.join(dir,'db.sqlite'));

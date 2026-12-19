@@ -9,9 +9,9 @@ export function earlyState(s) {
 export function resetEarly(s) {
   const e=earlyState(s);e.evidence={};e.lastAt=null;e.context=null;
 }
-export function candidateQueue(s,p,now) {
+export function candidateQueue(s,p,now,includeNew=false) {
   const e=earlyState(s);
-  return p.queue.filter(k=>(e.cooldowns[k]??0)<=now&&!(s.roundExitedKeys??[]).includes(k)&&(!p.queuedRound||p.queuedRound[k]!==s.lastStartedAt));
+  return p.queue.filter(k=>(e.cooldowns[k]??0)<=now&&!(s.roundExitedKeys??[]).includes(k)&&(includeNew||!p.queuedRound||p.queuedRound[k]!==s.lastStartedAt));
 }
 // Called once, after confirmation, pushes and service health acknowledgement.
 // Historical rows are never backfilled into this evidence on deployment/recovery.

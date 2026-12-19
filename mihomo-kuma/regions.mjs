@@ -24,15 +24,25 @@ export function takeCandidates(queue,nodes,counts,rules,blocked,amount,regionOf)
   }
   return {incoming,skipped,final};
 }
-export function planRegions({worst,active,queue,nodes,rules={},fairness={},regionOf=n=>n.effectiveRegion??n.region??'OTHER',batch=5,startCounts=null}) {
+export function planRegions({worst,active,queue,nodes,rules={},fairness={},regionOf=n=>n.effectiveRegion??n.region??'OTHER',batch=5,startCounts=null,correctExcess=false}) {
   const before=regionCounts(active,regionOf);
   const blocked=new Set(Object.keys(rules).filter(r=>rules[r].enabled&&rules[r].mode==='explore'&&((startCounts??before)[r]??0)>=rules[r].limit));
-  const priority=[...blocked].filter(r=>rules[r].slots>0).sort((a,b)=>(fairness.last?.[a]??0)-(fairness.last?.[b]??0)||a.localeCompare(b));
+  const priority=[...blocked];
+  // Include one eligible member of each over-quota region in ordinary
+  // exchanges, including limit-only regions. Use existing fairness and
+  // protection rules, without creating extra rotations or early exits.
+  if(correctExcess)for(const [region,rule] of Object.entries(rules)){
+    if(rule.enabled&&before[region]>rule.limit&&!blocked.has(region)){
+      blocked.add(region);priority.push(region);
+    }
+  }
+  priority.sort((a,b)=>(fairness.last?.[a]??0)-(fairness.last?.[b]??0)||a.localeCompare(b));
+  const slots=r=>rules[r].mode==='explore'?rules[r].slots:1;
   function select(size){
     const chosen=worst.slice(0,size),locked=new Map(),awards={};
     // Give each waiting region one opportunity before assigning its second.
     for(let slot=0;slot<5;slot++)for(const r of priority){
-      if(slot>=rules[r].slots)continue;
+      if(slot>=slots(r))continue;
       let target=chosen.find(n=>regionOf(n)===r&&!locked.has(n.key));
       if(!target){
         target=worst.find(n=>regionOf(n)===r&&!chosen.some(c=>c.key===n.key));
@@ -45,7 +55,7 @@ export function planRegions({worst,active,queue,nodes,rules={},fairness={},regio
     }
     const remaining={...before};for(const n of chosen)remaining[regionOf(n)]--;
     const candidates=takeCandidates(queue,nodes,remaining,rules,blocked,size,regionOf);
-    const deferred=priority.filter(r=>(awards[r]??0)<rules[r].slots).map(region=>({region,
+    const deferred=priority.filter(r=>(awards[r]??0)<slots(r)).map(region=>({region,
       requested:rules[region].slots,allocated:awards[region]??0,
       reason:worst.filter(n=>regionOf(n)===region).length<rules[region].slots?'region_protected':'shared_budget'}));
     return {...candidates,awards,deferred,outgoing:chosen.map(n=>({...n,decision:locked.has(n.key)?'region_exploration':'global_eviction',explorationRegion:locked.get(n.key)??null}))};

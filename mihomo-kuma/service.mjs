@@ -143,7 +143,7 @@ async function main() {
   let recorder;
   let rotation;
   let heartbeat;
-  let catalog;
+  let catalog,exitCheck;
   let lastPrune = Date.now();
   const stopRecorder = () => { if (recorder) { try { recorder.stop(); recorder.close(); } catch {} recorder = null; } };
   try {
@@ -154,7 +154,7 @@ async function main() {
     // Exit hooks are synchronous so SQLite can persist the boundary on normal shutdown.
     process.once('exit', stopRecorder);
     heartbeat = setInterval(() => { try { recorder.touch(); } catch { log({ event: 'storage_error', code: 'SQLITE_WRITE_FAILED' }); process.exit(1); } }, 10000);
-    const geo=new Geolocation(recorder,{admissionPlan:(s,now)=>rotation.expectedAdmission(s,now)});
+    const geo=new Geolocation(recorder);
     // UnifiedCatalog reads the encrypted library and starts isolated cores.
     // The desktop client's optional named pipe is only for legacy discovery.
     catalog=await new SourceCatalog({root:ROOT,store:recorder}).init();
@@ -187,12 +187,14 @@ async function main() {
             live = {...await catalog.sync(),probeInterface:route.name};
             return live;
           },probeNode:p=>probe((...args)=>catalog.getFor(p)(...args),p) });
-        // Exit checks have their own budget and run only after ordinary probes drain.
+        // Start one isolated check after sampling. A slow check skips the next
+        // maintenance slot without delaying ordinary collection or its watchdog.
         const maintenanceStart=Date.now();onProgress();
-        if (live && !previous.error?.startsWith('PROBE_INTERFACE_')) await geo.tick({onProgress,token:loadToken,resolveNode:async job=>{
+        if (!exitCheck && live && !previous.error?.startsWith('PROBE_INTERFACE_')) exitCheck=geo.tick({token:loadToken,resolveNode:async job=>{
           const source=catalog.state(),node=source.nodes[job.key];
           return node?.present&&source.sources[node.sourceId]?.enabled&&node.configVersion===job.configVersion?node:null;
-        },openSession:node=>openMultiSession(catalog,node)});
+        },openSession:node=>openMultiSession(catalog,node)})
+          .catch(e=>log({event:'exit_check_error',code:safeError(e)})).finally(()=>{exitCheck=null;});
         onProgress();previous.maintenanceMs=Date.now()-maintenanceStart;await saveStatus(previous);
         if (Date.now() - lastPrune > 3600000) { recorder.prune(); lastPrune = Date.now(); }
         if (process.argv.includes('--once') && previous.service !== 'up') process.exitCode = 1;
@@ -202,7 +204,7 @@ async function main() {
       if (process.argv.includes('--once') || stopping) break;
       await sleep(Math.max(0, PERIOD - (performance.now() - started)), undefined, { signal: wake.signal }).catch(() => {});
     } while (!stopping);
-  } finally { clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
+  } finally { await exitCheck; clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

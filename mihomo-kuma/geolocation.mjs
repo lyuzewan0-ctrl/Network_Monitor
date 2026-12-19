@@ -1,10 +1,9 @@
 import {activeRules} from './manual-exclusions.mjs';
-import {trustedExit,preAdmissionKeys} from './admission.mjs';
+import {trustedExit} from './admission.mjs';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { validRegion } from './regions.mjs';
-import {digest,mapLimit} from './core.mjs';
-import {ordinaryCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
+import {digest} from './core.mjs';
 import {safeFailure,invalidatesPath} from './geo-errors.mjs';
 import {campaignAllows,runningClaims,checkingExit} from './geo-campaign.mjs';
 function saveClaims(g,claims){
@@ -37,7 +36,7 @@ function selectedKeys(store,keys){
   return {s,p,keys:[...new Set(keys)]};
 }
 export class Geolocation {
-  constructor(store,{admissionPlan=()=>null}={}){this.store=store;this.admissionPlan=admissionPlan;this.busy=false;}
+  constructor(store){this.store=store;this.busy=false;}
   previewCalibration(input,now=Date.now()){
     if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['keys','token'].includes(k)))throw new Error('INVALID_GEO_SETTINGS');
     const {s,p,keys}=selectedKeys(this.store,input.keys),g=geoState(this.store),next=structuredClone(g),sources=this.store.meta('sources');
@@ -136,7 +135,7 @@ export class Geolocation {
       this.store.meta('geolocation',g);return {queued:g.jobs.length,added,duplicate,throttled};
     });
   }
-  // Freeze the FIFO selection before any result can change a region quota.
+  // Manual requests and automatic refreshes share one slot per collection round.
   planChecks(now){
     return this.store.transaction(()=>{
       const g=geoState(this.store);
@@ -157,39 +156,24 @@ export class Geolocation {
       if(!p)return [];
       const ready=k=>campaignAllows(g,k,now)&&now-(g.results[k]?.lastAttemptAt??0)>=60000;
       const manual=g.jobs.find(ready);
-      const near=preAdmissionKeys(s,g,this.admissionPlan(s,now),now);
-      const pending=near.filter(k=>ready(k)&&(now>=(g.results[k]?.nextAt??0)||
-        g.results[k]?.attemptedVersion!==(p.nodes[k].configVersion??p.nodes[k].id)));
-      // Only the selected vacancy candidates get extra slots. Manual checks
-      // retain first priority and active-node refreshes stay single-job.
-      const vacancies=ordinaryCapacity(s)-Object.keys(p.active).length;
-      const limit=vacancies>0?ORDINARY_BATCH:1;
-      const keys=new Set(manual?[manual]:[]);
-      for(const key of pending.slice(0,Math.max(1,vacancies)))keys.add(key);
-      if(!keys.size){
-        const due=Object.keys(p.active).find(key=>{
-          const r=g.results[key],entry=p.active[key].enteredAt;
-          if(entry==null||!campaignAllows(g,key,now)||g.useLookup&&trustedExit(p.nodes[key],g,now))return false;
-          if(!r)return true;
-          if(r.attemptedVersion!==(p.nodes[key].configVersion??p.nodes[key].id))return now-(r.lastAttemptAt??0)>=60000;
-          if(r.error)return now>=(r.nextAt??0);
-          return r.entry!==entry&&now-(r.lastAttemptAt??0)>=60000||now>=(r.nextAt??0);
-        });
-        if(due)keys.add(due);
-      }
-      return [...keys].slice(0,limit).map(key=>({key,manual:key===manual,preAdmission:near.includes(key),
-        profile:s.currentProfile,sourceId:p.nodes[key].sourceId??null,configVersion:p.nodes[key].configVersion??p.nodes[key].id}));
+      const key=manual??Object.keys(p.active).find(k=>{
+        const node=p.nodes[k],r=g.results[k];
+        if(p.active[k].enteredAt==null||!ready(k))return false;
+        if(r?.error&&r.attemptedVersion===(node.configVersion??node.id))return now>=(r.nextAt??0);
+        return !trustedExit(node,g,now);
+      });
+      if(!key)return [];
+      const node=p.nodes[key];
+      return [{key,manual:key===manual,profile:s.currentProfile,sourceId:node.sourceId??null,configVersion:node.configVersion??node.id}];
     });
   }
-  // Claim only once a worker is available. A restart leaves unstarted
-  // candidates eligible and each in-flight request has its own recovery ID.
   claimCheck(task,now){
     return this.store.transaction(()=>{
       const g=geoState(this.store),s=this.store.meta('rotation'),p=s?.profiles[s.currentProfile];
       const {key}=task,node=p?.nodes[key];
       if(!g.enabled||!node||s.currentProfile!==task.profile||(node.sourceId??null)!==task.sourceId||
         (node.configVersion??node.id)!==task.configVersion||checkingExit(g,key)||!campaignAllows(g,key,now))return null;
-      if(task.preAdmission&&!task.manual&&(!s.enabled||s.pending||!g.useLookup||!p.queue.includes(key)))return null;
+      if(runningClaims(g).length||(!task.manual&&p.active[key]?.enteredAt==null))return null;
       g.jobs=g.jobs.filter(k=>k!==key);
       const claim={...task,at:now,id:randomUUID(),entry:p.active[key]?.enteredAt??null};
       if(g.campaign?.status==='active'){
@@ -205,11 +189,11 @@ export class Geolocation {
     if(this.busy)return;
     this.busy=true;
     try{
-      await mapLimit(this.planChecks(now()),3,async task=>{
-        const job=this.claimCheck(task,now());
-        if(job)await this.runCheck(job,deps,now);
-        onProgress();
-      });
+      const [task]=this.planChecks(now());
+      if(!task)return;
+      const job=this.claimCheck(task,now());
+      if(job)await this.runCheck(job,deps,now);
+      onProgress();
     }finally{this.busy=false;}
   }
   async runCheck(job,{resolveNode,requestJSON,openSession,token},now){

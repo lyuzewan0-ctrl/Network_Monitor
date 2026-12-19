@@ -11,7 +11,7 @@ const node={key:'a',name:'a',id:'a',sourceId:'source',configVersion:'v1',region:
 const failedAttempt={attemptedVersion:'v1',lastAttemptAt:now-2000,finishedAt:now-1000,
  error:'tls_failed',failure:{operation:'exit_ip',stage:'tls'},nextAt:now+3600000};
 
-test('legacy completed failures count for admission, while incomplete, interrupted and changed attempts wait',()=>{
+test('legacy attempts remain diagnostic and never gate admission',()=>{
  const state=result=>({useLookup:true,results:{a:result}});
  assert.equal(admissionReady(['a'],{a:node},state(failedAttempt),now),true);
  assert.deepEqual(admissionStatus(node,state(failedAttempt),now),{
@@ -42,7 +42,7 @@ async function fixture(t){
  rotation.beginRound(now);
  let clock=now;
  const calls=[];
- const geo=new Geolocation(store,{admissionPlan:(s,time)=>rotation.expectedAdmission(s,time)});
+ const geo=new Geolocation(store);
  const deps={now:()=>clock,token:async()=>'fixture',resolveNode:async job=>nodes.find(n=>n.key===job.key),
   openSession:async target=>({lookupSelf:true,requestJSON:async()=>{
    calls.push(target.key);
@@ -52,125 +52,96 @@ async function fixture(t){
  return {store,rotation,nodes,live,geo,deps,calls,setTime:time=>{clock=time;}};
 }
 
-test('five completed attempts admit the FIFO batch, persist failures, honor budget and retry hourly after entry',async t=>{
+test('background checks run once per round, retry after an hour and never alter membership',async t=>{
  const f=await fixture(t);
+ const before=f.rotation.state().profiles.p;
+ assert.equal(Object.keys(before.active).length,6);
  await f.geo.tick(f.deps);
- f.rotation.sync(f.live,[],now);
- await f.rotation.apply(()=>{},()=>now);
- assert.deepEqual(f.calls,['n0','n1','n2','n3','n4']);
- assert.deepEqual(Object.keys(f.rotation.state().profiles.p.active),f.calls);
- assert.deepEqual(f.rotation.state().profiles.p.queue,['n5']);
+ assert.deepEqual(f.calls,['n0']);
  const g=geoState(f.store);
- assert.equal(g.results.n0.error,'request_timeout');
- assert.equal(g.results.n0.valid,undefined);
+ assert.equal(g.results.n0.nextAt,now+3600000);
  assert.equal(regionDetails(f.nodes[0],g,now).effectiveRegion,'HK');
- assert.equal(regionDetails(f.nodes[0],g,now).regionBasis,'label');
- const log=JSON.parse(f.store.db.prepare("SELECT data FROM rotation_log WHERE kind='configuration' AND status='applied' ORDER BY at DESC LIMIT 1").get().data);
- assert.deepEqual(log.admissionEvidence.find(row=>row.key==='n0').times,[now,now]);
- const report=f.rotation.report(now);
- assert.equal(report.active.find(n=>n.key==='n0').admissionChecked,true);
- assert.equal(report.active.find(n=>n.key==='n0').admissionVerified,false);
- // Fill scheduling consumes at most five admissions in this round.
- f.rotation.sync(f.live,[],now);
- assert.equal(Object.keys(f.rotation.state().profiles.p.active).length,5);
- const state=f.rotation.state();state.enabled=false;f.rotation.save(state);
- f.setTime(now+61000);await f.geo.tick(f.deps);
- assert.equal(f.calls.length,5);
+ assert.equal(f.rotation.report(now).active.find(n=>n.key==='n0').admissionChecked,true);
+ f.setTime(now+60000);await f.geo.tick(f.deps);
+ assert.deepEqual(f.calls,['n0','n1']);
  f.setTime(now+3600000);await f.geo.tick(f.deps);
- assert.deepEqual(f.calls,['n0','n1','n2','n3','n4','n0']);
+ assert.deepEqual(f.calls,['n0','n1','n0']);
  assert.equal(geoState(f.store).results.n0.nextAt,now+7200000);
- await f.geo.tick(f.deps);assert.equal(f.calls.length,6);
+ assert.deepEqual(f.rotation.state().profiles.p,before);
 });
 
-test('setup failures do not count, and configuration changes invalidate a completed failure before commit',async t=>{
+test('unavailable tokens and configuration changes never roll back entry',async t=>{
  const f=await fixture(t);
  await f.geo.tick({...f.deps,token:async()=>null});
  assert.equal(admissionChecked(f.nodes[0],geoState(f.store),now),false);
- f.setTime(now+3600000);
- await f.geo.tick(f.deps);
- f.rotation.sync(f.live,[],now+3600000);
- assert.equal(Object.keys(f.rotation.state().profiles.p.active).length,5);
- const state=f.rotation.state();state.profiles.p.nodes.n0.configVersion='v2';f.rotation.save(state);
- await f.rotation.apply(()=>{},()=>now+3600000);
- assert.deepEqual(Object.keys(f.rotation.state().profiles.p.active),[]);
- assert.deepEqual(f.rotation.state().profiles.p.queue,f.nodes.map(n=>n.key));
+ f.nodes[0].configVersion='v2';
+ f.rotation.sync(f.live,[],now+60000);
+ await f.rotation.apply(()=>{},()=>now+60000);
+ assert.equal(Object.keys(f.rotation.state().profiles.p.active).length,6);
+ assert.equal(f.geo.planChecks(now+60000)[0].key,'n0');
 });
 
-test('three concurrent exit checks drain one FIFO batch, even with out-of-order completion',async t=>{
- const f=await fixture(t),started=[],closed=[],gates=f.nodes.map(()=>Promise.withResolvers());
- const pending=f.geo.tick({...f.deps,openSession:async n=>{
-  started.push(n.key);
-  return {lookupSelf:true,requestJSON:async()=>{
-   await gates[f.nodes.indexOf(n)].promise;
-   return {ip:'192.0.2.1',country_code:'US'};
-  },close:async()=>{closed.push(n.key);}};
- }});
- const flush=()=>new Promise(resolve=>setImmediate(resolve));
- await flush();
- assert.deepEqual(started,['n0','n1','n2']);
- assert.equal(f.geo.request(started,now).duplicate,3);
- assert.equal(f.rotation.report(now).preview.incoming.filter(n=>n.preparation==='running').length,3);
- await f.geo.tick(f.deps);
- assert.deepEqual(f.calls,[]);
- gates[2].resolve();await flush();
- assert.deepEqual(started,['n0','n1','n2','n3']);
- gates[1].resolve();await flush();
- assert.deepEqual(runningClaims(geoState(f.store)).map(j=>j.key),['n0','n3','n4']);
- gates[3].resolve();gates[4].resolve();await flush();
- f.rotation.sync(f.live,[],now);
- assert.deepEqual(f.rotation.state().profiles.p.active,{});
- gates[0].resolve();await pending;
- assert.equal(closed.length,5);
+test('a slow check does not hold the next fill or permit a second concurrent query',async t=>{
+ const f=await fixture(t),gate=Promise.withResolvers();
+ const pending=f.geo.tick({...f.deps,openSession:async()=>({lookupSelf:true,
+  requestJSON:async()=>{await gate.promise;return {ip:'192.0.2.1',country_code:'US'};},close:async()=>{}})});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(f.geo.request(['n0'],now).duplicate,1);
+ assert.equal(runningClaims(geoState(f.store)).length,1);
+ f.nodes.push({...node,key:'new',id:'new',name:'new'});
+ f.rotation.beginRound(now+60000);f.rotation.sync(f.live,[],now+60000);
+ await f.rotation.apply(()=>{},()=>now+60000);
+ assert.equal(f.rotation.state().profiles.p.active.new.enteredAt,now+60000);
+ await f.geo.tick(f.deps);assert.deepEqual(f.calls,[]);
+ gate.resolve();await pending;
  assert.deepEqual(runningClaims(geoState(f.store)),[]);
- f.rotation.sync(f.live,[],now);
- assert.deepEqual(Object.keys(f.rotation.state().profiles.p.active),['n0','n1','n2','n3','n4']);
 });
 
-test('a fresh 40-slot pool fills in eight batches, then verifies one candidate per round',async t=>{
- const store=new StabilityStore(':memory:');t.after(()=>store.close());store.start(now);
- const rotation=new Rotation(store);rotation.configure({capacity:40,regionRules:{}},now);
- const nodes=Array.from({length:50},(_,i)=>({...node,key:'q'+i,id:'q'+i,name:'q'+i}));
- const geo=new Geolocation(store,{admissionPlan:(s,time)=>rotation.expectedAdmission(s,time)});
- geo.configure({enabled:true,useLookup:true},now);
- const calls=[];
- for(let round=0;round<=10;round++){
-  const at=now+round*60000;
-  rotation.beginRound(at);
-  rotation.sync({profile:'p',nodes,multiSource:true},[],at);
-  await rotation.apply(()=>{},()=>at);
-  assert.equal(Object.keys(rotation.state().profiles.p.active).length,Math.min(40,Math.max(0,round-1)*5));
-  await geo.tick({now:()=>at,token:async()=>'fixture',resolveNode:async j=>nodes.find(n=>n.key===j.key),
-   openSession:async n=>({lookupSelf:true,requestJSON:async()=>{
-    calls.push(n.key);return {ip:'192.0.2.1',country_code:'US'};
-   },close:async()=>{}})});
-  assert.deepEqual(calls,nodes.slice(0,round<=8?round*5:40+round-8).map(n=>n.key));
- }
+test('first multi-source round fills 90, samples all entrants and scores them before any lookup',async t=>{
+ const {round}=await import('../service.mjs');
+ const store=new StabilityStore(':memory:');t.after(()=>store.close());store.start();
+ const rotation=new Rotation(store);rotation.configure({capacity:90,regionRules:{}});
+ const geo=new Geolocation(store);geo.configure({enabled:true,useLookup:true});
+ const nodes=Array.from({length:125},(_,i)=>({...node,key:'q'+i,id:'q'+i,name:'q'+i,sourceId:i%2?'b':'a'}));
+ const live={profile:'p',nodes,multiSource:true};
+ const result=await round({rotation,recorder:store,previous:{},persist:async()=>{},discoverLive:async()=>live,
+  probeNode:async()=>({code:'HTTP_204_VERIFIED',phase:'evidence',detectedAt:Date.now(),ping:12,up:true})});
+ assert.equal(result.selected.length,90);
+ const report=rotation.report();
+ assert.equal(report.active.length,90);
+ assert(report.active.every(n=>n.samples===1&&n.riskScore===0&&n.observeUntil>n.enteredAt));
+ assert.equal(report.queue.length,35);
+ assert.deepEqual(geoState(store).results,{});
+ rotation.configure({capacity:120});
+ rotation.beginRound();rotation.sync(live);await rotation.apply();
+ assert.equal(Object.keys(rotation.state().profiles.p.active).length,120);
+ assert.deepEqual(rotation.state().profiles.p.queue,report.queue.slice(30).map(n=>n.key));
+ assert.equal(rotation.state().roundAdmissions,0);
 });
 
-test('a partial fill caps the next forecast at actual vacancies and reuses cached results',async t=>{
+test('partial vacancies use all available slots, reusing valid cache even with lookup quotas off',async t=>{
  const f=await fixture(t);
  f.rotation.configure({capacity:7},now);
- await f.geo.tick(f.deps);
- f.rotation.sync(f.live,[],now);await f.rotation.apply(()=>{},()=>now);
  const s=f.rotation.state(),p=s.profiles.p;
  for(const key of ['n6','n7','n8']){
   p.nodes[key]={...node,key,id:key,name:key};p.queue.push(key);f.nodes.push(p.nodes[key]);
  }
  f.rotation.save(s);
- const g=geoState(f.store);
- g.results.n5={valid:{nodeKey:'n5',sourceId:'source',configVersion:'v1',source:'fixture',
+ const g=geoState(f.store);g.useLookup=false;
+ for(const n of f.nodes.slice(0,6))g.results[n.key]={valid:{nodeKey:n.key,sourceId:'source',configVersion:'v1',source:'fixture',
   ip:'192.0.2.1',region:'US',queriedAt:now,verifiedAt:now}};
  f.store.meta('geolocation',g);
- assert.deepEqual(f.rotation.expectedAdmission(s,now).incoming,['n5','n6']);
- await f.geo.tick(f.deps);
- assert.deepEqual(f.calls.slice(5),['n6']);
+ assert.deepEqual(f.rotation.expectedAdmission(s,now).incoming,['n6']);
+ await f.geo.tick(f.deps);assert.deepEqual(f.calls,[]);
+ f.rotation.sync(f.live,[],now);await f.rotation.apply(()=>{},()=>now);
+ await f.geo.tick(f.deps);assert.deepEqual(f.calls,['n6']);
 });
 
-test('manual work shares the five slots and a restart recovers every in-flight claim',async t=>{
+test('manual work uses the only slot and a restart recovers every in-flight claim',async t=>{
  const f=await fixture(t);
  f.geo.request(['n5'],now);
  await f.geo.tick(f.deps);
- assert.deepEqual(f.calls,['n5','n0','n1','n2','n3']);
+ assert.deepEqual(f.calls,['n5']);
  const g=geoState(f.store);
  g.claim={key:'n1',id:'first',at:now};
  g.extraClaims=[{key:'n2',id:'second',at:now},{key:'n3',id:'third',at:now}];

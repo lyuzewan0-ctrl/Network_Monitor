@@ -1,6 +1,7 @@
 import {overlaps} from './exclusion-decisions.mjs';
 import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
 import {isIP} from 'node:net';
+import {checkingExit} from './geo-campaign.mjs';
 import {invalidatesPath,GEO_ERRORS} from './geo-errors.mjs';
 export const ADMISSION = Object.freeze({lookahead:15,leadMs:3600000,validMs:7*86400000});
 // A manual assignment is a quota policy, never proof of an exit path.
@@ -22,7 +23,7 @@ export function completedExitAttempt(node,g,now=Date.now()) {
  if(!r)return null;
  let attempt=r.completedAttempt;
  // Older records bind attempts through their stable node key and config version.
- if(!attempt&&g.claim?.key!==node.key&&r.attemptedVersion&&
+ if(!attempt&&!checkingExit(g,node.key)&&r.attemptedVersion&&
    (r.valid?.configVersion===r.attemptedVersion&&!r.error||
     ['exit_ip','region'].includes(r.failure?.operation)&&['connect','tls','request','response','route'].includes(GEO_ERRORS[r.error]?.[0]))) {
   attempt={nodeKey:node.key,sourceId:node.sourceId??null,configVersion:r.attemptedVersion,

@@ -20,10 +20,10 @@ test('trusted exit rejects stale, future, mismatched identity/source/version and
  for(const change of [{nodeKey:'b'},{sourceId:'other'},{configVersion:'old'},{verifiedAt:now-WEEK},{queriedAt:now+1},{region:'OTHER'},{ip:'bad'}]){const bad=structuredClone(g);Object.assign(bad.results.a.valid,change);assert.equal(trustedExit(n,bad,now),false);}
  const q=Array.from({length:30},(_,i)=>'q'+i),nodes=Object.fromEntries(q.map(k=>[k,node(k)]));g.results={q1:result(nodes.q1),q20:result(nodes.q20)};const before=[...q];assert.deepEqual(admissionQueue(q,nodes,g,now),q);assert.deepEqual(q,before);
 });
-test('pre-admission is on demand, bounded and uses one scheduled job; failures keep FIFO and never expand the selected group',async t=>{
+test('vacancy preparation checks one FIFO batch per round; failures keep FIFO and never expand the selected group',async t=>{
  const f=fixture(t),before=f.r.state().profiles.p.queue;let calls=[];
  const deps={now:()=>now,token:async()=>'fixture',resolveNode:async j=>f.nodes.find(n=>n.key===j.key),openSession:async n=>({lookupSelf:true,requestJSON:async()=>{calls.push(n.key);if(n.key==='n0')throw Error('query_failed');return {ip:'8.8.8.8',country_code:'US'};},close:async()=>{}})};
- await f.geo.tick(deps);assert.deepEqual(calls,['n0']);await f.geo.tick(deps);assert.deepEqual(calls,['n0','n1']);assert.deepEqual(f.r.state().profiles.p.queue,before);
+ await f.geo.tick(deps);assert.deepEqual(calls,['n0','n1','n2','n3','n4']);assert.deepEqual(f.r.state().profiles.p.queue,before);
  assert.equal(geoState(f.store).results.n0.nextAt,now+3600000);
  for(let i=0;i<25;i++)await f.geo.tick(deps);assert.equal(calls.length,5);assert.equal(new Set(calls).size,5);assert.ok(calls.length<=ADMISSION.lookahead);
  const s=f.r.state();s.profiles.p.active=Object.fromEntries(Array.from({length:45},(_,i)=>['active'+i,{enteredAt:now}]));s.nextDue=now+2*ADMISSION.leadMs;assert.deepEqual(preAdmissionKeys(s,geoState(f.store),{incoming:[]},now),[]);

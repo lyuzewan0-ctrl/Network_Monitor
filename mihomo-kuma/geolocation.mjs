@@ -3,9 +3,14 @@ import {trustedExit,preAdmissionKeys} from './admission.mjs';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { validRegion } from './regions.mjs';
-import {digest} from './core.mjs';
+import {digest,mapLimit} from './core.mjs';
+import {ordinaryCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
 import {safeFailure,invalidatesPath} from './geo-errors.mjs';
-import {campaignAllows} from './geo-campaign.mjs';
+import {campaignAllows,runningClaims,checkingExit} from './geo-campaign.mjs';
+function saveClaims(g,claims){
+  g.claim=claims[0]??null;
+  g.extraClaims=claims.slice(1);
+}
 export const WEEK=7*86400000;
 export const geoState=store=>({...store.meta('geolocation')??{enabled:false,useLookup:false,overrides:{},results:{},cache:{},jobs:[],claim:null},manualExclusions:activeRules(store)});
 export function regionDetails(node,g,now=Date.now()) {
@@ -24,7 +29,7 @@ export function regionDetails(node,g,now=Date.now()) {
       error:result.error??null,failure:result.error?safeFailure({message:result.error,detail:result.failure?.detail,transport:result.failure?.transport},result.failure?.operation):null,
       status:result.error?(last?'failed_history':'failed_empty'):last?(stale?'expired':'verified'):'never',
       hasHistory:Boolean(last),finishedAt:result.finishedAt??null,override:override??null,
-      observedIP:result.observedIP??null,queued:g.jobs.includes(node.key)||g.claim?.key===node.key}};
+      observedIP:result.observedIP??null,queued:g.jobs.includes(node.key)||checkingExit(g,node.key)}};
 }
 function selectedKeys(store,keys){
   const s=store.meta('rotation'),p=s?.profiles[s.currentProfile],allowed=new Set([...Object.keys(p?.active??{}),...(p?.queue??[])]);
@@ -125,53 +130,89 @@ export class Geolocation {
       const g=geoState(this.store),s=this.store.meta('rotation'),p=s?.profiles[s.currentProfile];
       if(!g.enabled)throw new Error('GEO_DISABLED');
       const chosen=selectedKeys(this.store,keys).keys;let added=0,duplicate=0,throttled=0;
-      for(const key of chosen){if(g.jobs.includes(key)||g.claim?.key===key)duplicate++;
+      for(const key of chosen){if(g.jobs.includes(key)||checkingExit(g,key))duplicate++;
         else if(now-(g.results[key]?.lastAttemptAt??0)<60000||!campaignAllows(g,key,now))throttled++;
         else {g.jobs.push(key);added++;}}
       this.store.meta('geolocation',g);return {queued:g.jobs.length,added,duplicate,throttled};
     });
   }
-  async tick({resolveNode,requestJSON,openSession,token,now=Date.now}){
-    if(this.busy)return;this.busy=true;
-    let job;
-    try{
-      job=this.store.transaction(()=>{
-        const g=geoState(this.store);if(!g.enabled)return null;
-        // A crashed job is kept for a short recovery delay, never retried on
-        // every stability round. Requests and successful history are separate.
-        if(g.claim){
-          if(now()-g.claim.at<60000)return null;
-          const old=g.results[g.claim.key]??{};
-          g.results[g.claim.key]={...old,error:'interrupted',failure:safeFailure({message:'interrupted'}),finishedAt:now(),nextAt:now()+3600000};
-          const interrupted=g.campaign?.attempts[g.claim.key]?.find(a=>a.id===g.claim.id);
-          if(interrupted)Object.assign(interrupted,{status:'failed',error:'interrupted',failure:safeFailure({message:'interrupted'}),finishedAt:now()});
-          g.claim=null;
-        }
-        const s=this.store.meta('rotation'),p=s?.profiles[s.currentProfile];
-        const due=Object.keys(p?.active??{}).filter(key=>{
+  // Freeze the FIFO selection before any result can change a region quota.
+  planChecks(now){
+    return this.store.transaction(()=>{
+      const g=geoState(this.store);
+      if(!g.enabled)return [];
+      const claims=runningClaims(g);
+      if(claims.some(job=>now-job.at<60000))return [];
+      for(const job of claims){
+        const failure=safeFailure({message:'interrupted'});
+        g.results[job.key]={...g.results[job.key],error:'interrupted',failure,finishedAt:now,nextAt:now+3600000};
+        const attempt=g.campaign?.attempts[job.key]?.find(a=>a.id===job.id);
+        if(attempt)Object.assign(attempt,{status:'failed',error:'interrupted',failure,finishedAt:now});
+      }
+      saveClaims(g,[]);
+      const s=this.store.meta('rotation'),p=s?.profiles[s.currentProfile];
+      const allowed=new Set([...Object.keys(p?.active??{}),...(p?.queue??[])]);
+      g.jobs=g.jobs.filter(k=>allowed.has(k));
+      this.store.meta('geolocation',g);
+      if(!p)return [];
+      const ready=k=>campaignAllows(g,k,now)&&now-(g.results[k]?.lastAttemptAt??0)>=60000;
+      const manual=g.jobs.find(ready);
+      const near=preAdmissionKeys(s,g,this.admissionPlan(s,now),now);
+      const pending=near.filter(k=>ready(k)&&(now>=(g.results[k]?.nextAt??0)||
+        g.results[k]?.attemptedVersion!==(p.nodes[k].configVersion??p.nodes[k].id)));
+      // Only the selected vacancy candidates get extra slots. Manual checks
+      // retain first priority and active-node refreshes stay single-job.
+      const vacancies=ordinaryCapacity(s)-Object.keys(p.active).length;
+      const limit=vacancies>0?ORDINARY_BATCH:1;
+      const keys=new Set(manual?[manual]:[]);
+      for(const key of pending.slice(0,Math.max(1,vacancies)))keys.add(key);
+      if(!keys.size){
+        const due=Object.keys(p.active).find(key=>{
           const r=g.results[key],entry=p.active[key].enteredAt;
-          if(entry==null||g.useLookup&&trustedExit(p.nodes[key],g,now()))return false;
+          if(entry==null||!campaignAllows(g,key,now)||g.useLookup&&trustedExit(p.nodes[key],g,now))return false;
           if(!r)return true;
-          if(r.attemptedVersion!==(p.nodes[key].configVersion??p.nodes[key].id))return now()-(r.lastAttemptAt??0)>=60000;
-          if(r.error)return now()>=(r.nextAt??0);
-          return r.entry!==entry&&now()-(r.lastAttemptAt??0)>=60000||now()>=(r.nextAt??0);
+          if(r.attemptedVersion!==(p.nodes[key].configVersion??p.nodes[key].id))return now-(r.lastAttemptAt??0)>=60000;
+          if(r.error)return now>=(r.nextAt??0);
+          return r.entry!==entry&&now-(r.lastAttemptAt??0)>=60000||now>=(r.nextAt??0);
         });
-        const allowed=new Set([...Object.keys(p?.active??{}),...(p?.queue??[])]);g.jobs=g.jobs.filter(k=>allowed.has(k));
-        const index=g.jobs.findIndex(k=>campaignAllows(g,k,now())&&now()-(g.results[k]?.lastAttemptAt??0)>=60000);
-        const near=p?preAdmissionKeys(s,g,this.admissionPlan(s,now()),now()):[];
-        const pre=near.find(k=>campaignAllows(g,k,now())&&now()-(g.results[k]?.lastAttemptAt??0)>=60000&&
-          (now()>=(g.results[k]?.nextAt??0)||g.results[k]?.attemptedVersion!==(p.nodes[k].configVersion??p.nodes[k].id)));
-        const key=index>=0?g.jobs.splice(index,1)[0]:pre??due.find(k=>campaignAllows(g,k,now()));
-        if(!key){this.store.meta('geolocation',g);return null;}
-        const claim={key,preAdmission:near.includes(key),at:now(),id:randomUUID(),profile:s.currentProfile,entry:p?.active[key]?.enteredAt??null,sourceId:p.nodes[key].sourceId??null,configVersion:p.nodes[key].configVersion??p.nodes[key].id};
-        const prior=g.results[key]??{};
-        if(g.campaign&&g.campaign.status==='active'){
-          (g.campaign.attempts[key]??=[]).push({id:claim.id,at:claim.at,status:'running'});
-        }
-        g.results[key]={...prior,entry:claim.entry,attemptedVersion:claim.configVersion,lastAttemptAt:now(),nextAt:now()+WEEK};
-        g.claim=claim;this.store.meta('geolocation',g);return claim;
+        if(due)keys.add(due);
+      }
+      return [...keys].slice(0,limit).map(key=>({key,manual:key===manual,preAdmission:near.includes(key),
+        profile:s.currentProfile,sourceId:p.nodes[key].sourceId??null,configVersion:p.nodes[key].configVersion??p.nodes[key].id}));
+    });
+  }
+  // Claim only once a worker is available. A restart leaves unstarted
+  // candidates eligible and each in-flight request has its own recovery ID.
+  claimCheck(task,now){
+    return this.store.transaction(()=>{
+      const g=geoState(this.store),s=this.store.meta('rotation'),p=s?.profiles[s.currentProfile];
+      const {key}=task,node=p?.nodes[key];
+      if(!g.enabled||!node||s.currentProfile!==task.profile||(node.sourceId??null)!==task.sourceId||
+        (node.configVersion??node.id)!==task.configVersion||checkingExit(g,key)||!campaignAllows(g,key,now))return null;
+      if(task.preAdmission&&!task.manual&&(!s.enabled||s.pending||!g.useLookup||!p.queue.includes(key)))return null;
+      g.jobs=g.jobs.filter(k=>k!==key);
+      const claim={...task,at:now,id:randomUUID(),entry:p.active[key]?.enteredAt??null};
+      if(g.campaign?.status==='active'){
+        (g.campaign.attempts[key]??=[]).push({id:claim.id,at:now,status:'running'});
+      }
+      g.results[key]={...g.results[key],entry:claim.entry,attemptedVersion:claim.configVersion,lastAttemptAt:now,nextAt:now+WEEK};
+      saveClaims(g,[...runningClaims(g),claim]);
+      this.store.meta('geolocation',g);
+      return claim;
+    });
+  }
+  async tick({now=Date.now,onProgress=()=>{},...deps}){
+    if(this.busy)return;
+    this.busy=true;
+    try{
+      await mapLimit(this.planChecks(now()),3,async task=>{
+        const job=this.claimCheck(task,now());
+        if(job)await this.runCheck(job,deps,now);
+        onProgress();
       });
-      if(!job)return;
+    }finally{this.busy=false;}
+  }
+  async runCheck(job,{resolveNode,requestJSON,openSession,token},now){
       let valid=null,error=null,failure=null,observedIP=null,cacheHit=false,session=null,operation='prepare';
       try{
         const secret=await token();if(!secret)throw new Error('token_missing');
@@ -205,7 +246,8 @@ export class Geolocation {
       if(valid)valid={...valid,nodeKey:job.key,sourceId:job.sourceId,configVersion:job.configVersion,
         ...(session?.evidence?{evidence:structuredClone(session.evidence)}:{})};
       this.store.transaction(()=>{
-        const g=geoState(this.store);if(g.claim?.id!==job.id)return;
+        const g=geoState(this.store),claims=runningClaims(g);
+        if(!claims.some(c=>c.id===job.id))return;
         const r=g.results[job.key]??{};
         // Failed attempts never erase a previously valid lookup.
         const finishedAt=now();
@@ -218,8 +260,7 @@ export class Geolocation {
         const attempt=g.campaign?.attempts[job.key]?.find(a=>a.id===job.id);
         if(attempt)Object.assign(attempt,{status:error?'failed':'success',finishedAt:now(),error,failure,
           observedIP,valid:valid?structuredClone(valid):null});
-        g.claim=null;this.store.meta('geolocation',g);
+        saveClaims(g,claims.filter(c=>c.id!==job.id));this.store.meta('geolocation',g);
       });
-    }finally{this.busy=false;}
   }
 }

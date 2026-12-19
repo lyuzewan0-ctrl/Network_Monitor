@@ -1,4 +1,7 @@
 import {isIP} from 'node:net';
+// Keep the first claim in its existing slot for upgrades and service health checks.
+export const runningClaims=g=>g.claim?[g.claim,...(g.extraClaims??[])]:[];
+export const checkingExit=(g,key)=>runningClaims(g).some(job=>job.key===key);
 export function campaignAllows(g,key,now){
  const c=g.campaign;if(!c||c.status==='completed')return true;
  return c.status==='active'&&now<c.deadline&&now<c.leaseUntil&&c.nodes.some(n=>n.key===key)&&
@@ -18,7 +21,7 @@ export function campaignReport(g,now=Date.now()){
  const rows=c.nodes.map(n=>{const r=g.results[n.key]??{},a=c.attempts[n.key]??[];
    const proven=provenResult({...n,profile:c.profile},r,now),old=c.history[n.key]?.valid;
    return {key:n.key,name:n.name,type:n.type,reachable:c.reachable.includes(n.key),attempts:a.length,
-     queued:g.jobs.includes(n.key),running:g.claim?.key===n.key,proven,
+     queued:g.jobs.includes(n.key),running:checkingExit(g,n.key),proven,
      oldHistory:Boolean(old),currentSuccess:proven&&r.valid.verifiedAt>=c.startedAt,
      error:r.error??null,detail:r.failure?.detail??null,operation:r.failure?.operation??null,
      result:r.valid??null,finishedAt:r.finishedAt??null,lastAttemptAt:r.lastAttemptAt??null,

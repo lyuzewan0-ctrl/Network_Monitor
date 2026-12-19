@@ -1,5 +1,6 @@
 import {config} from '../network-monitor.config.cjs';
-import {ordinaryCapacity,validateCapacity} from './pool-capacity.mjs';
+import {checkingExit} from './geo-campaign.mjs';
+import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
 import {undoOrdinary,blocksEvaluation} from './exclusion-decisions.mjs';
 import {activeRules,readPolicy,excludedAt,excludedDuration,evaluationRecords} from './manual-exclusions.mjs';
 import {ADMISSION,admissionReady,admissionQueue,admissionStatus,admissionChecked,completedExitAttempt,preAdmissionKeys,syncFrontFifo,trustedExit} from './admission.mjs';
@@ -12,7 +13,7 @@ import { geoState, regionDetails } from './geolocation.mjs';
 import {EARLY,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
 
 export const CAPACITY = 45;
-export const BATCH = 5;
+export const BATCH = ORDINARY_BATCH;
 export const MAX_PINNED = 5;
 const RETRY_MS = 60000;
 // Slow, healthy rounds can exceed 90 seconds. This freshness limit does not
@@ -445,7 +446,9 @@ export class Rotation {
     const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),regionOf);
     // The visible next group is also the preparation group, regardless of the
     // due window or outgoing recovery protections. This never commits entry.
-    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),BATCH,regionOf),tentative:true};
+    const vacancies=ordinaryCapacity(s)-Object.keys(p.active).length;
+    const limit=vacancies>0?Math.min(vacancies,BATCH):BATCH;
+    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),limit,regionOf),tentative:true};
   }
   preview(s,now,healthyKeys=null,kind='auto',{plan:preparedPlan,geolocation=geoState(this.store)}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
@@ -559,11 +562,11 @@ export class Rotation {
         const waitingReason=!s.enabled?'轮换已暂停':!view.available?'等待采集恢复':s.nextDue&&now<s.nextDue?'等待轮换时间及保护条件':'等待可轮出成员满足保护条件';
         view.incoming=expected.incoming.map(k=>({...nodes[k],decision:expected.tentative?'fifo_forecast':'fifo',forecast:expected.tentative,waitingReason}));
         if(expected.tentative)view.incomingTentative=true;
-        view.forecastNote='按 FIFO、冷却及地区名额确定预计轮入，每轮最多执行一个出口核验任务。整批成员完成一次核验尝试即可入场，成功和失败均计入完成；有效成功缓存可复用。失败后每小时重试，实际入场同时等待轮换时间和保护条件。';
+        view.forecastNote='按 FIFO、冷却及地区名额确定预计轮入，补位时每轮最多核验 5 个节点，同时最多 3 个。满池后每轮最多核验 1 个。整批成员完成一次核验尝试即可入场，成功和失败均计入完成；有效成功缓存可复用。失败后每小时重试，实际入场同时等待轮换时间和保护条件。';
         view.forecastSkipped=expected.skipped;
         for(const n of view.incoming){
           const result=g.results[n.key]??{};
-          n.preparation=n.admissionVerified?'cached':g.claim?.key===n.key?'running':!g.enabled||!g.useLookup?'disabled':!s.enabled?'paused':result.attemptedVersion===(n.configVersion??n.id)&&now<(result.nextAt??0)?'retry_wait':'scheduled';
+          n.preparation=n.admissionVerified?'cached':checkingExit(g,n.key)?'running':!g.enabled||!g.useLookup?'disabled':!s.enabled?'paused':result.attemptedVersion===(n.configVersion??n.id)&&now<(result.nextAt??0)?'retry_wait':'scheduled';
           n.preparationRetryAt=n.preparation==='retry_wait'?result.nextAt:null;
           Object.assign(nodes[n.key],{preparation:n.preparation,preparationRetryAt:n.preparationRetryAt});
         }

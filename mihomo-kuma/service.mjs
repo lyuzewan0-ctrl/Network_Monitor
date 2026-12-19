@@ -176,10 +176,9 @@ async function main() {
             live = {...await catalog.sync(),probeInterface:route.name};
             return live;
           },probeNode:p=>probe((...args)=>catalog.getFor(p)(...args),p) });
-        // Optional old-board exit checks share its budget. Run one job only
-        // after all original probes finish; the web server never probes.
+        // Run exit checks after ordinary probes release their three slots.
         const maintenanceStart=Date.now();onProgress();
-        if (live && !previous.error?.startsWith('PROBE_INTERFACE_')) await geo.tick({token:loadToken,resolveNode:async job=>{
+        if (live && !previous.error?.startsWith('PROBE_INTERFACE_')) await geo.tick({onProgress,token:loadToken,resolveNode:async job=>{
           const source=catalog.state(),node=source.nodes[job.key];
           return node?.present&&source.sources[node.sourceId]?.enabled&&node.configVersion===job.configVersion?node:null;
         },openSession:node=>openMultiSession(catalog,node)});

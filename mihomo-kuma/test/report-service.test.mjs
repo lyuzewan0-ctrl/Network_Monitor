@@ -10,6 +10,16 @@ import {Rotation} from '../rotation.mjs';
 import {createServer} from '../stability-server.mjs';
 import {historyReport} from '../report-history.mjs';
 const workerURL=new URL('./report-worker-fixture.mjs',import.meta.url);
+test('shared reports survive one disconnected reader and abandoned jobs are never reused',async t=>{
+ const service=new ReportService({workerURL});t.after(()=>service.close());
+ const a=new AbortController(),b=new AbortController(),options={delay:30};
+ const first=service.get('slow',options,a.signal),second=service.get('slow',options,b.signal);
+ assert.equal(first,second);a.abort();assert.equal((await second).calls,1);
+ service.invalidate();
+ const c=new AbortController(),old=service.get('slow',options,c.signal);c.abort();
+ const replacement=service.get('slow',options);
+ assert.notEqual(old,replacement);await assert.rejects(old,/REPORT_CANCELLED/);assert.equal((await replacement).calls,3);
+});
 
 test('coalesces concurrent reads, invalidates writes and clock expiry, never caches an in-flight obsolete result',async t=>{
   let revision=0,clock=0;

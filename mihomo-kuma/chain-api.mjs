@@ -7,8 +7,9 @@ import {ChainCampaign} from './chain-campaign.mjs';
 export function chainReport(options={},file=CHAIN_DB){
   if(!existsSync(file))return {state:'not_started'};
   const store=new ChainStore(file,{readOnly:true,exclusionFile:options.exclusionFile});try{
+    store.db.exec('PRAGMA cache_size=-32768');
     const policy=store.readExclusionPolicy();store.readExclusionPolicy=()=>policy;
-    store.db.exec('BEGIN');try{return new ChainCampaign(store).report(options);}finally{store.db.exec('COMMIT');}
+    store.db.exec('BEGIN');try{return new ChainCampaign(store,{check:options.check}).report(options);}finally{store.db.exec('COMMIT');}
   }finally{store.close();}
 }
 export function chainSettings(input,file=CHAIN_DB){

@@ -1,4 +1,4 @@
-import {ViewRefresh} from './view-refresh.mjs';
+import {ViewRefresh,loadOrdinary,WindowPreview} from './view-refresh.mjs';
 import {initializeAppearance,tableColumns} from './presentation.mjs';
 initializeAppearance();
 'use strict';
@@ -53,7 +53,9 @@ async function request(url,input,signal){const r=await fetch(url,input===undefin
 const json=async(url,input,signal)=>(await request(url,input,signal)).json();
 function fail(e){$('error').hidden=false;$('error').textContent=e.message==='GEO_PREVIEW_CHANGED'?'名单或核验结果已变化，请重新预览。':e.message;}
 function options(id,values){const prior=$(id).value;$(id).replaceChildren(...values.map(([value,label])=>new Option(label,value)));if(values.some(v=>v[0]===prior))$(id).value=prior;}
-function panel(title){$('detail-title').textContent=title;$('detail-body').replaceChildren();$('detail').hidden=false;$('detail').scrollTop=0;return $('detail-body');}
+let diagnosticRequest;
+function closePanel(){diagnosticRequest?.abort();$('detail').hidden=true;}
+function panel(title){diagnosticRequest?.abort();$('detail-title').textContent=title;$('detail-body').replaceChildren();$('detail').hidden=false;$('detail').scrollTop=0;return $('detail-body');}
 function fields(root,data){const dl=E('dl');for(const [k,v]of Object.entries(data)){dl.append(E('dt',k),E('dd',v??'—'));}root.append(dl);}
 function compactTable(root,rows){
  if(!rows?.length){root.append(E('p','暂无记录'));return;}
@@ -281,42 +283,92 @@ function details(n){
  }else{const proof=section(root,'组合路径核验');proof.append(E('p','组合实际轮入后才核验最终出口地区。路径证明绑定具体前置 → 后置及版本，沿用6小时有效期；相同出口 IP 的地区缓存可复用7天。地区查询失败单独重试，不计作节点连接失败。'));if(n.exit)fields(proof,{最终出口IP:n.exit.ip,最终出口地区:finalRegion(n.exit),地区核验状态:finalRegionStatus(n.exit),地区查询时间:date(n.exit.regionQueriedAt),地区查询异常:n.exit.regionError?textValue('error',n.exit.regionError):'无',地区重试不早于:date(n.exit.regionRetryAt),路径核验:n.exitStatus,核验时间:date(n.exit.at),核验有效至:date(n.exit.at+state.chain.settings.exitEveryMs),当前版本:n.version});if(n.verifiedPaths!=null)proof.append(E('p',`已核验组合 ${n.verifiedPaths}/${n.partners}；以下证据分别属于具体路径。`));evidence(proof,'组合路径核验依据',n.exit??state.chain.batch.targets.filter(t=>t.frontKey===n.key||t.backKey===n.key).map(t=>({name:t.name,exit:exitFor(t)})));evidence(root,'完整观察与评分记录',n);}
 }
 const snapshots=new Map(),viewPreferences=new Map();
+const snapshotKey=(view,period)=>['ordinary','chain'].includes(view)?view+'/'+period:view;
+async function loadView(key,signal,rotation){
+ const [view,window]=key.split('/'),payload={},started=Date.now();
+ if(view==='ordinary')Object.assign(payload,await loadOrdinary(url=>json(url,undefined,signal),window,rotation));
+ if(view==='chain')payload.chain=await json('/api/chain?'+new URLSearchParams({window,view:'table'}),undefined,signal);
+ if(view==='subscriptions')payload.subscriptions=await json('/api/subscriptions',undefined,signal);
+ if(view==='history')Object.assign(payload,await json('/api/history',undefined,signal));
+ return {view,window,payload,started,at:Date.now()};
+}
+const preview=new WindowPreview((key,signal)=>loadView(key,signal,state.rotation));
+let previewTimer;
+function stopPreview(){clearTimeout(previewTimer);preview.stop();}
+function prepareWindows(){
+ clearTimeout(previewTimer);
+ const view=state.view;
+ if(!['ordinary','chain'].includes(view)||preview.pending||state.busy||document.hidden||state.paused||!$('detail').hidden)return;
+ // One background read per alternative window per sample period at most.
+ const key=['6h','24h','1week'].filter(w=>w!==$('window').value).map(w=>snapshotKey(view,w))
+  .find(k=>!snapshots.has(k)||Date.now()-snapshots.get(k).started>=60000);
+ if(!key)return;
+ previewTimer=setTimeout(()=>preview.start(key,result=>{
+  snapshots.set(key,result);
+  queueMicrotask(prepareWindows);
+ }),250);
+}
+function displayedTime(){
+ const report=state.view==='ordinary'?state.analysis:state.view==='chain'?state.chain:null;
+ const period=report?.window??report?.ranking?.window;
+ return report?.now?({'6h':'6 小时','24h':'24 小时','1week':'1 周'}[period]??'')+' · '+date(report.now):'上次数据';
+}
 const refreshLoop=new ViewRefresh({
  enabled:()=>!state.paused&&!document.hidden,
- onBusy:busy=>{state.busy=busy;$('refresh').disabled=busy;$('grid').setAttribute('aria-busy',String(busy));if(busy)$('updated').textContent=state.rows.length?'正在更新，暂显示上次数据':'正在读取';else{const ready=state.view==='ordinary'?Boolean(state.rotation&&state.analysis):state.view==='chain'?Boolean(state.chain):state.view==='subscriptions'?Boolean(state.subscriptions):Boolean(state.rotation&&state.chain);$('settings').disabled=!ready;$('diagnostics').disabled=!ready;}},
- onError:e=>{fail(e);$('updated').textContent='更新失败'+(state.rows.length?'，保留上次数据':'');},
- load:async signal=>{
-  const view=state.view,window=$('window').value,mode=$('score').value,payload={};
-  if(view==='ordinary')[payload.rotation,payload.analysis]=await Promise.all([json('/api/rotation',undefined,signal),json('/api/analysis?'+new URLSearchParams({window,mode,view:'table'}),undefined,signal)]);
-  if(view==='chain')payload.chain=await json('/api/chain?'+new URLSearchParams({window}),undefined,signal);
-  if(view==='subscriptions')payload.subscriptions=await json('/api/subscriptions',undefined,signal);
-  if(view==='history')Object.assign(payload,await json('/api/history',undefined,signal));
-  return {view,window,mode,payload,at:Date.now()};
+ onBusy:busy=>{
+  state.busy=busy;$('refresh').disabled=busy;$('grid').setAttribute('aria-busy',String(busy));
+  if(busy)$('updated').textContent=state.rows.length?'正在更新，暂显示 '+displayedTime():'正在读取';
+  else{
+   const ready=state.view==='ordinary'?Boolean(state.rotation&&state.analysis):state.view==='chain'?Boolean(state.chain):state.view==='subscriptions'?Boolean(state.subscriptions):Boolean(state.rotation&&state.chain);
+   $('settings').disabled=!ready;$('diagnostics').disabled=!ready;
+  }
  },
- apply:result=>{Object.assign(state,result.payload);state.fullAnalysis=false;state.fullHistory=false;if(state.view==='history')state.cursor??=state.rotation.nextLogCursor;
-  snapshots.set(result.view,result);$('error').hidden=true;build();$('updated').textContent='读取于 '+date(result.at);}
+ onError:e=>{fail(e);$('updated').textContent='更新失败'+(state.rows.length?'，保留 '+displayedTime():'');},
+ load:(signal,reason)=>{
+  clearTimeout(previewTimer);
+  const key=snapshotKey(state.view,$('window').value);
+  if(reason?.switching){
+   const pending=preview.take(key,signal);
+   if(pending)return pending;
+   const cached=snapshots.get(key);
+   if(cached&&Date.now()-cached.started<10000)return cached;
+  }
+  preview.stop();
+  return loadView(key,signal,reason?.rotation);
+ },
+ apply:result=>{Object.assign(state,result.payload);if(state.view==='history')state.cursor??=state.rotation.nextLogCursor;
+  snapshots.set(snapshotKey(result.view,result.window),result);$('error').hidden=true;build();$('updated').textContent='读取于 '+date(result.at);
+  queueMicrotask(prepareWindows);}
 });
 function refresh(){return refreshLoop.refresh();}
+function switchWindow(){
+ const rotation=state.rotation;
+ state.sort=null;closePanel();
+ const cached=snapshots.get(snapshotKey(state.view,$('window').value));
+ const age=cached?Date.now()-cached.started:Infinity;
+ if(age>=10000&&age<90000){Object.assign(state,cached.payload);build();}
+ void refreshLoop.refresh({rotation,switching:true});
+}
 function navigate(view,push=true){
  if(!Object.hasOwn(labels,view))return;
- refreshLoop.cancel();
+ refreshLoop.cancel();closePanel();
  const ids=['scope','window','score','search','source','region','chain-rank'];
  viewPreferences.set(state.view,{fields:Object.fromEntries(ids.map(id=>[id,$(id).value])),sort:state.sort,selected:state.selected,older:state.older,cursor:state.cursor});
- state.view=view;state.fullAnalysis=false;state.rotation=null;state.analysis=null;state.chain=null;state.subscriptions=null;state.rows=[];state.filtered=[];state.columns=[];state.sort=null;state.selected=new Set();state.verification='all';state.older=[];state.cursor=null;
+ state.view=view;state.rotation=null;state.analysis=null;state.chain=null;state.subscriptions=null;state.rows=[];state.filtered=[];state.columns=[];state.sort=null;state.selected=new Set();state.verification='all';state.older=[];state.cursor=null;
  for(const id of ['search','summary','note','notice','selection','message']){if(id==='search')$(id).value='';else $(id).textContent='';}
  $('error').hidden=true;$('detail').hidden=true;$('columns').open=$('tools').open=$('explanation').open=false;$('notice').hidden=$('clear-selection').hidden=true;delete $('column-options').dataset.signature;$('column-options').replaceChildren();$('grid').tHead.replaceChildren();$('grid').tBodies[0].replaceChildren();
  $('window').value='24h';$('score').value='weighted';$('chain-rank').value='all';setup();
  const prior=viewPreferences.get(view);
  if(prior){state.sort=prior.sort;state.selected=prior.selected;state.older=prior.older;state.cursor=prior.cursor;for(const id of ids)if(id!=='source'&&id!=='region')$(id).value=prior.fields[id];}
- const cached=snapshots.get(view);
- if(cached&&cached.window===$('window').value&&cached.mode===$('score').value){Object.assign(state,cached.payload);build();if(prior){$('source').value=prior.fields.source;$('region').value=prior.fields.region;render();} }
+ const cached=snapshots.get(snapshotKey(view,$('window').value));
+ if(cached){Object.assign(state,cached.payload);build();if(prior){$('source').value=prior.fields.source;$('region').value=prior.fields.region;render();} }
  if(push)history.pushState({view},'',view==='ordinary'?'/':view==='subscriptions'?'/subscriptions':'/'+view);
  document.title=labels[view]+' · Network Monitor';void refresh();
 }
 for(const link of document.querySelectorAll('nav a[data-view]'))link.addEventListener('click',event=>{if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();if(link.dataset.view!==state.view)navigate(link.dataset.view);});
 window.addEventListener('popstate',()=>navigate(location.pathname==='/chain'?'chain':location.pathname==='/subscriptions'?'subscriptions':location.pathname==='/history'?'history':'ordinary',false));
-document.addEventListener('visibilitychange',()=>{if(document.hidden)refreshLoop.pause();else if(!state.paused)void refresh();});
-window.addEventListener('pagehide',()=>refreshLoop.cancel());
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopPreview();refreshLoop.pause();}else if(!state.paused)void refresh();});
+window.addEventListener('pagehide',()=>{stopPreview();refreshLoop.cancel();});
 async function write(url,input){try{const r=await json(url,input);snapshots.clear();$('message').textContent='操作已保存；在现有调度边界生效。';await refresh();return r;}catch(e){fail(e);throw e;}}
 function action(label,fn){const b=E('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(fail);return b;}
 function checkbox(value){const i=E('input');i.type='checkbox';i.checked=value;return i;}
@@ -361,12 +413,33 @@ function subscriptionPanel(root,n){fields(root,{用途:n.kind==='front'?'普通 
 async function downloadConfig(){try{const r=await request('/api/subscriptions/export',{});download(await r.blob(),'network-monitor-chain.yaml');}catch(e){fail(e);}}
 function download(blob,name){const url=URL.createObjectURL(blob),a=E('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function exportCSV(){const rows=state.filtered.filter(r=>!state.selected.size||state.selected.has(r.key)),quote=v=>'"'+String(v??'').replaceAll('"','""').replace(/^[=+@-]/,"'$&")+'"';const cols=state.columns;download(new Blob(['\ufeff'+[cols.map(c=>quote(c.title)).join(','),...rows.map(r=>cols.map(c=>{const v=c.format(c.value(r));return quote(v instanceof Node?v.textContent:v);}).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'network-monitor-'+state.view+'.csv');}
-setup();$('close-detail').onclick=()=>{$('detail').hidden=true;};document.addEventListener('keydown',e=>{if(e.key==='Escape')$('detail').hidden=true;});$('refresh').onclick=refresh;$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused)refreshLoop.pause();else void refresh();};$('search').oninput=render;
-$('chain-rank').onchange=()=>{state.sort=null;build();};$('scope').onchange=()=>{state.sort=null;build();};for(const id of ['source','region'])$(id).onchange=render;for(const id of ['window','score'])$(id).onchange=()=>{state.sort=null;refresh();};$('clear-selection').onclick=()=>{state.selected.clear();render();};$('export').onclick=exportCSV;$('settings').onclick=settings;
+setup();$('close-detail').onclick=closePanel;document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});$('refresh').onclick=refresh;$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused){stopPreview();refreshLoop.pause();}else void refresh();};$('search').oninput=render;
+$('chain-rank').onchange=()=>{state.sort=null;build();};$('scope').onchange=()=>{state.sort=null;build();};for(const id of ['source','region'])$(id).onchange=render;
+$('window').onchange=switchWindow;
+$('window').onpointerenter=$('window').onfocus=prepareWindows;
+$('score').onchange=()=>{state.sort=null;render();};
+$('clear-selection').onclick=()=>{state.selected.clear();render();};$('export').onclick=exportCSV;$('settings').onclick=settings;
 async function retrySelected(){try{const r=await write('/api/geolocation/verify',{keys:[...state.selected]});$('message').textContent=`新增 ${r.added} · 已排队 ${r.duplicate} · 节流 ${r.throttled} · 共 ${r.queued}。使用现有单任务调度。`;}catch{}};
 
-$('diagnostics').onclick=async()=>{if(state.view==='history'&&!state.fullHistory){const generation=refreshLoop.generation;try{const [rotation,chain]=await Promise.all([json('/api/rotation'),json('/api/chain')]);if(generation!==refreshLoop.generation)return;Object.assign(state,{rotation,chain,fullHistory:true});}catch(e){fail(e);return;}}if(state.view==='ordinary'&&!state.fullAnalysis){const generation=refreshLoop.generation;try{const full=await json('/api/analysis?'+new URLSearchParams({window:$('window').value,mode:$('score').value}));if(generation!==refreshLoop.generation)return;state.analysis=full;state.fullAnalysis=true;}catch(e){fail(e);return;}}const root=panel('采集诊断与调度');if(state.view==='subscriptions'){showData(root,'来源更新状态',state.subscriptions.sources);diagnosticRaw(root,state.subscriptions);return;}if(state.view==='ordinary'||state.view==='history'){
- const r=state.rotation,collection=state.analysis?.collection;
+$('diagnostics').onclick=async()=>{
+ stopPreview();
+ const view=state.view,window=$('window').value,mode=$('score').value;
+ const root=panel('采集诊断与调度');
+ if(view==='subscriptions'){showData(root,'来源更新状态',state.subscriptions.sources);diagnosticRaw(root,state.subscriptions);return;}
+ diagnosticRequest=new AbortController();
+ const {signal}=diagnosticRequest,read=url=>json(url,undefined,signal),data={};
+ root.append(E('p','正在读取完整诊断记录…'));
+ try{
+  if(view==='ordinary'){
+   [data.rotation,data.analysis]=await Promise.all([read('/api/rotation'),read('/api/analysis?'+new URLSearchParams({window,mode}))]);
+  }else if(view==='history'){
+   [data.rotation,data.chain]=await Promise.all([read('/api/rotation'),read('/api/chain')]);
+  }else data.chain=await read('/api/chain?'+new URLSearchParams({window}));
+ }catch(e){if(!signal.aborted){root.replaceChildren(E('p','诊断记录读取失败'));fail(e);}return;}
+ if(signal.aborted)return;
+ root.replaceChildren();
+ if(view==='ordinary'||view==='history'){
+ const r=data.rotation,collection=data.analysis?.collection;
  fields(root,{采集状态:collection?.ok?'正常':textValue('code',collection?.code??'NO_RECENT_COMPLETE_ROUND'),探测出口网卡:collection?.round?.probeInterface??'待确认',下次轮换:date(r.nextDue),普通节点核验队列:r.geolocation.queued});
  if(state.view==='ordinary'){
   root.append(E('h3','普通节点核验与地区诊断'));const controls=E('div');controls.className='diagnostic-controls';root.append(controls);
@@ -375,10 +448,11 @@ $('diagnostics').onclick=async()=>{if(state.view==='history'&&!state.fullHistory
   for(const [id,label,fn] of [['calibrate','按核验地区校准',()=>previewRegion('calibration')],['manual','预览手动指定',()=>previewRegion('manual',manual.value)],['clear-override','取消手动 / 校准',()=>previewRegion('clear')],['retry-verification','手动重试所选普通节点核验',retrySelected]]){const b=action(label,fn);b.id=id;b.dataset.selectionAction='1';b.disabled=!state.selected.size;controls.append(b);}
   root.append(E('p','先按 FIFO、地区名额与冷却规则确定预计轮入，再复用缓存或自动核验；核验未完成时保留当前监控与候选位置，后方已核验节点不能插队。失败保留位置并按原节流重试。手动重试共用既有单任务预算。组合路径由链式池另行自然核验。'));
  }
- showData(root,'采集详情',state.analysis?.collection);planning(root,r);diagnosticRaw(root,{rotation:r,analysis:state.analysis,chain:state.chain});
- }else {const round=state.chain.round;
+ showData(root,'采集详情',collection);planning(root,r);diagnosticRaw(root,data);
+ }else {const round=data.chain.round;
  fields(root,{探测出口网卡:round?.probeInterface??'待确认',...(round?.error?{采集异常:textValue('error',round.error)}:{})});
- showData(root,'链式轮次 / 覆盖 / 预算',{round,producer:state.chain.producer,coverage:state.chain.evaluation?.coverage,settings:state.chain.settings,pending:state.chain.pending,sourceError:state.chain.sourceError});if(state.chain.backSelection)showData(root,'后置选择依据',state.chain.backSelection);diagnosticRaw(root,state.chain);}};
+ const {chain}=data;
+ showData(root,'链式轮次 / 覆盖 / 预算',{round,producer:chain.producer,coverage:chain.evaluation?.coverage,settings:chain.settings,pending:chain.pending,sourceError:chain.sourceError});if(chain.backSelection)showData(root,'后置选择依据',chain.backSelection);diagnosticRaw(root,chain);}};
 $('batch').onchange=async()=>{if(!$('batch').value)return;try{const generation=refreshLoop.generation,r=await json('/api/chain?batch='+encodeURIComponent($('batch').value));if(generation!==refreshLoop.generation)return;const root=panel('历史批次 · '+date(r.batch.startedAt));fields(root,{阶段:statusNames[r.batch.phase],开始:date(r.batch.startedAt),结束:date(r.batch.endedAt),组合数:r.batch.targets.length,观察时长小时:r.batch.durationMs/3600000});showData(root,'原始批次评价',r.evaluation);root.append(action('导出此批次 CSV',async()=>download(await (await request('/chain.csv?batch='+r.batch.id)).blob(),'chain-batch.csv')));}catch(e){fail(e);}};
 $('more-history').onclick=async()=>{try{const generation=refreshLoop.generation,report=await json('/api/history?before='+state.cursor);if(generation!==refreshLoop.generation)return;const r=report.rotation;state.older.push(...r.logs);state.cursor=r.nextLogCursor;build();}catch(e){fail(e);}};
 void refresh();

@@ -8,22 +8,37 @@ export class ReportService {
   }
   invalidate(){this.epoch++;this.cache.clear();}
   stamp(){return this.epoch+':'+this.revision();}
-  get(kind,options={}) {
+  subscribe(job,signal){
+    job.readers++;
+    if(signal){
+      const release=()=>{
+        if(--job.readers===0&&this.pending.get(job.pendingKey)===job){
+          this.pending.delete(job.pendingKey);
+          Atomics.store(job.cancel,0,1);
+        }
+      };
+      signal.addEventListener('abort',release,{once:true});
+      const cleanup=()=>signal.removeEventListener('abort',release);
+      job.promise.then(cleanup,cleanup);
+    }
+    return job.promise;
+  }
+  get(kind,options={},signal) {
     if(this.closed)return Promise.reject(Error('REPORT_SERVICE_CLOSED'));
+    if(signal?.aborted)return Promise.reject(Error('REPORT_CANCELLED'));
     const key=JSON.stringify([kind,options]),stamp=this.stamp(),cached=this.cache.get(key);
     if(cached&&cached.stamp===stamp&&this.clock()-cached.started<this.ttl)return Promise.resolve(cached.value);
     const pendingKey=key+':'+stamp;
-    if(this.pending.has(pendingKey))return this.pending.get(pendingKey);
+    if(this.pending.has(pendingKey))return this.subscribe(this.pending.get(pendingKey),signal);
     if(this.jobs.size>=32)return Promise.reject(Error('REPORT_QUEUE_FULL'));
     const started=this.clock(),id=++this.serial;
-    const promise=new Promise((resolve,reject)=>{
-      this.jobs.set(id,{resolve,reject,key,pendingKey,stamp,started});
-      try{this.start().postMessage({id,kind,options});}catch(error){this.jobs.delete(id);reject(error);}
-    });
-    this.pending.set(pendingKey,promise);
+    const job={...Promise.withResolvers(),key,pendingKey,stamp,started,readers:0,cancel:new Int32Array(new SharedArrayBuffer(4))};
+    this.jobs.set(id,job);
+    this.pending.set(pendingKey,job);
+    try{this.start().postMessage({id,kind,options,cancel:job.cancel});}catch(error){this.jobs.delete(id);job.reject(error);}
     // A failed worker/start is retryable; no rejected promise remains cached.
-    promise.finally(()=>{if(this.pending.get(pendingKey)===promise)this.pending.delete(pendingKey);}).catch(()=>{});
-    return promise;
+    job.promise.finally(()=>{if(this.pending.get(pendingKey)===job)this.pending.delete(pendingKey);}).catch(()=>{});
+    return this.subscribe(job,signal);
   }
   start(){
     if(this.worker)return this.worker;
@@ -31,6 +46,7 @@ export class ReportService {
     this.worker=worker;
     worker.on('message',({id,value,error})=>{
       const job=this.jobs.get(id);if(!job)return;this.jobs.delete(id);
+      if(Atomics.load(job.cancel,0))return job.reject(Error('REPORT_CANCELLED'));
       if(error)return job.reject(Error(error));
       let unchanged=false;try{unchanged=job.stamp===this.stamp();}catch{}
       if(unchanged&&this.clock()-job.started<this.ttl){

@@ -62,7 +62,7 @@ export function aggregates(rows,axis,batch,{latencies=new Map()}={}){
   }).sort(compare);
 }
 export class ChainCampaign{
-  constructor(store,{clock=Date.now,settings={},rng}={}){Object.assign(this,{store,clock,settings,rng});}
+  constructor(store,{clock=Date.now,settings={},rng,check}={}){Object.assign(this,{store,clock,settings,rng,check});}
   state(){return this.store.meta('chain');}
   save(s){
     // UI settings are written by another process. Never overwrite a newer
@@ -116,7 +116,7 @@ export class ChainCampaign{
     });
   }
   policyNode(t,s=this.state()){const front=s.fronts.find(n=>n.key===t.frontKey),back=s.backs.find(n=>n.key===t.backKey);return {...t,sourceIds:[front?.sourceId,front?.ordinarySourceId,back?.sourceId],nodeKeys:[front?.ordinaryKey,back?.ordinaryKey]};}
-  allowed(t,at,now=this.clock()){const r=activeRules(this.store),n=this.policyNode(t);return !blocksEvaluation(this.store,at,at)&&proofAllowed(r,n,at,now);}
+  allowed(t,at,now=this.clock(),state){const r=activeRules(this.store),n=this.policyNode(t,state);return !blocksEvaluation(this.store,at,at)&&proofAllowed(r,n,at,now);}
   candidateFronts(s=this.state(),now=this.clock()){
     if(!s.unified){
       const frozen=activeRules(this.store).length&&s.frozen?this.evaluation(this.batch(s.frozen.batchId),now).targets.filter(r=>r.rankingEligible).map(r=>r.frontKey):s.frozen?.rows.map(r=>r.frontKey)??s.screenFronts;
@@ -189,7 +189,7 @@ export class ChainCampaign{
     const s=this.state(),duration=batch.durationMs??(batch.phase==='steady'?s.settings.rotationMs:s.settings.stageMs);
     return this.summarize(batch,now,duration);
   }
-  ranking(batch=this.batch(),now=this.clock(),window='24h'){
+  ranking(batch=this.batch(),now=this.clock(),window='24h',evaluation){
     if(!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
     const end=batch.endedAt??now,start=end-WINDOWS[window];
     const history=this.store.db.prepare('SELECT body,ended_at FROM chain_batches WHERE started_at<=? AND ended_at>? AND id<>? ORDER BY started_at DESC,rowid DESC').all(batch.startedAt,start,batch.id).map(r=>({...JSON.parse(r.body),endedAt:r.ended_at}));
@@ -207,7 +207,15 @@ export class ChainCampaign{
       }
       return node;
     });
-    const report=this.summarize({...batch,targets},now,WINDOWS[window]);
+    // A retained path can reach into earlier batches. Reuse the decision
+    // summary only when all boundaries, versions and batch lists also match.
+    const same=evaluation?.durationMs===WINDOWS[window]&&targets.every((t,i)=>{
+      const old=batch.targets[i];
+      return t.observationSince===old.observationSince&&
+        JSON.stringify(t.observationBatches)===JSON.stringify(old.observationBatches)&&
+        JSON.stringify(t.observationVersions)===JSON.stringify(old.observationVersions);
+    });
+    const report=same?{...evaluation,targets:[...evaluation.targets],fronts:[...evaluation.fronts],backs:[...evaluation.backs]}:this.summarize({...batch,targets},now,WINDOWS[window]);
     // Viewing a shorter window cannot complete an observation or choose members.
     delete report.complete;
     delete report.rotation;
@@ -217,13 +225,18 @@ export class ChainCampaign{
   summarize(batch,now,duration){
     const s=this.state();
     const end=batch.endedAt??now,start=end-duration,window={now:end,duration,producer:this.store.meta('producer')};
-    const query=this.store.db.prepare(`SELECT r.*,v.config_version FROM records r JOIN chain_observations c ON c.id=r.id JOIN record_versions v ON v.id=r.id
+    // Use the covering (config_version,id) index before fetching batch metadata.
+    const query=this.store.db.prepare(`SELECT r.id,r.round_id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version
+      FROM records r CROSS JOIN record_versions v INDEXED BY record_versions_config ON v.id=r.id CROSS JOIN chain_observations c ON c.id=r.id
       WHERE c.batch_id IN (SELECT value FROM json_each(?)) AND c.purpose='sample' AND r.node_key=? AND v.config_version IN (SELECT value FROM json_each(?)) AND r.detected_at>? AND r.detected_at<=? ORDER BY r.detected_at,r.id`);
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=?').all(start,end);
     const latencies={front:new Map(),back:new Map()};
     const rules=activeRules(this.store);
     const paths=[],rounds=new Map();
-    const readPath=(t,since)=>query.all(JSON.stringify(t.observationBatches??[batch.id]),t.key,JSON.stringify(versionsFor(t)),since,end);
+    const readPath=(t,since)=>{
+      this.check?.();
+      return query.all(JSON.stringify(t.observationBatches??[batch.id]),t.key,JSON.stringify(versionsFor(t)),since,end);
+    };
     const rows=batch.targets.map(target=>{const t=this.policyNode(target,s);
       const since=Math.max(t.observationSince??batch.startedAt,start);
       const rawRecords=readPath(t,since);
@@ -398,21 +411,32 @@ export class ChainCampaign{
       return {rotationHours:s.settings.rotationMs/3600000,frontCount:targetFronts(s)};
     });
   }
-  latestExits(){return this.store.db.prepare('SELECT body FROM (SELECT body,ROW_NUMBER() OVER (PARTITION BY node_key,version ORDER BY at DESC,rowid DESC) rank FROM chain_exits) WHERE rank=1').all().map(r=>{const e=JSON.parse(r.body),t=this.batch()?.targets.find(t=>t.key===e.key);return {...e,manualExcluded:t?!this.allowed(t,e.at):false};});}
-  report({now=this.clock(),batchId,window}={}){
+  latestExits({targets,state=this.state()}={}){
+    const current=new Map(this.batch(state?.batchId)?.targets.map(t=>[t.key,t]));
+    let rows;
+    if(targets){
+      const latest=this.store.db.prepare('SELECT body FROM chain_exits WHERE node_key=? AND version=? ORDER BY at DESC,rowid DESC LIMIT 1');
+      rows=targets.map(t=>latest.get(t.key,t.configVersion)).filter(Boolean);
+    }else rows=this.store.db.prepare('SELECT body FROM (SELECT body,ROW_NUMBER() OVER (PARTITION BY node_key,version ORDER BY at DESC,rowid DESC) rank FROM chain_exits) WHERE rank=1').all();
+    return rows.map(r=>{
+      const e=JSON.parse(r.body),t=current.get(e.key);
+      return {...e,manualExcluded:t?!this.allowed(t,e.at,this.clock(),state):false};
+    });
+  }
+  report({now=this.clock(),batchId,window,table=false}={}){
     if(window!==undefined&&!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
     const s=this.state();if(!s)return {state:'not_started'};
     const batch=this.batch(batchId??s.batchId);if(!batch)return null;
-    const evaluation=this.evaluation(batch,now),producer=this.store.meta('producer'),exits=this.latestExits().map(exit=>{
+    const evaluation=this.evaluation(batch,now),producer=this.store.meta('producer'),exits=this.latestExits({targets:table?batch.targets:null,state:s}).map(exit=>{
       const target=batch.targets.find(t=>t.key===exit.key&&t.configVersion===exit.version);
       return target?{...exit,...chainRegionReport(target,exit,now,s.settings.exitEveryMs)}:exit;
     });
-    const ranking=window===undefined?evaluation:this.ranking(batch,now,window);
+    const ranking=window===undefined?evaluation:this.ranking(batch,now,window,evaluation);
     const backSelection=batch.phase==='back_screen'?selectBacks(evaluation,batch,exits,now,s.settings.exitEveryMs):null;
     const eligibleFronts=this.candidateFronts(s,now),eligibleFrontSet=new Set(eligibleFronts);
     const preview=chainPreview({state:s,batch,evaluation,exits,now,collectorAvailable:producer?.state==='running'&&now-producer.heartbeat<70000,eligibleFronts,backSelection,
       projectedBacks:backSelection?selectBacks(evaluation,batch,exits,now,s.settings.exitEveryMs,5,{projection:true}):null});
-    const logs=this.store.db.prepare('SELECT at,kind,body FROM chain_log ORDER BY at DESC,rowid DESC LIMIT 40').all().map(r=>({at:r.at,kind:r.kind,...JSON.parse(r.body)}));
+    const logs=table?[]:this.store.db.prepare('SELECT at,kind,body FROM chain_log ORDER BY at DESC,rowid DESC LIMIT 40').all().map(r=>({at:r.at,kind:r.kind,...JSON.parse(r.body)}));
     return {state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replaceAll('9×5',targetFronts(s)+'×5'),
       frontQueue:(s.frontQueue??[]).map((q,i)=>({...q,position:i+1,name:s.fronts.find(n=>n.key===q.key)?.name??q.key,skipReason:batch.fronts.includes(q.key)?'current_member':(s.cooldown.front[q.key]??0)>now?'cooldown':!eligibleFrontSet.has(q.key)?'ordinary_unqualified':s.pending?.checks[q.key]&&!s.pending.checks[q.key].up&&now-s.pending.checks[q.key].at<=s.settings.recheckFreshMs?'recheck_failed':null})),
       settings:s.settings,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,batch,evaluation,ranking,frozen:s.frozen,qualifiedFronts:s.qualified?.length??null,repair:s.repair??null,

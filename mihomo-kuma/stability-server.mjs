@@ -49,7 +49,12 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
   return http.createServer(async (req,res) => {
     const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" };
-    const send = (status, body, extra = {}) => { res.writeHead(status, {...headers,...extra}); res.end(body); };
+    const send = (status, body, extra = {}) => { if(res.destroyed)return;res.writeHead(status, {...headers,...extra}); res.end(body); };
+    const readReport=(kind,options)=>{
+      const controller=new AbortController();
+      res.once('close',()=>{if(!res.writableFinished)controller.abort();});
+      return reports.get(kind,options,controller.signal);
+    };
     if (!/^127\.0\.0\.1(?::\d+)?$/.test(req.headers.host || '') ||
       (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) || req.headers['sec-fetch-site'] === 'cross-site') return send(403,'LOOPBACK_ONLY');
     try {
@@ -109,7 +114,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if(url.pathname==='/api/history'){
         const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):Infinity;
         if(before!==Infinity&&(!Number.isSafeInteger(before)||before<=0))return send(400,'INVALID_CURSOR');
-        const report=reports?await reports.get('history',{before}):historyReport(store,{before});
+        const report=reports?await readReport('history',{before}):historyReport(store,{before});
         return send(200,JSON.stringify(report),{'Content-Type':'application/json; charset=utf-8'});
       }
       if(url.pathname==='/api/node-history'){
@@ -123,7 +128,9 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         if(batchId&&!/^[0-9a-f-]{36}$/.test(batchId))return send(400,'INVALID_BATCH');
         const window=url.searchParams.get('window')??(batchId?undefined:'24h');
         if(window!==undefined&&!Object.hasOwn(WINDOWS,window))return send(400,'INVALID_CHAIN_WINDOW');
-        const report=reports?await reports.get('chain',{batchId,window}):await chainReader({batchId,window});if(!report)return send(404,'BATCH_NOT_FOUND');
+        const options={batchId,window};
+        if(!batchId&&url.pathname==='/api/chain'&&url.searchParams.get('view')==='table')options.table=true;
+        const report=reports?await readReport('chain',options):await chainReader(options);if(!report)return send(404,'BATCH_NOT_FOUND');
         return send(200,url.pathname==='/chain.csv'?chainCSV(report):JSON.stringify(report),{'Content-Type':url.pathname==='/chain.csv'?'text/csv; charset=utf-8':'application/json; charset=utf-8',...(url.pathname==='/chain.csv'?{'Content-Disposition':'attachment; filename="chain-monitor.csv"'}:{})});
       }
       if(url.pathname==='/api/sources')return send(200,JSON.stringify(sources.report()),{'Content-Type':'application/json; charset=utf-8'});
@@ -137,7 +144,8 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if(url.pathname==='/api/rotation') {
         const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):Infinity;
         if(before!==Infinity&&(!Number.isSafeInteger(before)||before<=0))return send(400,'INVALID_CURSOR');
-        const report=reports?await reports.get('rotation',{before}):rotation.report(Date.now(),{before});report.geolocation.tokenConfigured=tokenConfigured();
+        const options={before,table:url.searchParams.get('view')==='table'};
+        const report=reports?await readReport('rotation',options):rotation.report(Date.now(),options);report.geolocation.tokenConfigured=tokenConfigured();
         return send(200,JSON.stringify(report),{'Content-Type':'application/json; charset=utf-8'});
       }
       if (assets.has(url.pathname)) {
@@ -149,8 +157,9 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if (url.pathname === '/api/health') {const health=collectionHealth(store);return send(health.ok?200:503,JSON.stringify({...health,producer:store.meta('producer')}), {'Content-Type':'application/json'});}
       const options = { window:url.searchParams.get('window') || '6h', mode:url.searchParams.get('mode') || 'weighted',
         region:url.searchParams.get('region') || 'all',source:url.searchParams.get('source')||'all', strict:url.searchParams.get('strict') === '1' };
+      if(url.pathname==='/api/analysis'&&url.searchParams.get('view')==='table')options.table=true;
       const key = JSON.stringify(options);
-      let report = reports?await reports.get('analysis',options):cache.get(key);
+      let report = reports?await readReport('analysis',options):cache.get(key);
       // Recompute on the clock as well as on inserts: window expiry needs no new probe.
       if (!reports&&(!report || Date.now() - report.now >= 2000)) {
         report = snapshot(store,options);
@@ -158,10 +167,6 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         cache.set(key,report);
       }
       if (url.pathname === '/export.csv') return send(200,csv(report), {'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="node-stability.csv"'});
-      if(url.searchParams.get('view')==='table'){
-        const row=({timeline,failureSegments,manualExclusions,...rest})=>rest;
-        report={...report,paused:[],ranked:report.ranked.map(row),unstable:report.unstable.map(row),insufficient:report.insufficient.map(row)};
-      }
       return send(200,JSON.stringify(report), {'Content-Type':'application/json; charset=utf-8'});
     } catch (e) {
       const known=['INVALID_POOL_CAPACITY','CAPACITY_BELOW_PINNED','INVALID_EXCLUSION','EXCLUSION_CHANGED','INVALID_CHAIN_SETTINGS','CHAIN_TRANSITION_PENDING','CHAIN_NOT_STARTED','INVALID_SOURCE_SETTINGS','INVALID_FILTER','INVALID_ROTATION_SETTINGS','INVALID_PIN','PIN_LIMIT','ROTATION_APPLYING','INVALID_REGION_RULES','INVALID_GEO_SETTINGS','INVALID_GEO_REQUEST','GEO_DISABLED','GEO_PREVIEW_CHANGED'].includes(e.message);

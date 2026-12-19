@@ -5,9 +5,14 @@ import {Rotation} from './rotation.mjs';
 import {chainReport} from './chain-api.mjs';
 import {historyReport} from './report-history.mjs';
 const store=new StabilityStore(workerData.stability,{readOnly:true});
+store.db.exec('PRAGMA cache_size=-32768');
 const rotation=new Rotation(store,{readOnly:true});
-parentPort.on('message',({id,kind,options})=>{
+parentPort.on('message',({id,kind,options,cancel})=>{
   try {
+    // SQLite statements are synchronous. Yield abandoned work between nodes.
+    const check=()=>{if(cancel&&Atomics.load(cancel,0))throw Error('REPORT_CANCELLED');};
+    check();
+    options={...options,check};
     let value;
     if(kind==='analysis')value=snapshot(store,options);
     else if(kind==='rotation')value=rotation.report(Date.now(),options);

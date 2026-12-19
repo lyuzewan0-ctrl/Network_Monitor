@@ -26,6 +26,24 @@ function record(s,kind,at,id=String(at),round='round') {
   s.confirm(round);return id;
 }
 
+test('table scores skip paused nodes but preserve full ranking, region choices and CSV data',t=>{
+ const s=fixture();t.after(()=>s.close());
+ const paused={...node,key:'paused',region:'US'};
+ s.syncNodes('p',[node,paused],now-90000);s.syncNodes('p',[node],now-80000);
+ record(s,'timeout',now-2000);record(s,'success',now-1000);
+ for(const window of Object.keys(WINDOWS)){
+  let reads=0;
+  const table=snapshot(s,{now,window,table:true,check:()=>reads++});
+  assert.equal(reads,1);assert.deepEqual(table.paused,[]);assert.ok(table.regions.includes('US'));
+  const full=snapshot(s,{now,window});assert.equal(full.paused.length,1);
+  assert.ok(full.insufficient[0].timeline.length);assert.ok(csv(full).includes('paused'));
+  full.paused=[];
+  for(const row of full.insufficient){delete row.timeline;delete row.manualExclusions;delete row.failureSegments;}
+  assert.deepEqual(table,full);
+ }
+ assert.throws(()=>snapshot(s,{now,check:()=>{throw Error('cancelled');}}),/cancelled/);
+ assert.equal(s.db.isTransaction,false);
+});
 test('raw classification distinguishes actual failure from collection errors, never Kuma state',()=>{
   for(const status of [0,1,2]) {
     assert.equal(classify({code:'API_HTTP_504',phase:'delay',status}),'timeout');

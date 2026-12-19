@@ -5,7 +5,7 @@ import {activeRules,readPolicy,excludedAt,excludedDuration,evaluationRecords} fr
 import {ADMISSION,admissionReady,admissionQueue,admissionStatus,admissionChecked,completedExitAttempt,preAdmissionKeys,syncFrontFifo,trustedExit} from './admission.mjs';
 import { randomUUID } from 'node:crypto';
 import {sameObservation,versionFilter,withEvidence} from './observation-policy.mjs';
-import { analyzeNode, evictionOrder, evaluationStart, WINDOWS, SCORE_VERSION, RANKING_POLICY } from './stability-analysis.mjs';
+import { analyzeNode, evictionOrder, evaluationStart, observationReader, WINDOWS, SCORE_VERSION, RANKING_POLICY } from './stability-analysis.mjs';
 import { VALID_TYPES } from './stability-store.mjs';
 import { DEFAULT_RULES, validateRules, planRegions, takeCandidates, regionCounts } from './regions.mjs';
 import { geoState, regionDetails } from './geolocation.mjs';
@@ -390,16 +390,16 @@ export class Rotation {
     });
   }
   queue(s,p,now){const rules=activeRules(this.store);return candidateQueue(s,p,now).filter(k=>!excludedAt(rules,p.nodes[k],now));}
-  scores(s,now) {
+  scores(s,now,check) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
-    const rows=this.store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,provenance,exclusion,(SELECT config_version FROM record_versions WHERE id=records.id) config_version
-      FROM records WHERE node_key=? AND detected_at>? AND detected_at<=? AND (? IS NULL OR (SELECT config_version FROM record_versions WHERE id=records.id) IN (SELECT value FROM json_each(?))) ORDER BY detected_at,id`);
+    const read=observationReader(this.store.db),rules=activeRules(this.store);
     const producer=this.store.meta('producer');
     return Object.entries(p.active).map(([key,entry])=>{
+      check?.();
       const node=this.store.db.prepare('SELECT * FROM nodes WHERE key=?').get(key)??{...p.nodes[key],active:1,first_seen:now};
       const start=evaluationStart(entry,now,WINDOWS[s.window]);
-      const version=versionFilter(p.nodes[key]),rules=activeRules(this.store);const records=evaluationRecords(rows.all(key,start,now,version,version),p.nodes[key],rules);
+      const version=versionFilter(p.nodes[key]);const records=evaluationRecords(read(key,start,now,version),p.nodes[key],rules);
       const score=withEvidence(analyzeNode({...node,...p.nodes[key]},records,events.filter(e=>e.at>start),{now,duration:WINDOWS[s.window],producer,exclusions:rules}),records,p.nodes[key],now);
       const fresh=records.filter(r=>r.detected_at>(s.recoveryAfter??0)&&r.admitted&&r.provenance==='production'&&VALID_TYPES.has(r.kind));
       const last=records.filter(r=>r.kind!=='acceptance'&&r.kind!=='in_progress').at(-1);
@@ -415,10 +415,10 @@ export class Rotation {
       return {...score,...p.nodes[key],...entry,freshSamples:fresh.length,reason,eligible:!reason,scoreStart:start,scoredAt:now};
     });
   }
-  candidatePlan(s,now,{kind='auto',healthyKeys=null,startCounts,geolocation=geoState(this.store)}={}) {
+  candidatePlan(s,now,{kind='auto',healthyKeys=null,startCounts,geolocation=geoState(this.store),check}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
     const regionOf=n=>regionDetails(n,g,now).effectiveRegion;
-    const enriched=this.scores(s,now).map(n=>({...n,...regionDetails(n,g,now)}));
+    const enriched=this.scores(s,now,check).map(n=>({...n,...regionDetails(n,g,now)}));
     const queue=p?this.queue(s,p,now):[],nodes=p?.nodes??{};
     const remaining=Math.max(0,BATCH-(s.roundAdmissions??0));
     const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length;
@@ -537,13 +537,14 @@ export class Rotation {
     if(apply)await this.apply(onProgress);
     return apply;
   }
-  report(now=Date.now(),{before=Infinity,limit=50}={}) {
+  report(now=Date.now(),{before=Infinity,table=false,limit=table?0:50,check}={}) {
     this.store.db.exec('BEGIN');
     try {
       const s=this.state(),p=s.profiles[s.currentProfile],g=geoState(this.store);
-      const execution=this.candidatePlan(s,now,{geolocation:g});
+      const execution=this.candidatePlan(s,now,{geolocation:g,check});
       const view=this.preview(s,now,null,'auto',{plan:execution,geolocation:g});
       const expected=this.expectedAdmission(s,now,{plan:execution,geolocation:g});
+      if(table)for(const n of view.scores)delete n.timeline;
       const history=this.store.db.prepare('SELECT at,data FROM rotation_history WHERE node_key=? ORDER BY at DESC LIMIT 1');
       const queue=(p?.queue??[]).map((key,index)=>{
         const row=history.get(key);
@@ -578,7 +579,7 @@ export class Rotation {
           queued:new Set([...g.jobs,...(g.enabled?preAdmissionKeys(s,g,expected,now):[])]).size},
         earlyRotation:{thresholds:EARLY,events:earlyState(s).events,allowance:earlyAllowance(s,now),lastRoundId:earlyState(s).lastRoundId},
         scoreVersion:SCORE_VERSION,active:view.scores.map(n=>({...n,...admissionStatus(n,g,now),earlyEvidence:earlyState(s).evidence[n.key]??null,earlyEligible:earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt,s.early?.evidence[n.key]?.lastAt)})),queue,preview:{...view,scores:undefined},logs:withCursor,
-        nextLogCursor:withCursor.length===limit?withCursor.at(-1).cursor:null};
+        nextLogCursor:limit&&withCursor.length===limit?withCursor.at(-1).cursor:null};
     } finally {this.store.db.exec('COMMIT');}
   }
 }

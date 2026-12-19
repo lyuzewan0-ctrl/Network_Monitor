@@ -114,7 +114,18 @@ export function rankNodes(nodes, mode = 'weighted', strict = false) {
 export const compareTies = (a,b) => b.samples-a.samples || (a.p95??Infinity)-(b.p95??Infinity) || a.key.localeCompare(b.key);
 export const evictionOrder = nodes => nodes.filter(n=>!n.insufficient).sort((a,b)=>b.riskScore-a.riskScore||compareTies(a,b));
 
-export function snapshot(store, { window = '6h', mode = 'weighted', region = 'all', source='all', strict = false, now = Date.now() } = {}) {
+// The node/time index bounds the scan. Look up each version only once and
+// keep unversioned rows for legacy profiles without a version filter.
+export function observationReader(db) {
+  const select = 'SELECT r.id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version FROM records r ';
+  const range = ' ON v.id=r.id WHERE r.node_key=? AND r.detected_at>? AND r.detected_at<=? ';
+  const order = ' ORDER BY r.detected_at,r.id';
+  const all = db.prepare(select+'LEFT JOIN record_versions v'+range+order);
+  const filtered = db.prepare(select+'CROSS JOIN record_versions v'+range+'AND v.config_version IN (SELECT value FROM json_each(?))'+order);
+  return (key,since,end,filter)=>filter==null?all.all(key,since,end):filtered.all(key,since,end,filter);
+}
+
+export function snapshot(store, { window = '6h', mode = 'weighted', region = 'all', source='all', strict = false, now = Date.now(), table=false, check } = {}) {
   if (!Object.hasOwn(WINDOWS,window) || !Object.hasOwn(MODES,mode) || !/^(all|[A-Z]{2,5})$/.test(region)) throw new Error('INVALID_FILTER');
   const duration = WINDOWS[window];
   // A single read transaction prevents a completion/confirmation race across tables.
@@ -122,18 +133,20 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
   try {
     const producer = store.meta('producer');
     const events = store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-duration,now);
-    const rows = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,provenance,exclusion,(SELECT config_version FROM record_versions WHERE id=records.id) config_version FROM records
-      WHERE node_key=? AND detected_at>? AND detected_at<=? AND (? IS NULL OR (SELECT config_version FROM record_versions WHERE id=records.id) IN (SELECT value FROM json_each(?))) ORDER BY detected_at,id`);
+    const read = observationReader(store.db), exclusions=activeRules(store);
     const rotation=store.meta('rotation'),geo=geoState(store);
     const sourceState=store.meta('sources'),sources=sourceState?.nodes??{};
     const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
-    const nodes = catalog.filter(n => (region === 'all' || n.region === region)&&(source==='all'||n.sourceId===source))
+    const nodes = catalog.filter(n => (!table||n.active)&&(region === 'all' || n.region === region)&&(source==='all'||n.sourceId===source))
       .map(n => {
+        check?.();
         const entry=rotation?.profiles[rotation.currentProfile]?.active[n.key];
         const since=evaluationStart(n.active?entry:null,now,duration);
         const version=sourceState?.version===2?n.configVersion??null:null;
-        const filter=sourceState?.version===2?versionFilter(n):null,records=rows.all(n.key,since,now,filter,filter);
-        return {...withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions:activeRules(store)}),records,n,now),
+        const filter=sourceState?.version===2?versionFilter(n):null,records=read(n.key,since,now,filter);
+        const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions}),records,n,now);
+        if(table){delete score.timeline;delete score.failureSegments;delete score.manualExclusions;}
+        return {...score,
           ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null};
       });
     return { now, window, mode, region, strict, scoreVersion: SCORE_VERSION,
@@ -150,17 +163,17 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
 function currentState(store, node, producer, now, version=null) {
   const latest = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
     WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
-    AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
   const last = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
     WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
-    AND (admitted=1 OR exclusion IS NOT NULL) AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
+    AND (admitted=1 OR exclusion IS NOT NULL) AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
   const event = store.db.prepare(`SELECT at,kind FROM events WHERE (node_key IS NULL OR node_key=?) AND at<=? ORDER BY at DESC,id DESC LIMIT 1`).get(node.key,now);
   const reset = store.db.prepare(`SELECT max(detected_at) at FROM records WHERE node_key=? AND detected_at<=?
     AND ((admitted=1 AND kind='success') OR kind='collection_error' OR (exclusion IS NOT NULL AND kind NOT IN ('acceptance','in_progress')))`)
     .get(node.key,now)?.at ?? 0;
   const since = Math.max(reset,event?.at??0);
   const streak = store.db.prepare(`SELECT count(*) n FROM records WHERE node_key=? AND detected_at>? AND detected_at<=?
-    AND admitted=1 AND kind IN ('timeout','connection_failure','http_status') AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?))`).get(node.key,since,now,version,version).n;
+    AND admitted=1 AND kind IN ('timeout','connection_failure','http_status') AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?))`).get(node.key,since,now,version,version).n;
   const stopped = !producer || producer.state !== 'running' || now-producer.heartbeat>70000;
   const stale = !last || now-last.detected_at>GAP_MS;
   const status = !node.active ? 'paused' : stopped ? 'service_stop' : event && event.at >= (last?.detected_at??0) ? event.kind :

@@ -29,6 +29,18 @@ test('6h, 24h and week recompute all three rankings and success P95 from their o
  }
  assert.equal(reports[0].ranking.targets[0].failureRate,0);assert.ok(reports[1].ranking.targets[0].failureRate>0);assert.equal(reports[0].ranking.fronts[0].p95,100);assert.equal(reports[1].ranking.fronts[0].p95,1000);assert.equal(JSON.stringify(f.campaign.state()),before);
 });
+test('table reads retain the latest exit for the matching version and keep decision and ranking separate',t=>{
+ const {store,campaign,batch,now}=fixture(t,1),target=batch.targets[0];
+ for(const [id,version] of [['old',target.configVersion],['new',target.configVersion],['other','unrelated']]){
+  const e={key:target.key,version,at:now,id};
+  store.db.prepare('INSERT INTO chain_exits VALUES(?,?,?,?,?)').run(id,target.key,version,now,JSON.stringify(e));
+ }
+ const full=campaign.report({window:'24h'}),table=campaign.report({window:'24h',table:true});
+ assert.equal(full.exits.length,2);assert.deepEqual(table.exits.map(e=>e.id),['new']);
+ assert.deepEqual(table.logs,[]);assert.ok(full.logs.length);
+ assert.deepEqual(table.evaluation,campaign.evaluation());assert.deepEqual(table.ranking,campaign.ranking(batch,now,'24h'));
+ assert.deepEqual(table.preview,full.preview);
+});
 test('short-window qualification never completes the observation; a week with one day of data remains observation-only',t=>{
  const f=fixture(t,6),six=f.campaign.report({window:'6h'}),day=f.campaign.report({window:'24h'}),week=f.campaign.report({window:'1week'});
  assert.ok(six.ranking.targets.every(n=>n.rankingEligible));assert.equal(six.evaluation.complete,false);assert.ok(!day.ranking.targets.some(n=>n.rankingEligible));assert.ok(!week.ranking.fronts.some(n=>n.rankingEligible));assert.ok(week.ranking.targets[0].coverage.ratio<.04);

@@ -1,4 +1,5 @@
-import {chainCapacity} from './pool-capacity.mjs';
+import {chainCapacity,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
+import {chainPlan,finishChainPlan,MAX_CHAIN_CONCURRENCY,EXIT_BATCH} from './chain-concurrency.mjs';
 import {randomUUID} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -7,15 +8,32 @@ import {safeError} from './core.mjs';
 
 // One active job per front prevents avoidable collisions. Input order rotates
 // each round so neither partners nor tail entries permanently get first turn.
-export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{}}={}){
-  if(limit<1||limit>3||items.length>45)throw Error('CHAIN_CAPACITY');
+export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{},priority=new Set()}={}){
+  if(!Number.isInteger(limit)||limit<1||limit>MAX_CHAIN_CONCURRENCY||items.length>MAX_CHAIN_TARGETS)throw Error('CHAIN_CAPACITY');
   const pending=items.map((v,i)=>({v,index:i}));if(pending.length)pending.push(...pending.splice(0,offset%pending.length));
+  const remaining=new Map(),load=new Map();
+  for(const t of items)remaining.set(t.frontKey,(remaining.get(t.frontKey)??0)+1);
+  // Start long verification jobs early. Prefer fronts with more work left,
+  // then the least busy back. Rotation breaks ties without reordering results.
+  function better(a,b){
+    if(priority.has(a.key)!==priority.has(b.key))return priority.has(a.key);
+    const delta=remaining.get(a.frontKey)-remaining.get(b.frontKey);
+    return delta?delta>0:(load.get(a.backKey)??0)<(load.get(b.backKey)??0);
+  }
   const active=new Set(),busyFronts=new Set(),results=new Array(items.length);let failure;
   while(pending.length||active.size){
     while(active.size<limit&&pending.length){
-      const index=pending.findIndex(j=>!busyFronts.has(j.v.frontKey));if(index<0)break;
+      let index=-1;
+      for(let i=0;i<pending.length;i++){
+        const t=pending[i].v;
+        if(!busyFronts.has(t.frontKey)&&(index<0||better(t,pending[index].v)))index=i;
+      }
+      if(index<0)break;
       const [{v,index:original}]=pending.splice(index,1);busyFronts.add(v.frontKey);
+      remaining.set(v.frontKey,remaining.get(v.frontKey)-1);
+      load.set(v.backKey,(load.get(v.backKey)??0)+1);
       let job;job=Promise.resolve().then(()=>worker(v)).then(result=>{results[original]=result;},e=>{failure??=e;}).finally(()=>{
+        load.set(v.backKey,load.get(v.backKey)-1);
         active.delete(job);busyFronts.delete(v.frontKey);onActive(active.size);
       });active.add(job);onActive(active.size);
     }
@@ -26,13 +44,39 @@ export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{
 export class ChainPool{
   constructor({store,campaign,transport,regions=null,clock=Date.now,onProgress=()=>{},beforeRecheckCommit=async()=>{}}){Object.assign(this,{store,campaign,transport,regions,clock,onProgress,beforeRecheckCommit});this.running=false;}
   latestExit(target){const row=this.store.db.prepare('SELECT body FROM chain_exits WHERE node_key=? AND version=? ORDER BY at DESC,rowid DESC LIMIT 1').get(target.key,target.configVersion);return row?JSON.parse(row.body):null;}
+  exitPlan(targets,s,now,batchStart){
+    const exits=new Map(),checks=new Set(),due=[],deferred=new Set();
+    for(const t of targets){
+      const exit=this.latestExit(t);exits.set(t.key,exit);
+      // Direct admission checks must always prove the path before commit.
+      if(!t.backKey){checks.add(t.key);continue;}
+      const expires=exit?exit.at+(exit.verified?s.settings.exitEveryMs:3600000):0;
+      const stale=!exit||exit.at<(t.observationSince??batchStart);
+      if(stale||now>=expires||(!this.campaign.allowed(t,exit.at,now,s)&&this.campaign.allowed(t,now,now,s))){
+        due.push({t,at:stale?0:expires});
+      }
+    }
+    const chosen=new Set(),backs=new Set(),waiting=new Map();
+    for(const {t} of due)waiting.set(t.frontKey,(waiting.get(t.frontKey)??0)+1);
+    while(chosen.size<EXIT_BATCH){
+      const next=due.filter(({t})=>!chosen.has(t.frontKey)).sort((a,b)=>
+        a.at-b.at||waiting.get(b.t.frontKey)-waiting.get(a.t.frontKey)||
+        Number(backs.has(a.t.backKey))-Number(backs.has(b.t.backKey)))[0];
+      if(!next)break;
+      checks.add(next.t.key);chosen.add(next.t.frontKey);backs.add(next.t.backKey);
+    }
+    for(const {t} of due)if(!checks.has(t.key))deferred.add(t.key);
+    return {exits,checks,deferred};
+  }
   async runRound(){
     if(this.running)throw Error('CHAIN_ROUND_OVERLAP');this.running=true;
     const started=this.clock(),wall=performance.now(),id=randomUUID(),s=this.campaign.state(),batch=this.campaign.batch(),growing=s.pending?.kind==='grow',purpose=growing?'sample_and_recheck':s.pending?'recheck':'sample';
     // Expansion keeps every admitted path sampling. One free slot is used for
-    // a direct front recheck, never exceeding the existing 45-job budget.
+    // a direct front recheck, never exceeding the effective matrix budget.
     const targets=growing?[...batch.targets,...this.campaign.recheckTargets().slice(0,Math.max(0,chainCapacity(s)-batch.targets.length))]:purpose==='recheck'?this.campaign.recheckTargets():batch.targets;
-    const previous=this.store.meta('chainRoundStart')??this.store.meta('chainRound');let peak=0,exitChecks=0,exitErrors=0,regionChecks=0,regionQueries=0,regionCacheHits=0,regionErrors=0,regionSupplement=false,results=[],error=null;
+    const last=this.store.meta('chainRound'),previous=this.store.meta('chainRoundStart')??last;
+    let plan=chainPlan(s.settings,batch,last,this.store.session,started);
+    let peak=0,exitChecks=0,exitDeferred=0,exitErrors=0,regionChecks=0,regionQueries=0,regionCacheHits=0,regionErrors=0,regionSupplement=false,results=[],error=null;
     this.store.meta('chainRoundStart',{id,batchId:batch.id,startedAt:started});
     try{
       // A disabled source can leave the pool empty. Retire any listeners
@@ -40,6 +84,12 @@ export class ChainPool{
       if(!targets.length)await this.transport.close?.();
       else{
         await this.transport.ensure(targets);this.onProgress();
+        if(last?.kernel!==(this.transport.core?.kernel??null)||last?.probeInterface!==(this.transport.probeInterface?.name??null))
+          plan=chainPlan(s.settings,batch,null,this.store.session,started);
+        const {exits,checks,deferred}=this.exitPlan(targets,s,this.clock(),batch.startedAt);
+        exitDeferred=deferred.size;
+        // A repair may have no admitted fronts yet.
+        plan.limit=Math.min(plan.tier,new Set(targets.map(t=>t.frontKey)).size);
         const pendingExits=[];
         results=await fairMapLimit(targets,async t=>{
           const taskPurpose=growing?(t.backKey?'sample':'recheck'):purpose;
@@ -47,8 +97,8 @@ export class ChainPool{
           this.store.db.prepare('INSERT INTO chain_observations VALUES (?,?,?)').run(detection,batch.id,taskPurpose);
           let result;
           try{result=await this.transport.sample(t);}catch(e){result={up:false,code:safeError(e),phase:'before',startedAt:this.clock(),detectedAt:this.clock(),completedAt:this.clock()};}
-          let exit=this.latestExit(t);
-          const due=taskPurpose==='recheck'||!exit||(exit&&!this.campaign.allowed(t,exit.at)&&this.campaign.allowed(t,this.clock()))||(t.backKey&&exit.at<(t.observationSince??batch.startedAt))||this.clock()-exit.at>=(exit.verified?s.settings.exitEveryMs:3600000);
+          let exit=exits.get(t.key);
+          const due=checks.has(t.key);
           if(due){
             exitChecks++;const at=this.clock();
             try{const proof=await this.transport.verify(t);exit={key:t.key,version:t.configVersion,at,verified:true,...proof};}
@@ -57,7 +107,7 @@ export class ChainPool{
           }
           // Only admitted combinations receive final-exit geography. Direct
           // front rechecks and forecast candidates never enter this branch.
-          const currentPath=exit?.verified&&exit.at<=this.clock()&&this.clock()-exit.at<s.settings.exitEveryMs;
+          const currentPath=!deferred.has(t.key)&&exit?.verified&&exit.at<=this.clock()&&this.clock()-exit.at<s.settings.exitEveryMs;
           if(this.regions&&taskPurpose==='sample'&&t.backKey&&currentPath&&this.regions.needsLookup(t,exit)&&(due||!regionSupplement)){
             if(!due)regionSupplement=true; // At most one legacy/retry supplement per natural round.
             this.onProgress();regionChecks++;
@@ -70,8 +120,8 @@ export class ChainPool{
           // Exit-service/API errors remain separate from the probe's evidence.
           // They never manufacture connection failures or bandwidth samples.
           this.store.complete(detection,result);this.onProgress();
-          return {...t,...result,kind:classify(result),exitVerified:exit?.verified===true&&this.clock()-exit.at<s.settings.exitEveryMs};
-        },{offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
+          return {...t,...result,kind:classify(result),exitVerified:Boolean(currentPath)};
+        },{limit:plan.limit,priority:checks,offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
         await this.transport.confirmInterface?.();
         this.store.transaction(()=>{
           const insert=this.store.db.prepare('INSERT INTO chain_exits VALUES (?,?,?,?,?)');
@@ -82,10 +132,11 @@ export class ChainPool{
     }catch(e){error=safeError(e);results=[];this.store.abandon(id);}
     finally{
       const ended=this.clock(),valid=results.filter(r=>VALID_TYPES.has(r.kind)).length;
-      const status={id,batchId:batch.id,purpose,kernel:this.transport.core?.kernel??null,coreVersion:this.transport.core?.version??null,probeInterface:error?null:this.transport.probeInterface?.name??null,startedAt:started,completedAt:ended,durationMs:Math.round(performance.now()-wall),
+      const status={id,batchId:batch.id,session:this.store.session,exitDeferred,purpose,kernel:this.transport.core?.kernel??null,coreVersion:this.transport.core?.version??null,probeInterface:error?null:this.transport.probeInterface?.name??null,startedAt:started,completedAt:ended,durationMs:Math.round(performance.now()-wall),
         actualIntervalMs:previous?started-previous.startedAt:null,periodMs:s.settings.periodMs,overrunMs:Math.max(0,ended-started-s.settings.periodMs),
         targets:targets.length,completed:results.length,valid,coverage:targets.length?valid/targets.length:null,timeouts:results.filter(r=>r.kind==='timeout').length,
         collectionErrors:results.length-valid,successes:results.filter(r=>r.kind==='success').length,peakConcurrency:peak,exitChecks,exitErrors,regionChecks,regionQueries,regionCacheHits,regionErrors,error};
+      status.concurrency=finishChainPlan(plan,status,batch.fronts?.length??0);
       this.store.transaction(()=>{
         this.store.db.prepare('INSERT INTO chain_rounds VALUES (?,?,?,?,?)').run(id,batch.id,started,ended,JSON.stringify(status));this.store.meta('chainRound',status);
         const next=this.campaign.state();next.roundNumber++;this.campaign.save(next);this.store.touch(ended);

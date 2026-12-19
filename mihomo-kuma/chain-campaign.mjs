@@ -1,4 +1,5 @@
-import {chainFronts,targetFronts,chainCapacity,validateCapacity} from './pool-capacity.mjs';
+import {chainFronts,targetFronts,chainCapacity,validateCapacity,MAX_CHAIN_FRONTS,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
+import {chainPlan,EXIT_BATCH} from './chain-concurrency.mjs';
 import {undoChain,blocksEvaluation} from './exclusion-decisions.mjs';
 import {activeRules,readPolicy,proofAllowed,excludedAt,excludedDuration,evaluationRecords} from './manual-exclusions.mjs';
 import {randomUUID} from 'node:crypto';
@@ -85,7 +86,7 @@ export class ChainCampaign{
   open(s,phase,fronts,backs,now,reason){
     const current=this.store.meta('chain');if(current)s.settings=current.settings;
     const previous=s.batchId?this.batch(s.batchId):null;
-    if(fronts.length*(backs.length||1)>45||new Set(fronts).size!==fronts.length||new Set(backs).size!==backs.length)throw Error('CHAIN_CAPACITY');
+    if(fronts.length*(backs.length||1)>MAX_CHAIN_TARGETS||(phase==='steady'&&fronts.length>MAX_CHAIN_FRONTS)||new Set(fronts).size!==fronts.length||new Set(backs).size!==backs.length)throw Error('CHAIN_CAPACITY');
     if(s.batchId)this.store.db.prepare('UPDATE chain_batches SET ended_at=? WHERE id=? AND ended_at IS NULL').run(now,s.batchId);
     const batch={id:randomUUID(),targetFrontCount:chainFronts(s),phase,fronts:[...fronts],backs:[...backs],startedAt:now,durationMs:phase==='steady'?s.settings.rotationMs:s.settings.stageMs,reason,targets:phase!=='front_screen'&&!backs.length?[]:targetsFor(s,fronts,backs)};
     const carry=Boolean(previous)&&(['后置筛选完成，逐步扩容至9×5','逐步补齐9×5'].includes(reason)||previous.phase===phase&&['config_change','成员已退出，等待受控补位','删除成员后补位','capacity_change'].includes(reason));
@@ -341,7 +342,15 @@ export class ChainCampaign{
       if(!this.allowed(r,r.detectedAt??now)||!p.candidates.includes(r.frontKey)||r.configVersion!==s.fronts.find(n=>n.key===r.frontKey)?.configVersion)continue;
       p.checks[r.frontKey]={at:now,up:r.kind==='success'&&r.exitVerified===true,code:r.code,configVersion:r.configVersion};
     }
-    const good=p.candidates.filter(k=>(!s.unified||p.kind==='repair'&&p.targetPhase==='front_screen'||this.candidateFronts(s,now).includes(k))&&this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},p.checks[k]?.at)&&p.checks[k]?.up&&p.checks[k].configVersion===s.fronts.find(n=>n.key===k)?.configVersion&&now-p.checks[k].at<=s.settings.recheckFreshMs);
+    // Recompute eligibility once after the metadata refresh. Rebuilding the
+    // entire FIFO for each candidate stalls the next round on large pools.
+    const eligible=s.unified&&!(p.kind==='repair'&&p.targetPhase==='front_screen')?new Set(this.candidateFronts(s,now)):null;
+    const good=p.candidates.filter(k=>{
+      const check=p.checks[k];
+      if(!check?.up||now-check.at>s.settings.recheckFreshMs||(eligible&&!eligible.has(k)))return false;
+      const front=s.fronts.find(n=>n.key===k);
+      return front&&check.configVersion===front.configVersion&&this.allowed({...front,frontKey:k},check.at,now,s);
+    });
     this.store.transaction(()=>{
       if(p.kind==='grow'){
         const b=this.batch();
@@ -370,7 +379,7 @@ export class ChainCampaign{
     });
   }
   capacityPreview(frontCount,now=this.clock(),evaluation) {
-    validateCapacity(frontCount,2,9);
+    validateCapacity(frontCount,2,MAX_CHAIN_FRONTS);
     const s=this.state(),b=this.batch();evaluation??=this.evaluation(b,now);
     const changing=frontCount!==chainFronts(s),excess=Math.max(0,b.fronts.length-frontCount);
     const outgoing=(excess?evaluation.fronts.slice(-excess):[]).map(n=>({key:n.key,name:n.name,riskScore:n.riskScore}));
@@ -397,18 +406,23 @@ export class ChainCampaign{
     });
   }
   configure(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||Object.keys(input).some(k=>!['rotationHours','frontCount'].includes(k))||
+    if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||Object.keys(input).some(k=>!['rotationHours','frontCount','adaptiveConcurrency'].includes(k))||
+      ('adaptiveConcurrency' in input&&typeof input.adaptiveConcurrency!=='boolean')||
       ('rotationHours' in input&&(!Number.isFinite(input.rotationHours)||input.rotationHours<1||input.rotationHours>168)))throw Error('INVALID_CHAIN_SETTINGS');
-    if('frontCount' in input)validateCapacity(input.frontCount,2,9);
+    if('frontCount' in input)validateCapacity(input.frontCount,2,MAX_CHAIN_FRONTS);
     return this.store.transaction(()=>{
-      const s=this.state();if(s.pending)throw Error('CHAIN_TRANSITION_PENDING');
+      const s=this.state();if(s.pending&&('frontCount' in input||'rotationHours' in input))throw Error('CHAIN_TRANSITION_PENDING');
       if('frontCount' in input){
         if(this.capacityPreview(input.frontCount).blocked)throw Error('CHAIN_TRANSITION_PENDING');
         s.settings.frontCount=input.frontCount;
       }
       if('rotationHours' in input)s.settings.rotationMs=input.rotationHours*3600000;
+      if('adaptiveConcurrency' in input&&input.adaptiveConcurrency!==(s.settings.adaptiveConcurrency??false)){
+        s.settings.adaptiveConcurrency=input.adaptiveConcurrency;
+        s.settings.concurrencyGeneration=(s.settings.concurrencyGeneration??0)+1;
+      }
       this.store.meta('chain',s);this.log('settings',input);
-      return {rotationHours:s.settings.rotationMs/3600000,frontCount:targetFronts(s)};
+      return {rotationHours:s.settings.rotationMs/3600000,frontCount:targetFronts(s),adaptiveConcurrency:s.settings.adaptiveConcurrency??false};
     });
   }
   latestExits({targets,state=this.state()}={}){
@@ -420,8 +434,10 @@ export class ChainCampaign{
     }else rows=this.store.db.prepare('SELECT body FROM (SELECT body,ROW_NUMBER() OVER (PARTITION BY node_key,version ORDER BY at DESC,rowid DESC) rank FROM chain_exits) WHERE rank=1').all();
     return rows.map(r=>{
       const e=JSON.parse(r.body),t=current.get(e.key);
+      // Deferred verification cannot revive proof from a previous admission.
+      if(t&&t.configVersion===e.version&&e.at<t.observationSince)return null;
       return {...e,manualExcluded:t?!this.allowed(t,e.at,this.clock(),state):false};
-    });
+    }).filter(Boolean);
   }
   report({now=this.clock(),batchId,window,table=false}={}){
     if(window!==undefined&&!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
@@ -437,7 +453,10 @@ export class ChainCampaign{
     const preview=chainPreview({state:s,batch,evaluation,exits,now,collectorAvailable:producer?.state==='running'&&now-producer.heartbeat<70000,eligibleFronts,backSelection,
       projectedBacks:backSelection?selectBacks(evaluation,batch,exits,now,s.settings.exitEveryMs,5,{projection:true}):null});
     const logs=table?[]:this.store.db.prepare('SELECT at,kind,body FROM chain_log ORDER BY at DESC,rowid DESC LIMIT 40').all().map(r=>({at:r.at,kind:r.kind,...JSON.parse(r.body)}));
-    return {state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replaceAll('9×5',targetFronts(s)+'×5'),
+    const round=this.store.meta('chainRound'),current=batch.id===s.batchId?batch:this.batch();
+    const plan=chainPlan(s.settings,current,round,producer?.session,now);
+    return {state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
+      maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},
       frontQueue:(s.frontQueue??[]).map((q,i)=>({...q,position:i+1,name:s.fronts.find(n=>n.key===q.key)?.name??q.key,skipReason:batch.fronts.includes(q.key)?'current_member':(s.cooldown.front[q.key]??0)>now?'cooldown':!eligibleFrontSet.has(q.key)?'ordinary_unqualified':s.pending?.checks[q.key]&&!s.pending.checks[q.key].up&&now-s.pending.checks[q.key].at<=s.settings.recheckFreshMs?'recheck_failed':null})),
       settings:s.settings,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,batch,evaluation,ranking,frozen:s.frozen,qualifiedFronts:s.qualified?.length??null,repair:s.repair??null,
       capacityPlan:this.capacityPreview(targetFronts(s),now,batch.id===s.batchId?evaluation:undefined),
@@ -445,7 +464,7 @@ export class ChainCampaign{
         after:batch.targets.length?Math.max(...batch.targets.map(t=>Math.max(t.observationUntil??0,(t.observationSince??batch.startedAt)+batch.durationMs))):batch.startedAt+batch.durationMs,condition:targetFronts(s)<batch.fronts.length?'等待当前完整观察、有效覆盖及排除时段保护条件满足后缩容':`已有组合继续采样；前置按 FIFO 逐个复核补齐 ${targetFronts(s)}×5；完整矩阵观察及覆盖达标后才常态轮换`},
       backSelection,preview,
       pending:s.pending?{kind:s.pending.kind,needed:s.pending.needed,checked:Object.keys(s.pending.checks).length,passed:Object.values(s.pending.checks).filter(c=>c.up&&now-c.at<=s.settings.recheckFreshMs).length}:null,
-      round:this.store.meta('chainRound'),sourceError:s.sourceError,sourceRefreshedAt:s.sourceRefreshedAt,
+      round,sourceError:s.sourceError,sourceRefreshedAt:s.sourceRefreshedAt,
       exits,
       batches:this.store.db.prepare('SELECT id,phase,started_at,ended_at FROM chain_batches ORDER BY started_at DESC,rowid DESC LIMIT 60').all(),logs};
   }

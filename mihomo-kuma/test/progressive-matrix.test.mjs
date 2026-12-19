@@ -76,7 +76,7 @@ test('expansion round keeps all active combinations, uses one slot and never que
  const sampled=[],geo=[];const transport={ensure:async ts=>assert.equal(ts.length,41),sample:async n=>{sampled.push(n);return {code:'HTTP_204_VERIFIED',phase:'evidence',ping:20,startedAt:f.now,detectedAt:f.now+1,completedAt:f.now+1};},verify:async()=>({ip:'192.0.2.1'})};
  const regions={needsLookup:()=>true,lookup:async n=>{geo.push(n);return {networkRequests:0,lookup:{cacheHit:true}};}};
  const pool=new ChainPool({store:f.store,campaign:f.campaign,transport,regions,clock:()=>f.now,beforeRecheckCommit:async()=>f.campaign.updateMetadata(f.metadata())});
- const r=await pool.runRound();assert.equal(r.targets,41);assert.ok(r.peakConcurrency<=3);assert.equal(sampled.filter(n=>n.backKey).length,40);assert.equal(sampled.filter(n=>!n.backKey).length,1);assert.ok(geo.every(n=>n.backKey));assert.equal(f.campaign.batch().targets.length,45);
+ const r=await pool.runRound();assert.equal(r.targets,41);assert.equal(r.peakConcurrency,6);assert.equal(sampled.filter(n=>n.backKey).length,40);assert.equal(sampled.filter(n=>!n.backKey).length,1);assert.ok(geo.every(n=>n.backKey));assert.equal(f.campaign.batch().targets.length,45);
  const purposes=f.store.db.prepare('SELECT purpose,count(*) n FROM chain_observations c JOIN records r ON r.id=c.id WHERE r.round_id=? GROUP BY purpose').all(r.id);assert.equal(purposes.find(n=>n.purpose==='sample').n,40);assert.equal(purposes.find(n=>n.purpose==='recheck').n,1);
 });
 

@@ -173,7 +173,7 @@ function build(){
    if(scope==='backs')$('chain-window-note').textContent+=' · 出口地区汇总当前组合的最新有效核验，不代表整个统计窗口始终使用同一地区；已核验组合数仅统计路径核验。';
   }else $('chain-window-note').textContent='轮换计划遵守当前批次观察期，浏览窗口不改变成员、核验或轮换时间。';
   $('chain-window-note').hidden=false;
-  $('summary').textContent=`${ch.batch.fronts.length} 个前置 · ${ch.batch.backs.length} 个后置 · ${targets.length} 条组合 · ${ch.reason??statusNames[ch.phase]??''}`;
+  $('summary').textContent=`${ch.batch.fronts.length} 个前置 · ${ch.batch.backs.length} 个后置 · ${targets.length} 条组合${ch.concurrency?" · "+(ch.concurrency.adaptive?"自适应":"分档")+"并发 "+ch.concurrency.limit:""} · ${ch.reason??statusNames[ch.phase]??''}`;
   if(ch.state==='stopped')notice('链式采集已停止');
   else if(ch.round?.error||ch.sourceError)notice('采集或来源异常，请查看采集诊断');
   else if(scope==='plan')notice(ch.preview?.waitingReason);
@@ -392,8 +392,8 @@ function capacitySettings(root,chain,r){
  root.append(E('p',chain?`当前 ${current}×5，目标 ${target}×5`:`当前 ${current} 个，目标 ${target} 个`));
  if(plan?.excess)root.append(E('p',`待缩减 ${plan.excess} 个${chain?'前置':'节点'}；观察最早完成：${date(plan.notBefore)}。${plan.note}`));
  if(plan?.excess)root.append(E('p',plan.waitingReason));
- const count=field(root,chain?'前置数量（2–9，后置固定 5）':'监控节点上限（5–'+(r.maxCapacity??45)+'）',input(target,'number'));
- count.id=chain?'chain-capacity':'ordinary-capacity';count.min=chain?2:5;count.max=chain?9:(r.maxCapacity??45);count.step=1;
+ const count=field(root,chain?'前置数量（2–'+(r.maxFronts??9)+'，后置固定 5）':'监控节点上限（5–'+(r.maxCapacity??45)+'）',input(target,'number'));
+ count.id=chain?'chain-capacity':'ordinary-capacity';count.min=chain?2:5;count.max=chain?(r.maxFronts??9):(r.maxCapacity??45);count.step=1;
  const preview=E('div');root.append(action('预览容量调整',async()=>{
    const value=Number(count.value);
    if(!Number.isInteger(value)||value<Number(count.min)||value>Number(count.max))throw Error('请输入范围内的整数');
@@ -409,6 +409,19 @@ function capacitySettings(root,chain,r){
    if(p.blocked||p.pending){preview.append(E('p','当前正在切换或补位，请完成后再调整容量。'));return;}
    preview.append(action('保存此容量目标',async()=>{await write(base+'/settings',body);settings();}));
  }),preview);
+}
+function chainConcurrencySettings(root,r){
+ const c=r.concurrency,last=r.round;
+ if(!c)return;
+ root.append(E('h3','链式探测并发'));
+ const adaptive=field(root,'启用链式自适应并发',checkbox(r.settings.adaptiveConcurrency??false));
+ adaptive.id='chain-adaptive-concurrency';
+ root.append(E('p','按在监组合分档，45 条以内用 6 并发，46–60 条用 8，61–120 条用 12。同一前置同时只探测一条线路。'),
+  E('p','开启后在 6、8、12、16 间调整。连续 2 轮达到 45 秒升一档，连续 5 轮不超过 25 秒降一档。关闭后下一轮恢复分档并发。'),
+  E('p','当前计划并发 '+c.limit+(last?' · 上轮实际峰值 '+last.peakConcurrency+' · 耗时 '+(last.durationMs/1000).toFixed(1)+' 秒 · 有效 '+last.valid+'/'+last.targets:'')),
+  E('p','每轮最多核验 '+c.exitBatch+' 条组合出口，前置入场复核另计。上轮待后续核验 '+(last?.exitDeferred??0)+' 条。'),
+  action('保存链式并发设置',async()=>{await write('/api/chain/settings',{adaptiveConcurrency:adaptive.checked});settings();}),
+  E('h3','矩阵与轮换'));
 }
 function concurrencySettings(root,r){
  const c=r.concurrency;
@@ -433,7 +446,7 @@ function settings(){
  if(state.view==='ordinary')regionSettings(section(root,'地区与出口核验'),state.rotation);
 }
 function rotationSettings(root){
- if(state.view==='chain'){const r=state.chain;capacitySettings(root,true,r);fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
+ if(state.view==='chain'){const r=state.chain;capacitySettings(root,true,r);chainConcurrencySettings(root,r);fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
  const r=state.rotation;capacitySettings(root,false,r);root.append(E('p','固定节点、完整观察期及超额逐步收敛规则保持。设置不会主动进行测速。'));
  concurrencySettings(root,r);
  root.append(E('h3','普通节点轮换'));

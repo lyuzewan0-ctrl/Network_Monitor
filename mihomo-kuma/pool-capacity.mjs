@@ -1,6 +1,8 @@
 // Legacy defaults remain until the user explicitly saves a new target.
 export const DEFAULT_CAPACITY = 45;
 export const MAX_CAPACITY = 120;
+export const MAX_CHAIN_FRONTS = 24;
+export const MAX_CHAIN_TARGETS = MAX_CHAIN_FRONTS * 5;
 export const ORDINARY_BATCH = 5;
 export const ordinaryCapacity = s => s.capacity ?? DEFAULT_CAPACITY;
 export const chainFronts = s => s.capacityFronts ?? 9;

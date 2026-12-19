@@ -1,4 +1,4 @@
-import {MAX_CAPACITY} from './pool-capacity.mjs';
+import {MAX_CAPACITY,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
 
 const HOURS={'6h':6,'24h':24,'1week':168};
@@ -107,7 +107,7 @@ export function undoChain(campaign,now=campaign.clock()){
       for(const k of d[axis].incoming)set.delete(k);
       for(const k of d[axis].outgoing){if(s[axis+'s'].some(n=>n.key===k)){set.add(k);delete s.cooldown[axis][k];}else unavailable.push({key:k,reason:'node_removed_or_source_disabled'});}
     }
-    if(fronts.size*(backs.size||1)>45)throw Error('EXCLUSION_UNDO_CAPACITY');
+    if(fronts.size*(backs.size||1)>MAX_CHAIN_TARGETS)throw Error('EXCLUSION_UNDO_CAPACITY');
     for(const d of decisions)store.db.prepare('UPDATE chain_log SET body=? WHERE id=?').run(JSON.stringify({...d.data,revertedBy:rule.id,revertedAt:now}),d.id);
     if(decisions.length){
       const phase=decisions[0].before.phase;

@@ -119,6 +119,12 @@ test('ordinary eligibility uses recent production observations of the same conne
  for(let i=0;i<360;i++){const id=randomUUID(),at=now-i*60000;query.run(id,at,at,at);store.db.prepare('INSERT INTO record_versions VALUES (?,?,?)').run(id,'s','v');}
  store.meta('rotation',{currentProfile:'p',profiles:{p:{active:{k:{enteredAt:now-86400000}},queue:[],nodes:{k:n}}}});
  assert.equal(qualifiedDirect(store,[n],now).length,1);assert.equal(qualifiedDirect(store,[{...n,configVersion:'new'}],now).length,0);assert.equal(qualifiedDirect(store,[n],now+7200000).length,0);
+ const pending=store.begin({...n,id:'ordinary'},'p','overlap',now+1000);
+ assert.equal(qualifiedDirect(store,[n],now+1000)[0].samples,360);
+ store.complete(pending,{code:'HTTP_204_VERIFIED',phase:'evidence',detectedAt:now+2000});
+ assert.equal(qualifiedDirect(store,[n],now+2000)[0].samples,360);
+ store.confirm('overlap',['k']);
+ assert.equal(qualifiedDirect(store,[n],now+2000).length,0);
  store.db.exec("UPDATE records SET provenance='acceptance'");assert.equal(qualifiedDirect(store,[n],now).length,0);
 });
 test('export uses complete concrete dialers with no cycles, provider refreshes or third sampler',async()=>{

@@ -1,4 +1,5 @@
 import net from 'node:net';
+import {MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {randomBytes} from 'node:crypto';
 import {startInstance} from './geo-instance.mjs';
 import {isolatedConfig,configHash} from './source-catalog.mjs';
@@ -11,7 +12,7 @@ import {confirmProbeInterface} from './probe-interface.mjs';
 async function freePort(){const server=net.createServer();await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const port=server.address().port;await new Promise(resolve=>server.close(resolve));return port;}
 export const alias=t=>t.backKey?'l-'+t.key:'f-'+t.frontKey;
 export async function buildChainConfig(targets,sources,{allocate=freePort}={}){
-  if(targets.length>45)throw fail('CHAIN_CAPACITY');
+  if(targets.length>MAX_CHAIN_TARGETS)throw fail('CHAIN_CAPACITY');
   const fronts=new Map(),links=[],listeners=[],available=new Set(),ports=new Set();
   const password=randomBytes(32).toString('hex');
   for(const t of targets){

@@ -1,4 +1,5 @@
 import {chainCapacity} from './pool-capacity.mjs';
+import {chainPlan} from './chain-concurrency.mjs';
 import {acquireServiceLock} from '../platform/lock.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -49,7 +50,8 @@ export async function main(){
       catch{const s=campaign.state();s.sourceError='SOURCE_REFRESH_UNAVAILABLE_USING_ENCRYPTED_SNAPSHOT';campaign.save(s);}
       progress();campaign.undoExclusions();try{return await rawRun();}finally{clearTimeout(watchdog);}
     };
-    log({event:'chain_started',phase:campaign.state().phase,capacity:chainCapacity(campaign.state()),concurrency:3});
+    const state=campaign.state(),plan=chainPlan(state.settings,campaign.batch(),null,store.session,Date.now());
+    log({event:'chain_started',phase:state.phase,capacity:chainCapacity(state),concurrency:plan.limit,adaptive:plan.adaptive});
     if(!abort.signal.aborted)await runPool(pool,{signal:abort.signal,once:process.argv.includes('--once'),onRound:r=>log({event:'chain_round',...r})});
   }finally{clearInterval(heartbeat);clearTimeout(watchdog);await transport?.close();if(store){store.stop();store.close();}lock.close();}
 }

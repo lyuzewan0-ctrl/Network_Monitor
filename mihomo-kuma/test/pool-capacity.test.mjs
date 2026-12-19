@@ -126,7 +126,7 @@ test('chain expansion shares 45 job budget, requires FIFO check, and preserves o
 });
 test('chain validation, pending protection and stale campaign saves preserve new target',t=>{
  const f=chain(t),before=f.c.state();
- for(const frontCount of [1,10,8.1,'8',null])assert.throws(()=>f.c.configure({frontCount}),/INVALID_POOL_CAPACITY/);
+ for(const frontCount of [1,25,8.1,'8',null])assert.throws(()=>f.c.configure({frontCount}),/INVALID_POOL_CAPACITY/);
  f.c.configure({frontCount:8});f.c.save(before);assert.equal(f.c.state().settings.frontCount,8);
  f.fill();f.c.advance();f.c.configure({frontCount:9});f.c.advance();assert.throws(()=>f.c.configure({frontCount:7}),/CHAIN_TRANSITION_PENDING/);
 });

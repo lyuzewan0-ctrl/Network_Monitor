@@ -224,11 +224,12 @@ test('path configuration changes keep stable identities but start a new version 
  const f=fixture(t);fill(f);f.campaign.advance();const old=f.campaign.batch(),frozen=f.campaign.state().frozen.at,data=metadata();data.fronts[0].configVersion='changed';f.campaign.updateMetadata(data);
  const next=f.campaign.batch();assert.notEqual(next.id,old.id);assert.equal(next.targets[0].key,old.targets[0].key);assert.notEqual(next.targets[0].configVersion,old.targets[0].configVersion);assert.equal(f.campaign.evaluation().targets[0].samples,0);assert.equal(f.campaign.state().frozen.at,frozen);
 });
-test('scheduler caps at 3, avoids same-front collisions, remains fair and supports two independent pools totalling 6',async()=>{
+test('scheduler respects its default budget, avoids same-front collisions and supports independent pools',async()=>{
  let active=0,peak=0;const fronts=new Set(),items=Array.from({length:45},(_,i)=>({key:String(i),frontKey:'f'+i%9}));const seen=[];
  const work=async t=>{assert.ok(!fronts.has(t.frontKey));fronts.add(t.frontKey);active++;peak=Math.max(peak,active);seen.push(t.key);await sleep(1);active--;fronts.delete(t.frontKey);return t.key;};
  const result=await fairMapLimit(items,work,{offset:7});assert.equal(result.length,45);assert.equal(new Set(seen).size,45);assert.equal(peak,3);assert.equal(seen[0],'7');
- await assert.rejects(()=>fairMapLimit([...items,items[0]],work),/CAPACITY/);
+ await assert.rejects(()=>fairMapLimit(Array(121).fill(items[0]),work),/CAPACITY/);
+ await assert.rejects(()=>fairMapLimit(items,work,{limit:17}),/CAPACITY/);
  let total=0,max=0;const shared=async()=>{total++;max=Math.max(max,total);await sleep(2);total--;};await Promise.all([fairMapLimit(items,shared),fairMapLimit(items,shared)]);assert.equal(max,6);
 });
 test('round overlap is rejected, exit checks share slots, local errors are excluded and restart cadence has no queued rounds',async t=>{

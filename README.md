@@ -11,6 +11,8 @@
 > [!TIP]
 > **想让 AI 帮你安装？** 可以直接对它说「请阅读 [AI_GUIDE.md](AI_GUIDE.md)，帮我在 Windows 上启动普通监控。」订阅链接和密码只在本机填写。
 
+在[普通监控](http://127.0.0.1:3012/)和[链式监控](http://127.0.0.1:3012/chain)中可比较风险分、延迟、下载均速及波动。**监控池定时自动测速默认开启**，每 15 分钟最多测 3 项，每项最多 4 MiB，共享滚动 24 小时预算 1,152 MiB。在「监控设置 → 下载测速」可关闭或调整。点击名称查看出口 IP、速度趋势和晚高峰表现。[历史记录](http://127.0.0.1:3012/history)保留执行结果和旧版本数据。详见[任务设置与测速说明](mihomo-kuma/QUALITY.md)。
+
 ## 快速开始
 
 准备一台 **Windows x64** 电脑，安装 [Node.js 24 或更高版本](https://nodejs.org/zh-cn/download)。无需启动 Clash 客户端，也无需安装 Uptime Kuma。
@@ -40,7 +42,7 @@ npm run doctor -- --require=subscriptions,collectors
 
 | 我想… | 从这里开始 |
 | --- | --- |
-| 调整普通监控容量或启用自适应并发 | 在「轮换与地区设置」调整[容量与并发](mihomo-kuma/POOL-CAPACITY.md)。容量可设为 5–120 个节点，默认固定 8 并发 |
+| 调整普通监控容量或启用自适应并发 | 在「监控设置 → 轮换与容量」调整[容量与并发](mihomo-kuma/POOL-CAPACITY.md)。容量可设为 5–120 个节点，默认固定 8 并发 |
 | 找出更稳的双跳线路 | [添加后置订阅](mihomo-kuma/SUBSCRIPTIONS.md)，另开终端运行 `npm run chain`，查看[链式监控](http://127.0.0.1:3012/chain) |
 | 在 Clash Verge 或 FlClash 使用选好的线路 | [预览并发布客户端订阅](mihomo-kuma/DUAL-PUBLICATION.md)，两个客户端可分别设置 |
 | 确认常用网站能否正常访问 | 按[安装说明](PLATFORM.md)启用[系统网络监控](proxy-sync/README.md)，查看最近 15 天的记录 |

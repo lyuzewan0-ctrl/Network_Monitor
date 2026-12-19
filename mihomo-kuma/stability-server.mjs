@@ -20,6 +20,8 @@ import {openMultiSession} from './multi-geo.mjs';
 import {ROOT} from './local.mjs';
 import {chainCapacityPreview,chainReport,chainSettings,chainCSV} from './chain-api.mjs';
 import {subscriptionRequest} from './subscription-api.mjs';
+import {QualityStore} from './quality-store.mjs';
+import {QualityService,qualityRequest} from './quality-service.mjs';
 
 export const PORT = config.ports.web;
 const assets = new Map([['/', ['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
@@ -36,17 +38,20 @@ assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf
 assets.set('/view-refresh.mjs',['view-refresh.mjs','text/javascript; charset=utf-8']);
 assets.set('/workspace.js',['workspace.js','text/javascript; charset=utf-8']);
 assets.set('/workspace.css',['workspace.css','text/css; charset=utf-8']);
+assets.set('/quality',['quality.html','text/html; charset=utf-8']);
+assets.set('/quality.js',['quality.js','text/javascript; charset=utf-8']);
+assets.set('/quality.css',['quality.css','text/css; charset=utf-8']);
 assets.set('/chain-export',['export.html','text/html; charset=utf-8']);
 assets.set('/export.js',['export.js','text/javascript; charset=utf-8']);
 assets.set('/export.css',['export.css','text/css; charset=utf-8']);
 for(const [url,file,type]of [['/exclusions','exclusions.html','text/html'],['/exclusions.js','exclusions.js','text/javascript'],['/exclusions.css','exclusions.css','text/css']])assets.set(url,[file,type+'; charset=utf-8']);
-export function createServer(store,{subscriptionClient=subscriptionRequest,chainReader=chainReport,reports=null,readOnly=false}={}) {
+export function createServer(store,{subscriptionClient=subscriptionRequest,chainReader=chainReport,reports=null,readOnly=false,quality=null}={}) {
   const rotation=new Rotation(store,{readOnly});
   const geo=new Geolocation(store);
   const sources=new SourceCatalog({store,root:ROOT});
   let cache = new Map();
   const invalidate=()=>{cache.clear();reports?.invalidate();};
-  return http.createServer(async (req,res) => {
+  const server=http.createServer(async (req,res) => {
     const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" };
     const send = (status, body, extra = {}) => { if(res.destroyed)return;res.writeHead(status, {...headers,...extra}); res.end(body); };
@@ -61,6 +66,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       const url = new URL(req.url, 'http://127.0.0.1');
       if(req.method==='GET'&&url.pathname==='/api/connectivity')return send(200,JSON.stringify(await connectivityReport(url)),{'Content-Type':'application/json; charset=utf-8'});
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
+      if(url.pathname==='/api/quality')return qualityRequest(server.quality,req,url,send);
       if(url.pathname==='/api/exclusions'){
         if(req.method==='GET')return send(200,JSON.stringify(exclusionRequest(store)),{'Content-Type':'application/json; charset=utf-8'});
         if(req.method!=='POST')return send(405,'METHOD_NOT_ALLOWED');
@@ -173,6 +179,8 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       return send(known?(['EXCLUSION_CHANGED','ROTATION_APPLYING','GEO_PREVIEW_CHANGED'].includes(e.message)?409:400):503,JSON.stringify({error:known?e.message:'ANALYSIS_UNAVAILABLE'}),{'Content-Type':'application/json'});
     }
   });
+  server.quality=quality;
+  return server;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // Initialize only our independent database. Never open Kuma or controller connections.
@@ -180,9 +188,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const reports=createReportService(store);
   const server = createServer(store,{reports});
   server.on('close',()=>void reports.close());
-  // All original exit work is now serviced by service.mjs between its rounds.
-  // Serving this page cannot create additional probing concurrency.
-  server.listen(PORT,'127.0.0.1',()=>console.log(JSON.stringify({event:'listening',url:`http://127.0.0.1:${PORT}`})));
+  server.listen(PORT,'127.0.0.1',()=>{
+    console.log(JSON.stringify({event:'listening',url:`http://127.0.0.1:${PORT}`}));
+    // Only the Web port owner schedules tests. Failure of the optional database
+    // must not take down existing monitoring or subscription management.
+    try{
+      server.quality=new QualityService(new QualityStore(),reports);
+      server.quality.start();
+    }catch{console.error('QUALITY_UNAVAILABLE');}
+  });
   server.on('error',()=>{ console.error('LOCAL_WEB_LISTEN_FAILED'); store.close(); process.exitCode=1; });
-  for (const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>{server.close(()=>{store.close();process.exit(0);});});
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{
+    await server.quality?.close();
+    server.close(()=>{store.close();process.exit(0);});
+  });
 }

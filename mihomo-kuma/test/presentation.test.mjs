@@ -2,7 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {quotaRows,protectionRows,exchangeRows,textValue,preparationText,preparationProgress,chainExchangeRows,chainMemberPlan,ordinaryRegion,ordinaryExitIP,finalRegion,finalRegionStatus,backRegionSummary,backRegionPathState} from '../stability-web/presentation.mjs';
 import {readFileSync} from 'node:fs';
-import {tableColumns} from '../stability-web/presentation.mjs';
+import {tableColumns,medianSpeed} from '../stability-web/presentation.mjs';
+
+test('speed defaults, opt-in IP columns and equal-path medians',()=>{
+ const keys=['name','ip','exitIP','speed','speedCV','medianSpeed','peak'];
+ for(const [view,scope,ip] of [['ordinary','active','ip'],['chain','combinations','exitIP']]){
+   const visible=tableColumns(keys,view,scope);
+   assert.deepEqual(visible,['name','speed','speedCV']);
+   assert.deepEqual(tableColumns(keys,view,scope,'weighted',{qualityScore:true,qualityCoverage:true}),visible);
+   assert.ok(tableColumns(keys,view,scope,'weighted',{[ip]:true}).includes(ip));
+ }
+ for(const scope of ['fronts','backs'])assert.deepEqual(tableColumns(keys,'chain',scope),['name','medianSpeed']);
+ const median=values=>medianSpeed(values.map(speed=>({speed})));
+ assert.equal(median([null,undefined]),null);
+ assert.equal(median([10,100,null,4]),10);
+ assert.equal(median([10,100,undefined,4,20]),15);
+});
 
 test('monitor tables keep technical columns optional, including for existing profiles',()=>{
  const metrics=['effectiveRegion','basis','preparation','manualExcluded'];

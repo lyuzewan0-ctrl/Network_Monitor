@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><script type="module" src="/workspace.js"></script></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/quality.css"><script type="module" src="/workspace.js"></script></head><body>
 <a class="skip-link" href="#main">跳转到内容</a>
 <header class="app-header"><a class="app-brand" href="/" aria-label="Network Monitor 首页"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a><div class="header-tools"><span id="updated">正在读取</span><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label></div></header>
 <nav class="app-nav" aria-label="应用导航"><a href="/" data-view="ordinary">普通监控</a><a href="/chain" data-view="chain">链式监控</a><a href="/subscriptions" data-view="subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history" data-view="history">历史记录</a><a href="/exclusions">手动排除时段</a><a href="/chain-export">生成链式配置</a></nav>
@@ -6,15 +6,30 @@
 <div class="command monitor-toolbar"><label>搜索 <input id="search" type="search" placeholder="名称、来源、出口 IP、地区"></label><label>视图 <select id="scope"></select></label><label id="window-label">窗口 <select id="window"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label><label id="chain-rank-label" hidden>资格 <select id="chain-rank"><option value="all">全部</option><option value="ranked">正式榜</option><option value="observing">观察榜</option></select></label><label id="score-label">评分 <select id="score"><option value="weighted">加权风险分</option><option value="timeout">超时率</option><option value="failure">失败率</option></select></label><label id="batch-label" hidden>历史批次 <select id="batch"></select></label>
 <div class="toolbar-actions">
  <button id="refresh" class="primary">刷新</button>
- <button id="settings">轮换与地区设置</button>
+ <button id="settings">监控设置</button>
  <details id="columns"><summary>列显示</summary><div class="menu-panel"><div id="column-options"></div><button id="reset-columns">恢复默认列</button></div></details>
  <details id="tools"><summary>更多</summary><div class="menu-panel"><button id="pause">暂停刷新</button><button id="export">导出 CSV</button><button id="diagnostics">采集诊断</button></div></details>
 </div></div>
 <div class="selectionbar">
  <div id="ordinary-command"><label>来源 <select id="source"><option value="all">全部</option></select></label><label>地区 <select id="region"><option value="all">全部</option></select></label></div>
+ <span id="quality-window"><label>测速窗口 <select id="days"><option value="1">24 小时</option><option selected value="7">7 天</option><option value="30">30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></label></span>
+ <details id="quality-filter"><summary>质量筛选</summary>
+ <div class="menu-panel">
+ <label>均速 ≥ Mbps <input id="minSpeed" type="number" min="0" step="any"></label>
+ <label>波动 ≤ % <input id="maxCv" type="number" min="0" step="any"></label>
+ <label>延迟 ≤ ms <input id="maxDelay" type="number" min="0"></label>
+ <label><input id="online" type="checkbox">仅在线且未排除</label>
+ <label>通过名单 <select id="results"><option value="">不限</option></select></label>
+ <button id="reset-quality">重置质量筛选</button>
+ </div></details>
  <span id="selection"></span><button id="clear-selection" hidden>清空选择</button>
  <span id="notice" hidden></span>
- <details id="explanation"><summary>查看说明</summary><div><p id="note"></p><p id="chain-window-note" hidden></p><p id="risk-help">风险分越低越好，可能超过 100。点击名称可查看评分依据。</p></div></details>
+ <details id="explanation"><summary>查看说明</summary><div><p id="note"></p><p id="chain-window-note" hidden></p><p id="risk-help">风险分越低越好，可能超过 100。均速和波动取自所选测速窗口，点击名称可查看测速历史。测速结果不参与轮换。</p></div></details>
+</div>
+<div id="quality-strip" hidden>
+ <span id="quality-summary">正在读取测速记录…</span><progress aria-label="滚动 24 小时预算" id="meter" max="1" value="0"></progress>
+ <span id="quality-status"></span><button id="stop" hidden>停止</button>
+ <button id="quality-runs">执行记录</button>
 </div>
 <p id="error" role="alert" hidden></p><p id="message" role="status"></p>
 <div id="table-wrap" class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div><button id="more-history" hidden>读取更早普通轮换历史</button>

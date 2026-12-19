@@ -95,16 +95,22 @@ Object.assign(fieldNames,{regionLookup:'最终出口地区查询',regionStatus:'
 Object.assign(valueNames,{cached:'复用有效缓存',not_applicable:'不适用',waiting_path:'等待路径核验'});
 Object.assign(fieldNames,{adjustedRisk:'搭档校正风险',adjustedExcluded:'受搭档影响次数',adjustedPartners:'校正后有样本的搭档',commonRounds:'自身共性异常轮次',commonFailures:'自身共性失败次数',sustained:'持续共性异常',partnerPolicy:'搭档校正规则',quorum:'异常搭档比例门槛',controlRate:'其他路径成功比例门槛',minPeers:'最少搭档数',minRounds:'最低轮次',minRoundShare:'最低异常轮次占比',minFailureShare:'最低共性失败占比',rotation:'轮换方案'});
 // Column choices only affect the table. CSV always uses the complete schema.
+// Equal weight per concrete path, regardless of its number of samples.
+export function medianSpeed(paths){
+ const values=paths.map(p=>p.speed).filter(Number.isFinite).sort((a,b)=>a-b);
+ const mid=Math.floor(values.length/2);
+ return !values.length?null:values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
+}
 export function defaultColumns(view,scope,mode='weighted'){
  if(view==='ordinary'){
   if(scope==='queue')return ['name','position','admission','source','exitRegion','verification'];
   const rate=mode==='timeout'?'timeoutRate':'failureRate';
-  return ['name',scope==='all'?'admission':'currentState','rank',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','samples','exitRegion','ip'];
+  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank','samples'];
  }
  if(view==='chain')return ({
-  fronts:['name','adjustedRisk','rank','plan','p95','verifiedPaths','samples'],
-  backs:['name','adjustedRisk','rank','plan','exitRegion','p95','verifiedPaths','samples'],
-  combinations:['name','riskScore','rank','failureRate','p95','exitRegion','exitStatus','samples'],
+  fronts:['name','adjustedRisk','rank','plan','p95','medianSpeed','verifiedPaths','samples'],
+  backs:['name','adjustedRisk','rank','plan','exitRegion','p95','medianSpeed','verifiedPaths','samples'],
+  combinations:['name','currentState','riskScore','failureRate','p95','speed','speedCV','rank','exitStatus','samples'],
   plan:['name','axis','plan','decision','notBefore'],
   fifo:['name','position','status','plan']
  })[scope];

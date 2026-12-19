@@ -1,0 +1,522 @@
+import {initializeAppearance} from './presentation.mjs';
+initializeAppearance();
+const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+const fields=['routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
+let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
+const errors={
+ EXPORT_PUBLICATION_FAILED:'发布保存失败，订阅继续提供上次成功版本，请稍后重试。',
+ EXPORT_GEO_DATA_MISSING:'本机缺少模板所需的 GEO 数据，未自动下载。请提供兼容数据或调整 GEO 规则后再生成。',
+ EXPORT_PREVIEW_BLOCKED:'预览存在未解决的问题，请调整后重试。',
+ EXPORT_PREVIEW_CHANGED:'预览已过期，或候选、模板、配置发生变化，请点击“保存草稿并预览”后重新生成。',
+ EXPORT_KERNEL_INCOMPATIBLE:'内核校验未通过。请检查目标内核、模板、外部依赖和 GEO 本地数据。上次成功记录保持不变。',
+ EXPORT_FREEZE_BLOCKED:'当前范围存在问题，无法固定名单，请先检查预览。',
+ EXPORT_TEMPLATE_NOT_COMPLETE:'请选择包含 rules 与 proxy-groups 的完整订阅配置。',
+ EXPORT_EVIDENCE_UNAVAILABLE:'暂时无法读取监控数据，请稍后重新预览。',
+ EXPORT_NO_PREVIOUS:'暂无可回滚版本，请刷新状态。',
+ EXPORT_INVALID_RECORD:'无法核对历史版本，本次未回滚。请检查备份与发布记录。',
+ REPORT_WORKER_UNAVAILABLE:'预览计算暂时不可用，请重试。',
+ SUBSCRIPTION_SERVICE_UNAVAILABLE:'订阅服务暂时无法连接，请稍后重试。',
+ SUBSCRIPTION_OPERATION_FAILED:'操作失败，请检查设置并刷新状态后重试。',
+ ANALYSIS_UNAVAILABLE:'服务暂时不可用或请求超时，请稍后重新预览。',
+ EXPORT_INVALID_SETTINGS:'请检查设置。健康检查地址须为无账号密码的 HTTP 或 HTTPS 地址，最高权重应大于最低权重，步长不能超过两者之差。也请检查数量上限、端口及控制密钥。',
+ EXPORT_REQUEST_TIMEOUT:'请求超时。请先刷新状态确认本次是否发布成功，再决定是否重试。',
+ EXPORT_SOURCE_UNAVAILABLE:'订阅来源暂不可用。请检查订阅管理中的更新状态。',
+ EXPORT_TARGET_UNAVAILABLE:'此目标未能恢复。请检查本机发布记录、令牌密文与文件权限，在原后台会话恢复后重启订阅服务。',
+ EXPORT_TEMPLATES_UNAVAILABLE:'共享模板库暂不可用。请核对本机导出设置密文和文件权限。',
+ EXPORT_EXIT_CHANGED:'已核验的出口 IP 发生变化，已阻止自动替换。请重新预览并核对后置。',
+ EXPORT_NOT_GENERATED:'请先为当前目标手动生成并发布一次。',
+ PROBE_BINARY_INVALID:'探测内核不存在或文件校验失败，请检查安装路径与版本。',
+ PROBE_KERNEL_INVALID:'请选择受支持的探测内核。',
+ PROBE_CHOICE_UNAVAILABLE:'无法读取探测设置，请检查文件权限或重新应用设置。'
+};
+// A target owns this document and its queued saves for its entire lifetime.
+const target=new URLSearchParams(location.search).get('target')==='concord'?'concord':'mihomo';
+const concord=target==='concord',clientName=concord?'FlClash':'Clash Verge';
+const kernelName=k=>({concord:'Concord',mihomo:'Mihomo'})[k]??'未知';
+const time=at=>at?new Date(at).toLocaleString('zh-CN',{hour12:false}):'—';
+const filename=concord?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
+const restartHint='请在原后台会话更新并重启 Web 与订阅服务，才能使用双目标发布。';
+let supported=false,initialized=false;
+// Old servers ignore a target in the body. Never POST a Concord operation
+// to the single-client endpoint, including on pagehide after a downgrade.
+const routeURL=route=>'/api/subscriptions/'+(concord?'concord/':'')+route;
+function postOptions(value){
+ return {method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1'},body:JSON.stringify(supported?{...value,target}:value)};
+}
+async function api(route,value){
+ if(route!=='export-state'&&(!initialized||concord&&!supported))throw Error(restartHint);
+ const r=await fetch(routeURL(route),value===undefined?{}:postOptions(value));
+ if(!r.ok){
+  if(concord&&r.status===404&&route==='export-state')throw Error(restartHint);
+  let code;try{code=(await r.json()).error;}catch{}
+  throw Object.assign(Error(errors[code]??'操作未完成。请重新预览后重试。若连接中断，请先刷新页面确认上次生成记录。'),{code});
+ }
+ return r;
+}
+async function loadState(){
+ const state=await (await api('export-state')).json();
+ if(state.target!==target&&(concord||supported||state.target!=null))throw Error(restartHint);
+ return state;
+}
+const fail=e=>{$('error').textContent=e.message;$('actionError').textContent=e.message;};
+function invalidate(){$("pinStatus").textContent="";$('actionStatus').textContent='选择已修改，请保存草稿并重新预览。';$('actionError').textContent='';$('download').hidden=true;dirty=true;revision++;previewData=null;$('generate').disabled=true;$('status').textContent='修改尚未生成，正在保存草稿…';}
+const policyTypes={
+ select:['手动选择','逐个指定组内使用的前置路径。'],
+ fallback:['Fallback · 故障切换','按预览顺序选择可用路径。首选前置失效时，自动尝试同组的下一条路径。'],
+ 'url-test':['URL-Test · 延迟优选','根据实时延迟选择路径。容差可以减少延迟轻微变化时的切换。'],
+ 'load-balance':['Load-Balance · 负载均衡','按照所选算法在可用前置路径间分配连接。'],
+ smart:['Smart · 智能调度','Concord 综合实时表现和长期权重选择路径。同等条件下，较高权重的路径优先。']
+};
+const policyKeys=['type','url','interval','timeout','tolerance','strategy','minWeight','maxWeight','weightStep'];
+function addPolicyOptions(el){
+ for(const [type,[label]] of Object.entries(policyTypes))if(type!=='smart'||concord)el.add(new Option(label,type));
+}
+function showPolicy(){
+ const mode=$('routingMode').value, policy=draft.policy;
+ $('routingNote').textContent={
+  'fixed-paths':'每个“前置 → 出口”保持预览中的具体拨号关系，切换路径需要手动选取。',
+  'free':'先选前置，再选出口。切换前置会影响所有出口的新连接。仅当交叉组合全部入选时可用。',
+  'per-back':'每个后置单独成组，组内只切换前置。要自动切换，每组至少需要两条路径。后置本身的出口 IP 仍可能变化，可启用“仅有效路径核验组合”缩小范围。'
+ }[mode];
+ $('policyPanel').hidden=mode!=='per-back'||!policy;
+ if($('policyPanel').hidden)return;
+ const type=$('policy-type').value,types=[type,...Object.values(policy.overrides)];
+ $('policyHint').textContent=policyTypes[type][1];
+ $('overrideTitle').textContent='单独设置后置策略 · '+(types.length-1)+' 项';
+ const visible={checks:types.some(t=>t!=='select'),tolerance:types.some(t=>t==='url-test'||t==='smart'),balance:types.includes('load-balance')};
+ for(const el of document.querySelectorAll('[data-policy]'))el.hidden=!visible[el.dataset.policy];
+}
+function renderPolicyOverrides(){
+ const root=$('policyOverrides');root.replaceChildren();
+ if(!draft.policy)return;
+ const overrides=draft.policy.overrides;
+ const backs=new Map(members.filter(n=>n.kind==='back').map(n=>[n.key,n]));
+ for(const key of Object.keys(overrides))if(!backs.has(key))backs.set(key,{name:'已缺失的后置',source:'—',status:'失效'});
+ if(!backs.size){root.textContent='暂无后置。请先在订阅管理中更新后置来源。';return;}
+ table(root,['后置','来源','状态','使用策略'],[...backs].map(([key,n])=>{
+  const el=E('select');el.add(new Option('跟随默认策略',''));addPolicyOptions(el);
+  el.setAttribute('aria-label',n.name+' 的策略');
+  el.value=overrides[key]??'';
+  el.onchange=()=>{
+   if(el.value)overrides[key]=el.value;else delete overrides[key];
+   showPolicy();changed();
+  };
+  return [n.name,n.source,n.status,el];
+ }));
+}
+function collect(){
+ const value=structuredClone(draft);
+ for(const k of fields){const el=$(k);value[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;}
+ if(value.policy&&value.routingMode==='per-back'){
+  for(const key of policyKeys){
+   const el=$('policy-'+key);
+   if(!el.closest('label').hidden)value.policy[key]=el.type==='number'?el.valueAsNumber:el.value.trim();
+  }
+ }
+ for(const k of Object.keys(labels))value.inherit[k]=$('inherit-'+k).checked;
+ value.local={...value.local,port:Number($('port').value),allowLan:$('allowLan').checked,controller:$('controller').value,tun:$('tun').checked};
+ if($('secret').value)value.local.secret=$('secret').value;
+ return value;
+}
+function save(){
+ clearTimeout(timer);
+ const value=collect(),savedRevision=revision;
+ queue=queue.catch(()=>{}).then(()=>api('export-draft',{settings:value})).then(()=>{
+  if(savedRevision!==revision)return;
+  // Keep override callbacks bound to their original object, retain only valid
+  // policy values for fields that later become hidden.
+  if(value.policy)for(const key of policyKeys)draft.policy[key]=value.policy[key];
+  dirty=false;$('status').textContent='草稿已保存。上次成功生成记录未改变。';
+  $('error').textContent='';$('actionError').textContent='';
+ });
+ return queue;
+}
+function changed(){invalidate();timer=setTimeout(()=>save().catch(fail),500);}
+function fill(s){
+ draft=structuredClone(s);
+ for(const k of fields){if($(k).type==='checkbox')$(k).checked=s[k];else $(k).value=s[k];}
+ $('mode').value=s.mode;
+ for(const k of Object.keys(labels))$('inherit-'+k).checked=s.inherit[k];
+ for(const k of ['port','controller'])$(k).value=s.local[k];
+ for(const k of ['allowLan','tun'])$(k).checked=s.local[k];
+ $('secret').value='';$('secret').placeholder=s.local.secretConfigured?'已保存，留空保留':'控制接口启用时必须填写';
+ if(s.policy)for(const key of policyKeys)$('policy-'+key).value=s.policy[key];
+ showPolicy();renderPolicyOverrides();
+}
+function templates(list){$('templateId').replaceChildren(new Option('简洁模式',''));for(const t of list)$('templateId').add(new Option(t.name+' · '+new Date(t.updatedAt).toLocaleString('zh-CN'),t.id));}
+function table(parent,cols,rows){const box=E('div');box.className='table-scroll';const t=E('table'),head=E('tr');for(const c of cols)head.append(E('th',c));const thead=E('thead');thead.append(head);t.append(thead);const body=E('tbody');for(const row of rows){const tr=E('tr');for(const value of row){const td=E('td');td.append(value instanceof Node?value:document.createTextNode(String(value??'—')));tr.append(td);}body.append(tr);}t.append(body);box.append(t);parent.append(box);}
+function button(text,fn){const b=E('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(fail);return b;}
+function updatePinControls(){
+ $('addFront').disabled=previewing||generating||!$('pinFront').value;
+ $('addBack').disabled=previewing||generating||!$('pinBack').value;
+ $('addPair').disabled=previewing||generating||!$('pairFront').value||!$('pairBack').value;
+}
+function renderPinControls(){
+ for(const [id,kind]of [['pinFront','front'],['pinBack','back'],['pairFront','front'],['pairBack','back']]){
+  renderPinOptions(id,kind);
+ }
+ $('pinModeNote').hidden=draft.mode!=='fixed';updatePinControls();
+}
+function renderPinOptions(id,kind){
+ const select=$(id),old=select.value,all=members.filter(n=>n.kind===kind),role=kind==='front'?'前置':'后置';
+ const terms=$(id+'Search').value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+ const nodes=all.filter(n=>terms.every(term=>(n.name+' '+n.source).toLocaleLowerCase().includes(term)));
+ select.replaceChildren(new Option(nodes.length?'请选择'+role:all.length?'没有匹配节点，请调整关键词':'暂无'+role+'，请检查订阅来源',''));
+ for(const n of nodes){const label=n.name+' · '+n.source+(n.available?'':'（'+n.status+'）'),option=new Option(label,n.key);option.title=label;option.disabled=!n.available;select.add(option);}
+ select.value=nodes.some(n=>n.key===old&&n.available)?old:'';
+ $(id+'Matches').textContent=`匹配 ${nodes.length} / ${all.length} 个${role}`+(old&&!select.value?'；原选择不再匹配，请重新选择':'');
+}
+function pinMember(kind){
+ const front=kind==='front',id=$(front?'pinFront':'pinBack').value,n=members.find(n=>n.key===id&&n.kind===kind&&n.available);if(!n)return;
+ const axis=front?'Fronts':'Backs';draft['exclude'+axis]=draft['exclude'+axis].filter(k=>k!==id);
+ if(!draft['pin'+axis].includes(id))draft['pin'+axis].push(id);
+ changed();renderMembers();$('pinStatus').textContent='已固定'+(front?'前置':'后置')+'：'+n.name+'。'+(draft.mode==='fixed'?'当前名单已冻结；自动搭配请改用“跟随范围自动更新”。':'搭档按当前范围自动选择；请预览确认。');
+}
+function renderMembers(){const search=$('memberSearch').value.toLowerCase(),root=$('members');root.replaceChildren();const rows=members.filter(n=>(n.name+' '+n.source).toLowerCase().includes(search)).map(n=>{
+ const axis=n.kind==='front'?'Fronts':'Backs',select=E('select');for(const [v,label]of [['auto','自动'],['pin','固定'],['exclude','排除']])select.add(new Option(label,v));select.value=draft['exclude'+axis].includes(n.key)?'exclude':draft['pin'+axis].includes(n.key)?'pin':'auto';select.setAttribute('aria-label',n.name+' 导出选择');select.onchange=()=>{for(const prefix of ['pin','exclude'])draft[prefix+axis]=draft[prefix+axis].filter(k=>k!==n.key);if(select.value!=='auto')draft[select.value+axis].push(n.key);changed();renderOverrides();};return [n.kind==='front'?'前置':'后置',n.name,n.source,n.status,n.ordinaryMonitored?'普通池前置已监测':n.chainMonitored?'链式池成员':'候选',select];});table(root,['用途','名称','来源','可用状态','监测状态','选择'],rows);
+ renderPinControls();renderOverrides();}
+const overrideNames={pinFronts:'固定前置',pinBacks:'固定后置',excludeFronts:'排除前置',excludeBacks:'排除后置',pinPairs:'固定组合',excludePairs:'排除组合',fixedPairs:'固定名单'};
+function readablePinErrors(messages){
+ const prefixes=['固定成员缺失、失效或停用：','固定成员无法在当前额度、排除或核验条件下组成路径：','固定组合成员已缺失：'];
+ const missing=new Set(),result=[];
+ for(const message of messages){
+  const prefix=prefixes.find(p=>typeof message==='string'&&message.startsWith(p));
+  if(!prefix){result.push(message);continue;}
+  const id=message.slice(prefix.length),pair=prefix===prefixes[2];
+  const keys=pair?['pinPairs',...(draft.mode==='fixed'?['fixedPairs']:[])]:['pinFronts','pinBacks'];
+  const key=keys.find(k=>draft[k].includes(id));
+  if(!key||(!pair&&members.some(n=>n.key===id))){result.push(message);continue;}
+  // One missing pin can trigger both availability and allocation errors.
+  if(missing.has(id))continue;
+  missing.add(id);
+  result.push(`“${overrideNames[key]}”第 ${draft[key].indexOf(id)+1} 项缺少订阅成员，无法组成路径。请在“手动固定与排除”中核对，或更新订阅后重新预览。`);
+ }
+ return result;
+}
+function renderOverrides(){
+ const root=$('overrides');root.replaceChildren();
+ const byKey=new Map(members.map(n=>[n.key,n]));
+ for(const [key,label] of Object.entries(overrideNames)){
+  if((key==='fixedPairs'&&draft.mode!=='fixed')||!draft[key].length)continue;
+  const group=E('details');group.append(E('summary',label+' · '+draft[key].length));
+  for(const [index,id] of draft[key].entries()){
+   const parts=id.split('::'),missing=parts.filter(k=>!byKey.has(k));
+   const text=parts.map(k=>byKey.get(k)?.name??'缺失成员').join(' → ');
+   const line=E('div',(index+1)+'. '+text+' ');
+   line.append(button('移除',()=>{draft[key]=draft[key].filter(k=>k!==id);changed();renderMembers();}));
+   if(missing.length){
+    const detail=E('details');detail.append(E('summary','查看缺失成员编号'),E('code',missing.join(' / ')));
+    line.append(detail);
+   }
+   group.append(line);
+  }
+  root.append(group);
+ }
+}
+function list(root,title,values,css){if(!values?.length)return;const d=E('details');d.open=css==='errors';d.append(E('summary',title+' · '+values.length));if(css)d.className=css;const ul=E('ul');for(const value of values)ul.append(E('li',value));d.append(ul);root.append(d);}
+function renderPolicies(root,p){
+ renderPolicyOverrides();
+ if(p.settings.routingMode!=='per-back')return;
+ const groups=p.policies??[];
+ root.append(E('h3','出口策略组 · '+groups.length));
+ if(!groups.length)return;
+ const paths=new Map(p.selected.map(n=>[n.id,n]));
+ root.append(E('p','按导出顺序展示完整路径。Smart 会将权重传给内核。Fallback 按顺序选可用路径。最后一列为上次有效核验记录。'));
+ const panel=E('div');panel.className='policy-preview';
+ table(panel,['出口组','策略','顺序','完整路径','风险分','权重','评分依据','出口 IP'],groups.flatMap(g=>{
+  const label=policyTypes[g.type]?.[0]??g.type;
+  const single=g.members.length===1;
+  return g.members.map((m,i)=>{
+   const weight=E('b',m.weight.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:3}));
+   weight.className=g.type==='smart'?'weight active':'weight';
+   const strategy=E('span',label);
+   if(single&&g.type!=='select')strategy.append(E('br'),E('small','仅一路，无备用'));
+   return [g.name,strategy,i+1,m.name,m.score==null?'—':m.score.toFixed(2),weight,m.basis,paths.get(m.id)?.exitIP??'未核验'];
+  });
+ }));
+ root.append(panel);
+}
+function renderPreview(p){const root=$('previewBody');root.replaceChildren();const metrics=E('div');metrics.className='metrics';for(const [key,name]of [['fronts','前置'],['backs','后置'],['pairs','链式组合'],['nodeDefinitions','实际节点定义']]){const box=E('div',name);box.className='metric';box.append(E('b',p.counts[key]));metrics.append(box);}root.append(metrics);
+ const free=p.settings.routingMode==='free';
+ if(p.limits)root.append(E('p',`本次导出上限为 ${p.limits.fronts} 个前置、${p.limits.backs} 个后置、${p.limits.pairs} 条组合。`));
+ for(const cut of p.trimmed??[]){
+  const detail=Number.isFinite(cut.score)?`${cut.partners} 个共同搭档，平均风险分 ${cut.score.toFixed(2)}`:`${cut.partners} 个共同搭档中有 ${cut.qualified} 个达到评分条件`;
+  root.append(E('p',`本次跳过${cut.axis==='frontKey'?'前置':'后置'}「${cut.name}」：${cut.reason}（${detail}）。`));
+ }
+ if(p.settings.routingMode!=='per-back')root.append(E('p',free?`链式结构：自由搭配。两个策略组可形成 ${p.possiblePairs} 个交叉组合；当前入选 ${p.counts.pairs} 个。下面的监测、核验和地区状态仅对应具体路径，不代表切换前置后的实时状态。`:'链式结构：固定组合。每个“前置 → 出口”保持具体拨号关系，业务策略组不直接选择前置。'));
+ const names=E('details');names.append(E('summary','导出节点名称与拨号关系 · '+p.naming.length));table(names,['用途','导出名称','来源','通过此前置／策略组拨号'],p.naming.map(n=>[n.kind,n.name,n.source,n.dialer]));root.append(names);
+ const excluded=E('details');excluded.append(E('summary','数量缺口与排除原因'),E('p',`数量缺口：前置 ${p.shortfall.fronts}、后置 ${p.shortfall.backs}、组合 ${p.shortfall.pairs}。排除组合：失效／停用 ${p.excluded.disabled}，手动排除 ${p.excluded.manual}，范围外 ${p.excluded.scope}，缺有效核验 ${p.excluded.verification}，监控池裁剪 ${p.excluded.poolTrim??0}。`));root.append(excluded);list(root,'需要调整',readablePinErrors(p.errors),'errors');list(root,'提示',p.warnings,'warnings');
+ root.append(E('p',p.template?'模板：'+p.template.name+' · 更新于 '+new Date(p.template.updatedAt).toLocaleString('zh-CN'):'模板：简洁模式'));list(root,'外部依赖',p.dependencies,'warnings');
+ renderPolicies(root,p);
+ const summary=E('details');summary.append(E('summary','模板继承摘要'));table(summary,['处理','字段／策略组','说明'],p.notes.map(n=>[n.status,n.field,n.detail]));root.append(summary);
+ root.append(E('p',p.lastAt?'相较上次 '+new Date(p.lastAt).toLocaleString('zh-CN')+'：配置'+(p.changes.configuration?'有变化':'无变化'):'首次生成，尚无上次成功记录。'));for(const [k,name]of [['added','新增组合'],['removed','移除组合'],['changed','连接配置变化'],['fields','配置字段变化']])list(root,name,p.changes[k]);
+ table(root,['组合路径','路径核验','出口地区','风险分','入选详情','调整'],p.selected.map(n=>{
+  const details=E('details');
+  details.append(E('summary',n.pinned?'手动固定':n.fixed?'固定名单':'自动入选'),E('p',n.reason),
+   E('p','导出节点名 · '+n.exportName),
+   E('p','前置'+(n.frontMonitored?'已监测':'未监测')+' · 组合'+(n.pairMonitored?'已监测':'未监测')),
+   E('p','覆盖 '+(100*n.coverage).toFixed(1)+'% · '+(n.scoreBasis??'暂无依据')));
+  const actions=E('div');actions.append(button('固定',()=>{if(!draft.pinPairs.includes(n.id))draft.pinPairs.push(n.id);changed();renderOverrides();}),button('排除',()=>{draft.pinPairs=draft.pinPairs.filter(k=>k!==n.id);draft.fixedPairs=draft.fixedPairs.filter(k=>k!==n.id);if(!draft.excludePairs.includes(n.id))draft.excludePairs.push(n.id);changed();renderOverrides();}));return [n.name,n.verification,n.region,n.riskScore==null?'无证据':Number(n.riskScore).toFixed(4),details,actions];
+ }));
+ $('generate').disabled=!!p.errors.length;
+ $('actionStatus').textContent=p.errors.length?'预览存在需要调整的问题，请查看下方说明。':'预览已就绪。生成将采用本次预览的名单；预览有效期为 15 分钟。';
+}
+async function preview({saveDraft=true}={}){
+ if(previewing)return;
+ previewing=true;previewData=null;
+ const controls=[...document.querySelectorAll('input,select,button')].map(el=>[el,el.disabled]),started=Date.now();
+ for(const [el]of controls)el.disabled=true;
+ $('error').textContent='';$('actionError').textContent='';
+ let phase=saveDraft?'正在保存草稿':'正在读取监控数据并更新预览';
+ const progress=()=>{$('actionStatus').textContent=`${phase}… 已等待 ${Math.floor((Date.now()-started)/1000)} 秒`;};
+ progress();const ticker=setInterval(progress,1000);
+ try{
+  if(saveDraft)await save();
+  const rev=revision;phase='正在读取监控数据并更新预览';progress();
+  const p=await (await api('export-preview',{})).json();
+  if(rev!==revision){$('actionStatus').textContent='选择已修改，请重新预览。';return;}
+  members=p.members;renderMembers();renderPreview(p);previewData=p;
+  $('status').textContent='预览已更新；导出文件含节点凭据，请妥善保管。';
+ }catch(e){$('actionStatus').textContent='预览未完成，请按下方提示重试。';throw e;}
+ finally{
+  clearInterval(ticker);previewing=false;
+  for(const [el,disabled]of controls)el.disabled=disabled;
+  $('generate').disabled=!previewData||!!previewData.errors.length;
+  updatePinControls();
+ }
+}
+for(const [key,label]of Object.entries(labels)){const l=E('label');l.className='check';const input=E('input');input.type='checkbox';input.id='inherit-'+key;l.append(input,document.createTextNode(label));$('inherit').append(l);}
+addPolicyOptions($('policy-type'));
+$('routingMode').addEventListener('input',showPolicy);
+for(const key of policyKeys)$('policy-'+key).addEventListener('input',()=>{showPolicy();changed();});
+for(const id of [...fields,...Object.keys(labels).map(k=>'inherit-'+k),'port','allowLan','controller','secret','tun'])$(id).addEventListener('input',changed);
+$('memberSearch').oninput=renderMembers;
+for(const id of ['pinFront','pinBack','pairFront','pairBack'])$(id).onchange=updatePinControls;
+for(const [id,kind]of [['pinFront','front'],['pinBack','back'],['pairFront','front'],['pairBack','back']]){
+ $(id+'Search').oninput=()=>{renderPinOptions(id,kind);updatePinControls();};
+ $(id+'Search').onkeydown=e=>{if(e.key==='ArrowDown'&&!e.isComposing){e.preventDefault();$(id).focus();}};
+}
+$('addFront').onclick=()=>pinMember('front');$('addBack').onclick=()=>pinMember('back');
+$('mode').onchange=async()=>{const mode=$('mode').value;try{await save();const r=await (await api('export-draft',mode==='fixed'?{action:'freeze'}:{settings:{...collect(),mode:'follow'}})).json();fill(r.settings);invalidate();await preview();}catch(e){$('mode').value=draft.mode;fail(e);}};
+$('addPair').onclick=()=>{const f=$('pairFront').value,b=$('pairBack').value;if(!f||!b)return;const id=f+'::'+b,key=draft.mode==='fixed'?'fixedPairs':'pinPairs';if(!draft[key].includes(id))draft[key].push(id);draft.excludePairs=draft.excludePairs.filter(k=>k!==id);changed();renderOverrides();$('pinStatus').textContent='已固定组合：'+[f,b].map(k=>members.find(n=>n.key===k)?.name??k).join(' → ')+'。请预览确认。';};
+for(const action of ['restore','reset'])$(action).onclick=async()=>{try{clearTimeout(timer);await queue.catch(()=>{});const r=await (await api('export-draft',{action})).json();fill(r.settings);invalidate();await preview();}catch(e){fail(e);}};
+$('clearSecret').onclick=()=>{draft.local.secret='';$('controller').value='';$('secret').value='';changed();};
+$('preview').onclick=()=>preview().catch(fail);
+$('templateFile').onchange=async()=>{try{const file=$('templateFile').files[0];if(!file)return;if(file.size>5*1024*1024)throw Error('模板文件不能超过 5 MiB');const r=await (await api('export-template',{name:file.name,raw:await file.text()})).json();const state=await loadState();templates(state.templates);$('templateId').value=r.id;changed();await preview();}catch(e){fail(e);}finally{$('templateFile').value='';}};
+$('generate').onclick=async()=>{
+ if(generating)return;
+ if(!previewData){fail(Error('请先保存草稿并重新预览，再生成配置。'));return;}
+ const token=previewData.token,controls=[...document.querySelectorAll('input,select,button')].map(el=>[el,el.disabled]),started=Date.now();
+ generating=true;for(const [el]of controls)el.disabled=true;
+ $('error').textContent='';$('actionError').textContent='';$('download').hidden=true;
+ $('generate').textContent='正在生成…';
+ const progress=()=>{$('actionStatus').textContent=`正在检查名单、校验内核并发布完整配置… 已等待 ${Math.floor((Date.now()-started)/1000)} 秒，请勿重复点击。`;};progress();const ticker=setInterval(progress,1000);
+ try{
+  await queue;
+  const r=await api('export',{token}),blob=await r.blob();
+  if(downloadUrl)URL.revokeObjectURL(downloadUrl);
+  downloadUrl=URL.createObjectURL(blob);const a=$('download');a.href=downloadUrl;a.download=filename;a.hidden=false;a.click();
+  $('status').textContent=clientName+' 配置已校验并发布。';
+  $('actionStatus').textContent='发布成功，已发起浏览器下载。各设备可刷新原订阅链接，无需重新导入。';
+  previewData=null;
+ }catch(e){
+  if(['EXPORT_PREVIEW_CHANGED','EXPORT_PREVIEW_BLOCKED'].includes(e.code))previewData=null;
+  $('actionStatus').textContent='本次操作未完成；请按下方提示处理。';fail(e);
+ }finally{
+  clearInterval(ticker);generating=false;for(const [el,disabled]of controls)el.disabled=disabled;
+  $('generate').textContent='生成并发布';$('generate').disabled=!previewData||!!previewData.errors.length;await refreshState().catch(publicationFail);
+ }
+};
+window.addEventListener('pagehide',()=>{
+ if(initialized&&dirty&&draft)fetch(routeURL('export-draft'),{...postOptions({settings:collect()}),keepalive:true}).catch(()=>{});
+});
+
+let publication,importTimer,importDeadline=0;
+const publicationFail=e=>{$('publicationError').textContent=e.message;};
+async function refreshPublication(){
+ const state=await (await api('publication-state')).json();
+ if(supported&&state.target!==target)throw Error(restartHint);
+ publication=state;
+ $('publicationStatus').textContent=publication.ready?'已发布 · '+time(publication.publishedAt)+' · 版本 '+publication.revision+' · 最近下载 '+time(publication.lastDownloadAt):'尚无成功发布版本，请先预览并生成。';
+ $('copyLocal').disabled=!publication.ready;$('copyTail').disabled=!publication.ready||!publication.links.tailscale;
+ $('importClash').disabled=concord||!publication.ready;$('publishedDownload').hidden=!publication.ready;
+ return publication;
+}
+async function copyLink(kind){try{await refreshPublication();const link=publication.links[kind];if(!link)throw Error('Tailscale 订阅地址未配置。');await navigator.clipboard.writeText(link);$('publicationError').textContent='';$('publicationStatus').textContent='已复制'+(kind==='local'?'本机':'Tailscale')+'订阅链接。';}catch(e){publicationFail(Error('复制失败，请检查浏览器剪贴板权限；可重试。'));}}
+$('copyLocal').onclick=()=>copyLink('local');$('copyTail').onclick=()=>copyLink('tailscale');
+async function checkImport(){
+ await refreshPublication();const kind=$('importTarget').value;
+ if(publication.client.imported[kind]){$('importStatus').textContent='导入成功：已在本机 Clash Verge 的远程订阅记录中确认。当前配置未由本站切换。';clearInterval(importTimer);return;}
+ if(importDeadline&&Date.now()<importDeadline){$('importStatus').textContent='等待 Clash Verge 导入… 请允许浏览器打开应用，并查看客户端提示。';}
+ else{$('importStatus').textContent='未确认导入成功。若未出现客户端，请检查协议关联；若客户端报错，请检查直连设置和 Tailscale。可以重试或复制链接手动导入。';clearInterval(importTimer);}
+}
+$('checkImport').onclick=()=>checkImport().catch(publicationFail);
+$('importClash').onclick=()=>{
+ const kind=$('importTarget').value,url=publication?.links[kind];
+ if(!publication?.ready||!url){publicationFail(Error('请先生成并发布，并选择已配置的订阅地址。'));return;}
+ if(!publication.client.hasCurrent){publicationFail(Error('未确认本机 Clash Verge 已有当前配置。为避免首份导入自动激活，请先在客户端确认当前配置，或复制链接自行导入。'));return;}
+ if(publication.client.imported[kind]){$('importStatus').textContent='此地址已经导入，可在 Clash Verge 中更新该订阅，无需重复添加。';return;}
+ $('publicationError').textContent='';$('importStatus').textContent='等待打开 Clash Verge；尚未确认导入成功。';
+ // v2.5.8 consumes the entire tail after url=, so url MUST be last.
+ const link=document.createElement('a');link.href='clash://install-config?name='+encodeURIComponent('Network Monitor 链式')+'&url='+encodeURIComponent(url);link.click();
+ importDeadline=Date.now()+60000;clearInterval(importTimer);importTimer=setInterval(()=>checkImport().catch(()=>{$('importStatus').textContent='等待确认：本机状态暂时无法读取，请稍后检查导入结果。';if(Date.now()>importDeadline)clearInterval(importTimer);}),2000);
+};
+$('resetToken').onclick=async()=>{if(!confirm('重置后 '+clientName+' 的旧订阅链接立即失效，各设备都需更新此地址。继续？'))return;try{$('resetToken').disabled=true;await api('publication-reset',{});clearInterval(importTimer);await refreshPublication();$('importStatus').textContent='令牌已重置，请复制新地址并更新各设备订阅。';}catch(e){publicationFail(e);}finally{$('resetToken').disabled=false;}};
+
+let actionPending=false,autoDirty=false,probeDirty=false,polling=false,pollId=0;
+function renderProbe(probe){
+ if(!probe)return;
+ const choice=$('probeKernel');
+ choice.disabled=$('probeApply').disabled=false;
+ choice.options[0].text='跟随安装配置 · '+kernelName(probe.defaultKernel);
+ if(!probeDirty)choice.value=probe.override??'default';
+ $('probeSummary').textContent=probe.error?errors[probe.error]??'探测设置不可用。':'探测内核 · '+kernelName(probe.kernel);
+ const root=$('probeRounds');root.replaceChildren();
+ for(const [key,title] of [['ordinary','普通'],['chain','链式']]){
+  const r=probe[key],line=E('div'),badge=E('span',title+' · '+(r?.kernel?kernelName(r.kernel):'暂无记录'));
+  badge.className='badge '+(r?.error?'bad':!r?.at||r.stale||r.kernel!==probe.kernel?'wait':'good');
+  const status=r?.error?'采集异常':r?.stale?'已过期':r?.kernel!==probe.kernel?'待切换':'';
+  if(status)$('probeSummary').textContent+=' · '+title+status;
+  line.append(badge,E('span',r?.at?[r.version,time(r.at),status].filter(Boolean).join(' · '):'等待采集'));
+  root.append(line);
+ }
+}
+const resultLabels={published:'已发布',unchanged:'配置未变',failed:'发布失败','rolled-back':'已回滚'};
+function renderState(state){
+ const a=state.automation;
+ $('targetSummary').textContent=(state.lastAt?'已发布 '+time(state.lastAt):'尚未发布')+(a?.enabled?' · 每 '+a.intervalMinutes+' 分钟检查':' · 手动发布');
+ if(!supported)return;
+ renderProbe(state.probe);
+ if(!a)return;
+ const issues=state.sourceIssues??[];
+ $('sourceHealth').textContent=issues.length?'来源异常 · '+issues.map(s=>s.name+'（'+s.error+'，上次成功 '+time(s.lastSuccessAt)+'）').join('、'):'';
+ $('sourceHealth').className=issues.length?'warnings':'';
+ if(!autoDirty){
+  $('autoEnabled').checked=a.enabled;
+  $('autoInterval').value=a.intervalMinutes;
+  $('verifiedSnapshot').checked=!!a.verifiedSnapshot;
+ }
+ const unavailable=(!state.lastAt&&!a.enabled)||a.running;
+ for(const id of ['autoApply','autoEnabled','autoInterval','verifiedSnapshot'])$(id).disabled=unavailable;
+ $('autoRun').disabled=!state.lastAt||a.running;
+ $('rollback').disabled=!state.previousAt||a.running;
+ $('rollbackInfo').textContent=state.previousAt?'上一版发布于 '+time(state.previousAt)+'，回滚会暂停自动发布并保留草稿。':'暂无可回滚的版本。';
+ $('autoResult').textContent=a.running?'正在执行':resultLabels[a.result]??'尚未执行';
+ $('autoResult').className='badge '+(a.running?'wait':a.result==='failed'?'bad':a.result?'good':'');
+ $('autoTime').textContent='上次执行 '+time(a.lastAt)+(a.enabled?' · 下次检查 '+time(a.nextAt):' · 自动发布已关闭');
+ if(a.error)$('autoTime').textContent+=' · '+(errors[a.error]??'更新失败，继续提供上次有效版本。');
+}
+function invalidatePublishedPreview(){
+ previewData=null;$('generate').disabled=true;$('download').hidden=true;
+ $('actionStatus').textContent='已发布版本变化，请重新预览后生成。';
+}
+async function refreshState(force=false){
+ const id=++pollId,state=await loadState();
+ if(id!==pollId||previewing||generating||actionPending)return;
+ renderState(state);
+ if(previewData&&previewData.lastAt!==state.lastAt)invalidatePublishedPreview();
+ if(force||publication?.publishedAt!==state.lastAt||!publication)await refreshPublication();
+}
+async function action(route,body,progress,success){
+ if(actionPending||previewing||generating)return;
+ const probe=route==='probe-kernel',error=$(probe?'probeError':'autoError'),feedback=$(probe?'probeFeedback':'autoFeedback');
+ actionPending=true;pollId++;$('main').inert=true;
+ feedback.textContent=progress;error.textContent='';
+ try{
+  if(route==='export-rollback'&&dirty)await save();
+  const result=await (await api(route,body)).json();
+  if(probe){
+   probeDirty=false;renderProbe(result);
+  }else{
+   if(route==='export-automation'||route==='export-rollback')autoDirty=false;
+   renderState(result);
+   if(route==='export-rollback'||route==='export-run'&&result.automation.result==='published'){
+    invalidatePublishedPreview();
+    if(route==='export-rollback'){
+     if(!result.hasDraft){templates(result.templates);fill(result.settings);renderMembers();}
+     $('status').textContent=result.hasDraft?'已回滚，保留当前草稿。可用“恢复上次生成”载入回滚版本。':'已载入回滚版本。';
+    }
+   }
+   if(route!=='export-automation')await refreshPublication().catch(publicationFail);
+  }
+  feedback.textContent=route==='export-run'?'本次执行结果 · '+(resultLabels[result.automation.result]??'已提交'):success;
+ }catch(e){
+  error.textContent=e.message;feedback.textContent='';
+  if(!probe)await loadState().then(renderState).catch(()=>{});
+ }finally{
+  $('main').inert=false;actionPending=false;
+ }
+}
+$('verifiedSnapshot').onchange=$('autoEnabled').onchange=$('autoInterval').oninput=()=>{autoDirty=true;$('autoFeedback').textContent='计划有修改，保存后生效。';};
+$('probeKernel').onchange=()=>{probeDirty=true;$('probeFeedback').textContent='尚未应用探测设置。';};
+$('probeApply').onclick=()=>action('probe-kernel',{kernel:$('probeKernel').value},'正在校验内核…','设置已保存，请查看后续采集轮次。');
+$('autoApply').onclick=()=>{
+ if(!$('autoInterval').reportValidity())return;
+ return action('export-automation',{enabled:$('autoEnabled').checked,verifiedSnapshot:$('verifiedSnapshot').checked,intervalMinutes:$('autoInterval').valueAsNumber},'正在保存计划…','计划已保存。');
+};
+$('autoRun').onclick=()=>action('export-run',{},'正在按已发布设置筛选和校验…');
+$('rollback').onclick=()=>{
+ if(confirm('确认将 '+clientName+' 固定订阅回滚到上一版并暂停自动发布？当前草稿将保留。'))return action('export-rollback',{},'正在校验上一版…','回滚成功。请在客户端刷新订阅。');
+};
+$('refreshState').onclick=async()=>{
+ try{$('refreshState').disabled=true;$('autoError').textContent='';await refreshState(true);}
+ catch(e){$('autoError').textContent=e.message;}
+ finally{$('refreshState').disabled=false;}
+};
+$('target').onchange=async()=>{
+ const next=$('target').value;
+ if(next===target)return;
+ $('main').inert=true;
+ try{
+  if(dirty)await save();else await queue;
+ }catch(e){
+  if(!confirm('当前草稿保存失败。仍要离开并放弃未保存的修改吗？')){$('target').value=target;$('main').inert=false;fail(e);return;}
+  dirty=false;
+ }
+ location.assign('/chain-export?target='+next);
+};
+window.addEventListener('pageshow',event=>{
+ if(event.persisted){$('target').value=target;$('main').inert=false;}
+});
+async function start(){
+ $('main').inert=true;$('target').value=target;
+ for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName;
+ for(const id of ['vergeImport','vergeHelp','vergeDirect'])$(id).hidden=concord;
+ $('flclashHelp').hidden=!concord;
+ $('publishedDownload').href=routeURL('export-download');$('publishedDownload').download=filename;
+ $('preview').disabled=true;$('generate').disabled=true;
+ try{
+  const s=await loadState();
+  supported=s.target===target;
+  if(!supported){
+   $('probeSummary').textContent=restartHint;
+   $('automation').hidden=true;
+   $('target').querySelector('[value="concord"]').disabled=true;
+   $('routingMode').querySelector('[value="per-back"]').disabled=true;
+  }
+  templates(s.templates);fill(s.settings);renderState(s);
+  initialized=true;
+  $('target').disabled=false;$('preview').disabled=false;
+  $('status').textContent=s.hasDraft?'已恢复未生成的草稿。':s.lastAt?'已恢复上次成功生成设置。':'已载入推荐范围。';
+  await refreshPublication().catch(publicationFail);
+  $('main').inert=false;
+  await preview({saveDraft:false});
+ }catch(e){
+  fail(e);
+  if(!initialized){
+   for(const section of document.querySelectorAll('main > section'))section.hidden=true;
+   $('status').textContent='无法载入 '+clientName+' 设置。';
+   const link=E('a',concord?'返回 Clash Verge 配置':'重新加载');
+   link.href='/chain-export';$('status').append(link);
+   if(!concord&&e.code==='EXPORT_TARGET_UNAVAILABLE'){
+    const other=E('a','打开 FlClash 配置');other.href='/chain-export?target=concord';$('status').append(' · ',other);
+   }
+  }
+ }finally{$('main').inert=false;}
+ if(initialized&&supported)setInterval(async()=>{
+  if(document.hidden||polling||actionPending||previewing||generating)return;
+  polling=true;
+  try{await refreshState();}catch(e){$('autoError').textContent='状态刷新失败。'+e.message;}finally{polling=false;}
+ },30000);
+}
+await start();

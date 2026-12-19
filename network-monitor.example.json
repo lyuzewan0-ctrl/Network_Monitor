@@ -1,0 +1,20 @@
+{
+  "probeNetwork": { "interfaceName": "auto", "kernel": "mihomo" },
+  "ports": {
+    "web": 3012,
+    "subscriptions": 3013,
+    "publication": 3014
+  },
+  "installation": {},
+  "filters": {
+    "excludedSourceIds": [],
+    "excludedSourceNames": [],
+    "excludedNodeNames": [],
+    "ignoredNodeNameFragments": []
+  },
+  "legacyChain": {
+    "frontFile": "chain-front.yaml",
+    "backFile": "proxy_list.md",
+    "manualGroup": "☑️ 手动切换"
+  }
+}

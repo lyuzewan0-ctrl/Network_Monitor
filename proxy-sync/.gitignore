@@ -1,0 +1,5 @@
+node_modules/
+runtime/
+config.json
+monitor.config.json
+*.tmp

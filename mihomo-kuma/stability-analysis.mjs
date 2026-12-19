@@ -1,0 +1,197 @@
+import {activeRules,matches,excludedAt,excludedDuration,evaluationRecords,exclusionEvents} from './manual-exclusions.mjs';
+import {collectionHealth} from './collection-health.mjs';
+import {versionFilter,withEvidence} from './observation-policy.mjs';
+import { VALID_TYPES, BREAK_TYPES } from './stability-store.mjs';
+import { geoState, regionDetails } from './geolocation.mjs';
+
+export const WINDOWS = { '6h': 21600000, '24h': 86400000, '1week': 604800000 };
+export const MODES = { timeout: 'timeoutRate', failure: 'failureRate', weighted: 'riskScore' };
+export const GAP_MS = 90000;
+export const SCORE_VERSION = 'weighted-quadratic-40-60-v3';
+// Recommendation eligibility is separate from raw scoring and rotation safety.
+export const RANKING_POLICY = Object.freeze({version:'full-window-90-v2',minSamples:30,minSpanRatio:.9,minWindowCoverageRatio:.9});
+
+// Both historical ranking and rotation use this exact observation boundary.
+// Enabling rotation is not a new admission for continuously retained nodes.
+export const evaluationStart = (entry, now, duration) => entry && !entry.preserveHistory
+  ? Math.max(now-duration,entry.enteredAt??now) : now-duration;
+
+export function analyzeNode(node, records, events, { now, duration, producer, exclusions=[] }) {
+  const start = now - duration;
+  const applicable=exclusions.filter(r=>!r.revokedAt&&matches(r,node));
+  const manualExcluded=records.filter(r=>r.detected_at>start&&r.detected_at<=now&&excludedAt(applicable,node,r.detected_at)).length;
+  records=evaluationRecords(records,node,applicable);
+  events=[...events,...exclusionEvents(applicable,node,start,now)];
+  const rows = [...records.filter(r => r.detected_at > start && r.detected_at <= now).map(r => ({ ...r, at: r.detected_at })),
+    ...events.filter(e => e.at > start && e.at <= now && (!e.node_key || e.node_key === node.key))]
+    .sort((a,b) => a.at - b.at || Number(Boolean(a.raw_code)) - Number(Boolean(b.raw_code)) || String(a.id).localeCompare(String(b.id)));
+  let samples = 0, failures = 0, timeouts = 0, run = 0, segments = 0, longest = 0, excluded = 0;
+  let twoFailureSegments = 0, threePlusFailureSegments = 0, threePlusFailureExtra = 0;
+  let consecutivePenalty = 0;
+  // Classify the complete run visible inside this window. A run of 3+ is never
+  // also counted as an exact-two run. Legacy extras remain descriptive only;
+  // scoring uses the quadratic penalty, with no cap or percent conversion.
+  const countRun = () => {
+    consecutivePenalty += run * (run - 1) / 2;
+    if (run === 2) twoFailureSegments++;
+    else if (run >= 3) { threePlusFailureSegments++; threePlusFailureExtra += run - 1; }
+  };
+  const resetRun = () => { countRun(); run = 0; };
+  let lastValid = null, lastDetection = null, missingMs = 0, lastObservation = null;
+  const latencies = [], validTimes = [];
+  const timeline = Array.from({length: 60}, (_, i) => ({ at: start + duration * i / 60, success: 0, failure: 0, excluded: 0, boundary: 0 }));
+  for (const row of rows) {
+    const bucket = timeline[Math.min(59, Math.floor((row.at - start) / duration * 60))];
+    if (!row.raw_code) { if (BREAK_TYPES.has(row.kind)) { resetRun(); bucket.boundary++; lastObservation = row; } continue; }
+    lastDetection = row;
+    const valid = Boolean(row.admitted) && row.provenance !== 'acceptance' && VALID_TYPES.has(row.kind);
+    if (!valid) {
+      excluded++; bucket.excluded++;
+      // Synthetic acceptance data is ignored completely, and is never evidence of recovery.
+      if (row.kind !== 'acceptance' && row.kind !== 'in_progress' && (row.kind === 'collection_error' || row.exclusion)) { resetRun(); lastObservation = { ...row, kind: 'collection_error' }; }
+      continue;
+    }
+    if (lastValid && row.at - lastValid.at > GAP_MS) missingMs += row.at - lastValid.at - 60000;
+    lastValid = row; lastObservation = row; samples++; validTimes.push(row.at);
+    if (row.kind === 'success') { resetRun(); bucket.success++; if (Number.isFinite(row.latency)) latencies.push(row.latency); }
+    else { failures++; bucket.failure++; if (row.kind === 'timeout') timeouts++; if (!run) segments++; run++; longest = Math.max(longest, run); }
+  }
+  countRun(); // Include an ongoing run without resetting its current streak.
+  latencies.sort((a,b) => a-b);
+  const stopped = !producer || producer.state !== 'running' || now - producer.heartbeat > 70000;
+  const stale = !lastValid || now - lastValid.at > GAP_MS;
+  const currentState = !node.active ? 'paused' : stopped ? 'service_stop' : stale ? 'missing' : lastObservation?.kind ?? 'missing';
+  const failureRate = samples ? failures / samples : null;
+  const consecutiveIntensity = samples ? consecutivePenalty / samples : null;
+  const twoFailureExtra = twoFailureSegments;
+  const twoFailureExtraRate = samples ? twoFailureExtra / samples : null;
+  const threePlusFailureExtraRate = samples ? threePlusFailureExtra / samples : null;
+  const extra = twoFailureExtra + threePlusFailureExtra;
+  const extraRate = samples ? extra / samples : null;
+  const observedMs = validTimes.length > 1 ? validTimes.at(-1) - validTimes[0] : 0;
+  const spanRatio = observedMs / duration;
+  // Include trailing missing time: an old dense burst must not look complete.
+  // Only confirmed production samples count; failures are valid observations too.
+  const observationExpected = validTimes.length ? Math.floor((now-validTimes[0])/60000)+1 : 0;
+  const collectionRatio = observationExpected ? Math.min(1,samples/observationExpected) : 0;
+  const rankingReasons = [];
+  if(excludedAt(applicable,node,now))rankingReasons.push('manual_exclusion');
+  if(samples<RANKING_POLICY.minSamples)rankingReasons.push('samples');
+  if(spanRatio<RANKING_POLICY.minSpanRatio)rankingReasons.push('history_span');
+  if(samples/(duration/60000)<RANKING_POLICY.minWindowCoverageRatio)rankingReasons.push('window_coverage');
+  return { ...node, manualExcluded,manualExclusions:applicable,exclusionActive:excludedAt(applicable,node,now),excludedDurationMs:excludedDuration(applicable,node,start,now), samples, failures, timeouts, timeoutRate: samples ? timeouts / samples : null, failureRate,
+    consecutiveExtra: extra, consecutiveExtraRate: extraRate,
+    twoFailureSegments, threePlusFailureSegments, twoFailureExtra, threePlusFailureExtra,
+    twoFailureExtraRate, threePlusFailureExtraRate,
+    consecutivePenalty, consecutiveIntensity,
+    riskScore: samples ? 100 * (.4 * failureRate + .6 * consecutiveIntensity) : null,
+    failureSegments: segments, longestFailure: longest, strictUnstable: longest >= 2,
+    // Keep this sample-only flag for existing rotation/early-eviction guards.
+    insufficient: samples < RANKING_POLICY.minSamples,
+    rankingEligible: rankingReasons.length === 0, rankingReasons,
+    p95: latencies.length ? latencies[Math.ceil(latencies.length * .95) - 1] : null,
+    excluded, firstDetection: validTimes[0] ?? null, lastDetection: lastDetection ? {
+      at: lastDetection.at, kind: lastDetection.kind, code: lastDetection.raw_code, latency: lastDetection.latency,
+      admitted: Boolean(lastDetection.admitted), id: lastDetection.id } : null,
+    currentState, currentFailureStreak: node.active && !stopped ? run : 0,
+    lastKnownFailureStreak: run, continuityUnknown: stale || missingMs > 0,
+    coverage: { expected: Math.floor(duration / 60000), ratio: samples / (duration / 60000),
+      historyInsufficient: node.first_seen > start,
+      observedMs, spanRatio, observationExpected, collectionRatio, missingMs }, timeline };
+}
+
+export function rankNodes(nodes, mode = 'weighted', strict = false) {
+  const field = MODES[mode];
+  if (!field) throw new Error('INVALID_MODE');
+  const compare = (a,b) => (a[field] ?? Infinity) - (b[field] ?? Infinity) || compareTies(a,b);
+  // The legacy "insufficient" group now contains all observation-list nodes.
+  // Strict failures remain mutually exclusive and keep their eligibility reasons.
+  return { ranked: nodes.filter(n => n.rankingEligible && !(strict && n.strictUnstable)).sort(compare),
+    insufficient: nodes.filter(n => !n.rankingEligible && !(strict && n.strictUnstable)).sort(compare),
+    unstable: strict ? nodes.filter(n => n.strictUnstable).sort(compare) : [] };
+}
+
+export const compareTies = (a,b) => b.samples-a.samples || (a.p95??Infinity)-(b.p95??Infinity) || a.key.localeCompare(b.key);
+export const evictionOrder = nodes => nodes.filter(n=>!n.insufficient).sort((a,b)=>b.riskScore-a.riskScore||compareTies(a,b));
+
+export function snapshot(store, { window = '6h', mode = 'weighted', region = 'all', source='all', strict = false, now = Date.now() } = {}) {
+  if (!Object.hasOwn(WINDOWS,window) || !Object.hasOwn(MODES,mode) || !/^(all|[A-Z]{2,5})$/.test(region)) throw new Error('INVALID_FILTER');
+  const duration = WINDOWS[window];
+  // A single read transaction prevents a completion/confirmation race across tables.
+  store.db.exec('BEGIN');
+  try {
+    const producer = store.meta('producer');
+    const events = store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-duration,now);
+    const rows = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,provenance,exclusion,(SELECT config_version FROM record_versions WHERE id=records.id) config_version FROM records
+      WHERE node_key=? AND detected_at>? AND detected_at<=? AND (? IS NULL OR (SELECT config_version FROM record_versions WHERE id=records.id) IN (SELECT value FROM json_each(?))) ORDER BY detected_at,id`);
+    const rotation=store.meta('rotation'),geo=geoState(store);
+    const sourceState=store.meta('sources'),sources=sourceState?.nodes??{};
+    const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
+    const nodes = catalog.filter(n => (region === 'all' || n.region === region)&&(source==='all'||n.sourceId===source))
+      .map(n => {
+        const entry=rotation?.profiles[rotation.currentProfile]?.active[n.key];
+        const since=evaluationStart(n.active?entry:null,now,duration);
+        const version=sourceState?.version===2?n.configVersion??null:null;
+        const filter=sourceState?.version===2?versionFilter(n):null,records=rows.all(n.key,since,now,filter,filter);
+        return {...withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions:activeRules(store)}),records,n,now),
+          ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null};
+      });
+    return { now, window, mode, region, strict, scoreVersion: SCORE_VERSION,
+      rankingPolicy: {...RANKING_POLICY,minObservedMs:duration*RANKING_POLICY.minSpanRatio},
+      historyStart: store.meta('historyStart'), producer, collection:collectionHealth(store,now),
+      retentionDays: 15, historyPolicy: '仅使用直接留存的真实检测；旧 Kuma 心跳缺少检测身份与原始检测时间，未计入。',
+      ...rankNodes(nodes.filter(n=>n.active),mode,strict), paused:nodes.filter(n=>!n.active),
+      regions:[...new Set(catalog.map(n=>n.region??'OTHER'))].sort(),totalNodes:nodes.filter(n=>n.active).length };
+  } finally { store.db.exec('COMMIT'); }
+}
+
+// Current status deliberately reads outside the selected historical window.
+// A disappearing sample at the window edge cannot become evidence of recovery.
+function currentState(store, node, producer, now, version=null) {
+  const latest = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
+    WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
+    AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
+  const last = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
+    WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
+    AND (admitted=1 OR exclusion IS NOT NULL) AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
+  const event = store.db.prepare(`SELECT at,kind FROM events WHERE (node_key IS NULL OR node_key=?) AND at<=? ORDER BY at DESC,id DESC LIMIT 1`).get(node.key,now);
+  const reset = store.db.prepare(`SELECT max(detected_at) at FROM records WHERE node_key=? AND detected_at<=?
+    AND ((admitted=1 AND kind='success') OR kind='collection_error' OR (exclusion IS NOT NULL AND kind NOT IN ('acceptance','in_progress')))`)
+    .get(node.key,now)?.at ?? 0;
+  const since = Math.max(reset,event?.at??0);
+  const streak = store.db.prepare(`SELECT count(*) n FROM records WHERE node_key=? AND detected_at>? AND detected_at<=?
+    AND admitted=1 AND kind IN ('timeout','connection_failure','http_status') AND (? IS NULL OR id IN (SELECT id FROM record_versions WHERE config_version=?))`).get(node.key,since,now,version,version).n;
+  const stopped = !producer || producer.state !== 'running' || now-producer.heartbeat>70000;
+  const stale = !last || now-last.detected_at>GAP_MS;
+  const status = !node.active ? 'paused' : stopped ? 'service_stop' : event && event.at >= (last?.detected_at??0) ? event.kind :
+    stale ? 'missing' : last?.admitted ? last.kind : 'collection_error';
+  return { currentState:status, currentFailureStreak:!node.active||stopped?0:streak, lastKnownFailureStreak:streak,
+    lastDetection:latest ? { at:latest.detected_at,kind:latest.kind,code:latest.raw_code,latency:latest.latency,
+      admitted:Boolean(latest.admitted),confirmation:latest.admitted?'confirmed':latest.exclusion?'excluded':'pending',id:latest.id } : null };
+}
+
+export function csv(report) {
+  const columns = ['analysisTime','window','mode','scoreVersion','group','name','region','effectiveRegion','lookupRegion','exitIP','lookupSource','lookupTime','lookupVerified','profile','key','monitor_id','samples','timeouts','failures','timeoutRate','failureRate','riskScore',
+    'consecutivePenalty','consecutiveIntensity',
+    'twoFailureSegments','threePlusFailureSegments','twoFailureExtra','threePlusFailureExtra','twoFailureExtraRate','threePlusFailureExtraRate',
+    'consecutiveExtraRate','failureSegments','longestFailure','strictUnstable','insufficient','p95','currentState','currentFailureStreak',
+    'manualExcluded','exclusionActive','excludedDurationMs','lastDetectionTime','lastDetectionKind','lastConfirmation','lastLatency','coverageRatio','historyInsufficient','excluded',
+    'rankingPolicyVersion','rankingEligible','rankingReasons','observedMs','spanRatio','observationExpected','collectionRatio',
+    'minRankingSamples','minObservedMs','minWindowCoverageRatio','scoreScope','currentConfigSamples','currentConfigFailureRate','currentConfigState','currentConfigSince'];
+  const escape = value => '"' + String(value ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"','""') + '"';
+  const lines = [columns.map(escape).join(',')];
+  for (const group of ['ranked','unstable','insufficient','paused']) for (const n of report[group]??[]) {
+    const row = { ...n,currentConfigSamples:n.currentVersion?.samples,currentConfigFailureRate:n.currentVersion?.failureRate,currentConfigState:n.currentVersion?.state,currentConfigSince:n.currentVersion?.since, group, analysisTime:new Date(report.now).toISOString(),window:report.window,mode:report.mode,scoreVersion:report.scoreVersion,
+      lookupRegion:n.lookup?.region,exitIP:n.lookup?.ip,lookupSource:n.lookup?.source,lookupTime:n.lookup?.queriedAt?new Date(n.lookup.queriedAt).toISOString():'',lookupVerified:n.lookup?.verified,
+      lastDetectionTime: n.lastDetection ? new Date(n.lastDetection.at).toISOString() : '',
+      lastDetectionKind: n.lastDetection?.kind, lastConfirmation:n.lastDetection?.confirmation, lastLatency: n.lastDetection?.latency,
+      coverageRatio: n.coverage.ratio, historyInsufficient: n.coverage.historyInsufficient,
+      rankingPolicyVersion:report.rankingPolicy.version,rankingReasons:n.rankingReasons.join(';'),
+      observedMs:n.coverage.observedMs,spanRatio:n.coverage.spanRatio,
+      observationExpected:n.coverage.observationExpected,collectionRatio:n.coverage.collectionRatio,
+      minRankingSamples:report.rankingPolicy.minSamples,minObservedMs:report.rankingPolicy.minObservedMs,
+      minWindowCoverageRatio:report.rankingPolicy.minWindowCoverageRatio };
+    lines.push(columns.map(c => escape(row[c])).join(','));
+  }
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}

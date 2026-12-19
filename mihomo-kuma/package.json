@@ -1,0 +1,16 @@
+{
+  "name": "network-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node service.mjs",
+    "test": "node --test test/*.test.mjs",
+    "inspect": "node inspect.mjs",
+    "analyze": "node stability-cli.mjs",
+    "web": "node stability-server.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

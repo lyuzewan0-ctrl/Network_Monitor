@@ -1,0 +1,200 @@
+import {roundHealth,collectionHealth} from './collection-health.mjs';
+import {acquireServiceLock} from '../platform/lock.mjs';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { performance } from 'node:perf_hooks';
+import { PERIOD, digest, fail, safeError, selectNodes, mapLimit, probe } from './core.mjs';
+import { discover, loadStatus, saveStatus, ROOT } from './local.mjs';
+import { randomUUID } from 'node:crypto';
+import { StabilityStore } from './stability-store.mjs';
+import { Rotation } from './rotation.mjs';
+import { classify, VALID_TYPES } from './stability-store.mjs';
+import {UnifiedCatalog as SourceCatalog} from './unified-catalog.mjs';
+import {Geolocation} from './geolocation.mjs';
+import {loadToken} from './geo-transport.mjs';
+import {openMultiSession} from './multi-geo.mjs';
+import {readProbeInterface,confirmProbeInterface} from './probe-interface.mjs';
+import {PROBE_KERNEL} from './kernel-policy.mjs';
+
+const log = value => console.log(JSON.stringify({ time: new Date().toISOString(), ...value }));
+let stopping = false;
+const wake = new AbortController();
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; wake.abort(); });
+
+export async function round({ get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
+  const started = Date.now();
+  const roundId = randomUUID();
+  rotation?.beginRound(started);
+  onProgress();
+  let lastPulse = started;
+  const progress = async (completed, total) => {
+    onProgress();
+    // A large inventory can legitimately take longer than a minute during
+    // failures. Report liveness only after actual work advances, never on an
+    // unconditional timer that could conceal a stuck worker.
+    if (Date.now() - lastPulse >= PERIOD) {
+      lastPulse = Date.now();
+      recorder?.meta('collectionProgress', { at: Date.now(), roundId, completed, total });
+      log({ event: 'round_progress', completed, total, elapsedMs: Date.now() - started });
+    }
+  };
+  let selected = [];
+  let pendingProfile;
+  let pendingTopology;
+  try {
+    const live = await discoverLive();
+    onProgress();
+    // A profile UID is persisted shortly before the kernel applies it. Require
+    // two successive stable inventories after a UID change; do not mistake
+    // shared provider adapters (whose IDs can survive a switch) for a stuck reload.
+    if (previous.profile && previous.profile !== live.profile) {
+      pendingProfile = live.profile;
+      pendingTopology = digest(live.nodes.map(p => [p.key, p.id]).sort());
+      if (previous.pendingProfile !== pendingProfile || previous.pendingTopology !== pendingTopology) {
+        recorder?.syncNodes(live.profile, []);
+        throw fail('PROFILE_TRANSITION');
+      }
+    }
+    if(rotation) {
+      const existing=(previous.profile===live.profile?previous.selected??[]:[]).map(n=>n.key);
+      const managed=recorder?.db.prepare('SELECT key FROM nodes WHERE active=1').all().map(n=>n.key)??[];
+      rotation.sync(live,[...existing,...managed]);
+      await rotation.apply(onProgress);
+      await rotation.undoExclusions(onProgress);
+      selected=rotation.selected(live);
+    } else selected=selectNodes(live.nodes,previous.profile===live.profile?(previous.selected??[]).map(n=>n.key):[]).slice(0,45);
+    recorder?.syncNodes(live.profile,selected);
+    for (const p of selected) {
+      const oldNode = previous.selected?.find(n => n.key === p.key);
+      if (oldNode && (p.configVersion?oldNode.configVersion&&oldNode.configVersion!==p.configVersion:oldNode.id!==p.id)) recorder?.event('config_change', Date.now(), p.key);
+      await progress(0, selected.length);
+    }
+    let completed = 0;
+    const results = await mapLimit(selected, 3, async p => {
+      const detectionId = recorder?.begin(p, live.profile, roundId);
+      const result = { ...p, ...await probeNode(p) };
+      if (recorder) { recorder.complete(detectionId, result); result.detectionId = detectionId; }
+      await progress(++completed, selected.length);
+      return result;
+    });
+    const after = await discoverLive();
+    const stillPresent = new Set(after.nodes.map(p => p.key));
+    if (after.profile !== live.profile) {
+      recorder?.syncNodes(after.profile, []);
+      throw fail('PROFILE_CHANGED');
+    }
+    recorder?.confirm(roundId, results.filter(r => !after.nodes.some(n => n.key === r.key && n.id === r.id)).map(r => r.key));
+    recorder?.syncNodes(after.profile, selected.filter(n => stillPresent.has(n.key)));
+    await mapLimit(results, 3, async result => {
+      const current = after.nodes.find(p => p.key === result.key);
+      if (!current) { result.code = 'NODE_REMOVED'; result.up = false; return; }
+      if (current.id !== result.id) { result.up = false; result.ping = null; result.code = 'NODE_CHANGED'; }
+      await progress(completed, selected.length);
+    });
+    if (!selected.length) throw fail('NO_ELIGIBLE_NODES');
+    const collection={...roundHealth(results,{session:recorder?.session,roundId}),probeInterface:live.probeInterface??null};
+    recorder?.meta('collectionRound',collection);
+    const healthy=recorder?collectionHealth(recorder).ok:collection.total>0&&collection.errors===0;
+    if(!healthy)rotation?.collectionError();
+    const status = { collection, kernel:live.kernel??PROBE_KERNEL, probeInterface:live.probeInterface??null, profile: live.profile, version: live.version, pid: process.pid, startedAt:started,
+      actualIntervalMs:previous.startedAt?started-previous.startedAt:null, peakConcurrency:Math.min(3,selected.length),
+      completedAt: new Date().toISOString(), durationMs: Date.now() - started,
+      overrunMs: Math.max(0, Date.now() - started - PERIOD),
+      service: healthy?'up':'down', error:healthy?null:'COLLECTION_UNAVAILABLE', selected: results };
+    await persist(status);
+    if(rotation) {
+      rotation.sync(after);
+      await rotation.apply(onProgress);
+      await rotation.undoExclusions(onProgress);
+      await rotation.finishRound({onProgress,roundId,sampledKeys:selected.map(n=>n.key),healthyKeys:results.filter(r=>
+        after.nodes.some(n=>n.key===r.key&&n.id===r.id)&&VALID_TYPES.has(classify(r))).map(r=>r.key)});
+      status.monitoredKeys=rotation.selected(after).map(n=>n.key);
+      await persist(status);
+    }
+    log({ event: 'round', nodes: results.length, up: results.filter(p => p.up).length, durationMs: status.durationMs, overrunMs: status.overrunMs });
+    return status;
+  } catch (e) {
+    const code = safeError(e);
+    rotation?.collectionError();
+    recorder?.meta('collectionRound',roundHealth([],{session:recorder.session,roundId,error:code}));
+    recorder?.abandon(roundId, code.startsWith('PROFILE_') ? 'config_change' : 'collection_error');
+    // Discovery errors retain membership; only successful discovery removes nodes.
+    const status = { ...previous, kernel:null, version:null, probeInterface:null, pendingProfile, pendingTopology, service: 'down', error: code, pid: process.pid, completedAt: new Date().toISOString() };
+    await persist(status);
+    log({ event: 'round_error', code });
+    return status;
+  }
+}
+
+async function main() {
+  const lock = await acquireServiceLock('mihomo-kuma', ROOT);
+  let recorder;
+  let rotation;
+  let heartbeat;
+  let catalog;
+  let lastPrune = Date.now();
+  const stopRecorder = () => { if (recorder) { try { recorder.stop(); recorder.close(); } catch {} recorder = null; } };
+  try {
+    recorder = new StabilityStore();
+    recorder.start();
+    rotation=new Rotation(recorder);
+    rotation.recover();
+    // Exit hooks are synchronous so SQLite can persist the boundary on normal shutdown.
+    process.once('exit', stopRecorder);
+    heartbeat = setInterval(() => { try { recorder.touch(); } catch { log({ event: 'storage_error', code: 'SQLITE_WRITE_FAILED' }); process.exit(1); } }, 10000);
+    const geo=new Geolocation(recorder,{admissionPlan:(s,now)=>rotation.expectedAdmission(s,now)});
+    // UnifiedCatalog reads the encrypted library and starts isolated cores.
+    // The desktop client's optional named pipe is only for legacy discovery.
+    catalog=await new SourceCatalog({root:ROOT,store:recorder}).init();
+    let previous = await loadStatus();
+    log({ event: 'started', pid: process.pid, periodSeconds: 60, concurrency: 3, timeoutMs: 8000 });
+    // Installing the recorder/restarting PM2 must not inject an extra probe round.
+    const previousEnd = Date.parse(previous.completedAt);
+    if (Number.isFinite(previousEnd) && Number.isFinite(previous.durationMs)) {
+      const nextDue = previousEnd + Math.max(0, PERIOD - previous.durationMs);
+      await sleep(Math.max(0, Math.min(PERIOD, nextDue - Date.now())), undefined, { signal: wake.signal }).catch(() => {});
+    }
+    if (stopping) return;
+    do {
+      const started = performance.now();
+      let watchdog;
+      const onProgress = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => { log({ event: 'watchdog', code: 'NO_PROGRESS_55S' }); process.exit(1); }, 55_000);
+      };
+      onProgress();
+      try {
+        let live, route;
+        previous = await round({ previous, onProgress, recorder, rotation,
+          // Freeze the inventory for a whole round. Changes are applied only
+          // at its boundary; the source version accompanies every observation.
+          discoverLive:async()=>{
+            if (live) { await confirmProbeInterface(route); return live; }
+            route = await readProbeInterface();
+            await catalog.setProbeInterface(route);
+            live = {...await catalog.sync(),probeInterface:route.name};
+            return live;
+          },probeNode:p=>probe((...args)=>catalog.getFor(p)(...args),p) });
+        // Optional old-board exit checks share its budget. Run one job only
+        // after all original probes finish; the web server never probes.
+        const maintenanceStart=Date.now();onProgress();
+        if (live && !previous.error?.startsWith('PROBE_INTERFACE_')) await geo.tick({token:loadToken,resolveNode:async job=>{
+          const source=catalog.state(),node=source.nodes[job.key];
+          return node?.present&&source.sources[node.sourceId]?.enabled&&node.configVersion===job.configVersion?node:null;
+        },openSession:node=>openMultiSession(catalog,node)});
+        onProgress();previous.maintenanceMs=Date.now()-maintenanceStart;await saveStatus(previous);
+        if (Date.now() - lastPrune > 3600000) { recorder.prune(); lastPrune = Date.now(); }
+        if (process.argv.includes('--once') && previous.service !== 'up') process.exitCode = 1;
+      }
+      catch (e) { recorder.event('collection_error'); rotation.collectionError(); log({ event: 'connection_error', code: safeError(e) }); if (process.argv.includes('--once')) process.exitCode = 1; }
+      finally { clearTimeout(watchdog); }
+      if (process.argv.includes('--once') || stopping) break;
+      await sleep(Math.max(0, PERIOD - (performance.now() - started)), undefined, { signal: wake.signal }).catch(() => {});
+    } while (!stopping);
+  } finally { clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(e => { log({ event: 'fatal', code: safeError(e) }); process.exitCode = 1; });
+}

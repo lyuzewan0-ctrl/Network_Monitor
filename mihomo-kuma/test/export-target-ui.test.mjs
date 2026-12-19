@@ -1,0 +1,159 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+import {ExportManager} from '../export-manager.mjs';
+import {fixture,now} from './export-fixture.mjs';
+
+const read=name=>fs.readFile(new URL('../stability-web/'+name,import.meta.url),'utf8');
+const html=await read('export.html'),script=await read('export.js');
+
+// Exercise the page's event handlers and real manager without a browser profile,
+// OS clipboard, listener, disk vault or a connection to a running service.
+async function openPage(target,{legacy=false,missingPins=false}={}){
+ const ids=new Map(),calls=[],listeners={},links=[],labels=[];
+ class Element{
+  constructor(){this.options=[];this.children=[];this.value='';this.textContent='';this.disabled=false;}
+  set id(value){ids.set(value,this);}
+  get valueAsNumber(){return Number(this.value);}
+  append(...children){this.children.push(...children);}
+  replaceChildren(...children){this.children=children;this.options=[];}
+  add(e){this.options.push(e);}
+  setAttribute(name,value){this[name]=value;}
+  addEventListener(event,fn){this['on'+event]=fn;}
+  querySelector(){return {};}
+  closest(){return this.label??{};}
+  click(){}
+  reportValidity(){return true;}
+ }
+ for(const [tag,id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)){
+  assert.ok(!ids.has(id),'duplicate '+id);
+  const el=new Element();el.id=id;el.type=tag.match(/type="([^"]+)"/)?.[1];
+ }
+ const $=id=>ids.get(id);
+ $('probeKernel').add({});
+ for(const [,policy,id] of html.matchAll(/data-policy="([^"]+)"[^>]*>[^<]*<\w+ id="([^"]+)"/g)){
+  const label={dataset:{policy}};$(id).label=label;labels.push(label);
+ }
+ const document={getElementById:$,createElement:()=>new Element(),createTextNode:String,
+  querySelectorAll:q=>q==='input,select,button'?[...ids.values()]:q==='[data-policy]'?labels:[]};
+ const {data,evidence}=fixture();
+ const manager=await new ExportManager('.',{
+  target:legacy?'mihomo':target,library:()=>data,evidence:()=>evidence,clock:()=>now,
+  vault:{read:async()=>({}),write:async()=>{}},validate:async()=>{},publish:async()=>{}
+ }).init();
+ if(missingPins)await manager.draft({settings:{...manager.current(),pinFronts:['f1','missing-front'],pinBacks:['missing-back']}});
+ const state=()=>{
+  const s=manager.status();
+  if(legacy){delete s.target;delete s.automation;delete s.settings.policy;delete s.settings.target;}
+  else s.probe={kernel:'mihomo',defaultKernel:'mihomo',override:null};
+  return s;
+ };
+ const fetch=async(url,options)=>{
+  const body=options?.body&&JSON.parse(options.body);
+  calls.push({url,body,keepalive:options?.keepalive});
+  let result;
+  switch(url.split('/').at(-1)){
+   case 'export-state':result=state();break;
+   case 'publication-state':result={target,ready:!!manager.publishedLast,links:{local:target}};break;
+   case 'export-preview':result=(await manager.prepare()).public;break;
+   case 'export-draft':result=await manager.draft(body);break;
+   case 'export':await manager.generate(body.token);break;
+   case 'export-automation':result=await manager.configureAutomation(body);break;
+   case 'export-run':await manager.run();result=state();break;
+   case 'export-rollback':result=await manager.rollback();break;
+   case 'probe-kernel':result={kernel:body.kernel,override:body.kernel,defaultKernel:'mihomo'};break;
+   default:throw Error(url);
+  }
+  return {ok:true,json:async()=>result,blob:async()=>new Blob()};
+ };
+ const context={document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
+  URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
+  setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
+  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target,assign:url=>links.push(url)},
+  navigator:{clipboard:{writeText:async text=>links.push(text)}},fetch};
+ await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $='))+'})()',context);
+ return {$,calls,listeners,links,manager};
+}
+
+test('missing pins stay blocked with readable positions and recoverable member identifiers',async()=>{
+ const {$,manager}=await openPage('mihomo',{missingPins:true});
+ function labels(el){return [el.textContent,...(el.children??[]).flatMap(labels)].filter(Boolean);}
+ const preview=labels($('previewBody')).join(' ');
+ assert.match(preview,/固定前置”第 2 项/);
+ assert.match(preview,/固定后置”第 1 项/);
+ assert.doesNotMatch(preview,/missing-front|missing-back/);
+ assert.equal(preview.match(/缺少订阅成员/g)?.length,2);
+ assert.ok(labels($('overrides')).includes('missing-front'));
+ assert.equal($('generate').disabled,true);
+ assert.deepEqual(manager.current().pinFronts,['f1','missing-front']);
+});
+
+test('Concord page refuses a server that returns unscoped Mihomo settings',async()=>{
+ const {$,calls,listeners}=await openPage('concord',{legacy:true});
+ listeners.pagehide();
+ assert.match($('error').textContent,/重启/);
+ assert.deepEqual(calls.map(c=>c.url),['/api/subscriptions/concord/export-state']);
+});
+
+test('Mihomo keeps legacy previews, exposes four strategies and isolates draft saves on target switch',async()=>{
+ const old=await openPage('mihomo',{legacy:true});
+ assert.equal(old.$('error').textContent,'');assert.equal(old.$('automation').hidden,true);
+ const {$,calls,links}=await openPage('mihomo');
+ assert.equal($('error').textContent,'');
+ assert.deepEqual($('policy-type').options.map(o=>o.value),['select','fallback','url-test','load-balance']);
+ $('routingMode').value='per-back';$('routingMode').oninput();
+ $('target').value='concord';await $('target').onchange();
+ assert.equal(calls.at(-1).url,'/api/subscriptions/export-draft');
+ assert.equal(calls.at(-1).body.target,'mihomo');
+ assert.equal(calls.at(-1).body.settings.routingMode,'per-back');
+ assert.deepEqual(links,['/chain-export?target=concord']);
+});
+
+test('per-back overrides retain their own checks while the global strategy is manual',async()=>{
+ const {$,manager}=await openPage('concord');
+ function descendants(node){return [node,...(node.children??[]).flatMap(descendants)];}
+ $('policy-type').value='select';$('policy-type').oninput();
+ assert.equal($('policy-url').label.hidden,true);
+ const first=descendants($('policyOverrides')).find(el=>el['aria-label']==='后置 b1 的策略');
+ first.value='smart';first.onchange();
+ assert.equal($('policy-url').label.hidden,false);
+ assert.equal($('policy-tolerance').label.hidden,false);
+ $('policy-tolerance').value='133';$('policy-tolerance').oninput();
+ await $('preview').onclick();
+ assert.equal($('error').textContent,'');
+ assert.equal(manager.current().policy.tolerance,133);
+ assert.equal(manager.current().policy.overrides.b1,'smart');
+ assert.equal(manager.current().policy.type,'select');
+ assert.equal(descendants($('previewBody')).filter(el=>el.className==='weight active').length,4);
+});
+
+test('Concord Smart UI can publish, schedule, rerun and roll back without changing probe selection',async()=>{
+ const {$,calls,manager,links,listeners}=await openPage('concord');
+ assert.equal($('error').textContent,'');
+ assert.equal($('policy-type').value,'smart');
+ assert.equal($('vergeImport').hidden,true);
+ assert.equal($('autoApply').disabled,true);
+ assert.equal($('probeKernel').value,'default');
+ await $('generate').onclick();
+ assert.equal($('error').textContent,'');
+ assert.equal($('autoApply').disabled,false);
+ await $('copyLocal').onclick();assert.deepEqual(links,['concord']);
+ $('autoEnabled').checked=true;$('autoInterval').value='11';$('verifiedSnapshot').checked=true;await $('autoApply').onclick();
+ assert.equal(manager.automation().intervalMinutes,11);
+ assert.equal(manager.automation().verifiedSnapshot,true);
+ await $('autoRun').onclick();assert.equal(manager.automation().result,'unchanged');
+ $('policy-type').value='load-balance';$('policy-type').oninput();
+ assert.equal($('policy-strategy').label.hidden,false);
+ await $('preview').onclick();await $('generate').onclick();
+ assert.equal($('rollback').disabled,false);
+ await $('rollback').onclick();assert.equal($('autoEnabled').checked,false);
+ assert.equal($('policy-type').value,'smart');
+ assert.equal($('probeKernel').value,'default');
+ $('probeKernel').value='concord';await $('probeApply').onclick();
+ assert.match($('probeSummary').textContent,/Concord/);
+ $('policy-minWeight').value='0.4';$('policy-minWeight').oninput();listeners.pagehide();
+ assert.equal(calls.at(-1).keepalive,true);
+ assert.equal(calls.at(-1).body.settings.policy.minWeight,0.4);
+ assert.ok(calls.every(c=>c.url.startsWith('/api/subscriptions/concord/')&&(!c.body||c.body.target==='concord')));
+});

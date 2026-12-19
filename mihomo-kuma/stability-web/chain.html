@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>独立链式监测</title><link rel="stylesheet" href="/chain.css"></head>
+<body><p><a href="/subscriptions">订阅管理</a></p><header><div><a href="/">← 原榜与稳定性分析</a><h1>独立链式监测</h1><p>原榜 45 × 3 并发　＋　新池 45 × 3 并发</p></div><div><a id="export" href="/chain.csv">导出当前批次 CSV</a><p id="refreshed">正在读取…</p></div></header>
+<main><div id="error" role="alert"></div><section id="summary"></section>
+<section><h2>周期与采集</h2><div id="metrics" class="cards"></div><p id="policy"></p><label>常态轮换周期（小时） <input id="hours" type="number" min="1" max="168" value="24"></label> <button id="save">保存周期</button><span id="saved" role="status"></span></section>
+<section><h2>批次与窗口</h2><select id="batch"><option value="">当前批次</option></select><p id="window"></p><p>综合风险分是同一完整矩阵、同一窗口内各搭档风险分的等权平均，越低越好；覆盖不足时仅供观察。不同批次不能直接混比。此处只测连通性与延迟。</p></section>
+<section><h2 id="links-title">前置独立榜</h2><div id="links"></div></section>
+<section><h2>链式前置综合榜</h2><div id="fronts"></div></section><section><h2>链式后置综合榜</h2><div id="backs"></div><p>综合榜的失败率为搭档失败率等权均值；连败为搭档最大值；P95 使用该批次、该窗口内所有成功样本的最近秩分位数，无成功样本时留空。</p></section>
+<section><h2>冻结的前置初筛榜</h2><p id="frozen-at"></p><div id="frozen"></div></section>
+<section><h2>出口核验</h2><p>首次建立、路径变更及每6小时复核；失败约1小时后重试。核验与探测共用新池3个并发，核验异常不算节点失败。</p><div id="exits"></div></section>
+<section><h2>阶段与轮换记录</h2><div id="logs"></div></section></main><script src="/chain.js"></script></body></html>

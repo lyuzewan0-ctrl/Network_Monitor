@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import {startInstance} from '../geo-instance.mjs';
+import {probe} from '../core.mjs';
+import {existsSync} from 'node:fs';
+import {CONCORD_BINARY} from '../kernel-policy.mjs';
+import {classify} from '../stability-store.mjs';
+for(const kernel of ['mihomo','concord'])test(kernel+' preserves expected-status evidence, 503 and 504 classification on loopback fixtures',{skip:kernel==='concord'&&!existsSync(CONCORD_BINARY)},async t=>{
+ let responseStatus=204,hang=false;
+ const fixture=http.createServer((q,r)=>{if(!hang)setTimeout(()=>{r.writeHead(responseStatus);r.end();},30);});
+ const sockets=new Set();const track=s=>{sockets.add(s);s.on('error',()=>{});s.on('close',()=>sockets.delete(s));return s;};
+ fixture.on('connect',(q,s)=>{track(s);const remote=track(net.connect(fixture.address().port,'127.0.0.1',()=>{s.write('HTTP/1.1 200 Connection Established\r\n\r\n');s.pipe(remote).pipe(s);}));s.on('close',()=>remote.destroy());});
+ await new Promise(r=>fixture.listen(0,'127.0.0.1',r));
+ t.after(()=>{for(const s of sockets)s.destroy();fixture.closeAllConnections();return new Promise(r=>fixture.close(r));});
+ const core=await startInstance({mode:'rule','log-level':'silent',tun:{enable:false},dns:{enable:false},proxies:[{name:'fixture',type:'http',server:'127.0.0.1',port:fixture.address().port}],rules:['MATCH,REJECT']},{kernel});t.after(()=>core.close());
+ assert.equal(core.version,kernel==='mihomo'?'v1.19.31':'v0.1.0');const n=await core.get('/proxies/fixture'),url='http://fixture.invalid/generate_204';
+ assert.ok(n.id);
+ for(let i=0;i<12;i++)assert.equal(classify(await probe(core.get,n,{url})),'success');
+ responseStatus=200;const rejected=await probe(core.get,n,{url});assert.equal(rejected.code,'EXPECTED_STATUS_FAILED');assert.ok(rejected.ping>0);assert.equal(classify(rejected),'http_status');
+ hang=true;assert.equal(classify(await probe(core.get,n,{url,timeout:100})),'timeout');
+ for(const s of sockets)s.destroy();fixture.closeAllConnections();await new Promise(r=>fixture.close(r));assert.equal(classify(await probe(core.get,n,{url})),'connection_failure');
+});

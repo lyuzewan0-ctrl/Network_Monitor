@@ -1,0 +1,67 @@
+/* Configuration export uses the shared application shell and theme. */
+.controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin: 16px 0; }
+main label { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; font-size: 13px; }
+.controls label { min-width: 145px; }
+.controls input[type="number"] { width: 145px; }
+.pin-controls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.pin-card { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); }
+.pin-card h3 { margin: 0; }
+.pin-card label { margin: 12px 0; }
+.pin-card select, .pin-card input[type="search"] { width: 100%; min-width: 0; }
+.pin-card select { display: block; margin-bottom: 12px; }
+.pin-card option { padding: 5px 3px; }
+.pin-card .match-count { margin: 6px 0; padding: 0; border: 0; background: none; font-size: 12px; }
+#pinStatus { color: var(--accent); }
+main label.check { flex-direction: row; align-items: center; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; }
+section p, section li { color: var(--muted); line-height: 1.75; }
+.scroll { max-height: 360px; overflow: auto; margin: 16px 0; border: 1px solid var(--border); border-radius: var(--radius); }
+.table-scroll { overflow: auto; }
+th, td { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+td:first-child { min-width: 80px; }
+.errors { color: #a4262c; white-space: pre-wrap; }
+.metrics { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
+.metric { background: #f5f8fc; border: 1px solid var(--border); padding: 14px 20px; border-radius: var(--radius); }
+.metric b { display: block; font-size: 28px; font-weight: 600; }
+.warnings { color: #835b00; }
+main details { margin: 16px 0; padding: 14px 0; border-top: 1px solid var(--border); }
+main td details, #overrides details details { margin: 0; padding: 4px 0; border: 0; }
+#overrides code { overflow-wrap: anywhere; }
+main details.errors > summary { color: #a4262c; }
+main summary { font-weight: 600; color: var(--accent); }
+.tag { display: inline-block; background: var(--accent-soft); padding: 4px 10px; margin: 4px; border-radius: 5px; }
+li { overflow-wrap: anywhere; }
+#download { font-weight: 600; }
+.target-bar { display: grid; grid-template-columns: minmax(225px, 2fr) minmax(0, 3fr); gap: 20px; }
+.target-bar > div { min-width: 0; }
+.target-bar > div + div { border-left: 1px solid var(--border); padding-left: var(--panel-space); }
+.target-bar .controls { margin: 0; }
+#target { border-color: var(--accent); color: #0f548c; font-weight: 600; }
+.jump-list, .run-summary, #probeRounds > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.jump-list a { font-size: 13px; }
+.run-summary, #rollbackInfo, #probeRounds { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+#probeRounds > div + div { margin-top: 6px; }
+#probeRounds .badge { min-width: 106px; text-align: center; }
+#policyPanel { background: #f8fafc; border: 1px solid var(--border); border-radius: var(--radius); padding: 0 16px; }
+#policyPanel .check-url { flex: 1 1 285px; }
+#policy-url { width: 100%; }
+#policyOverrides .table-scroll { overflow: visible; }
+#policyOverrides select { min-width: 185px; }
+.policy-preview .table-scroll { max-height: min(500px, 60vh); border: 1px solid var(--border); border-radius: var(--radius); }
+.policy-preview td { vertical-align: middle; }
+.policy-preview td:nth-child(4) { min-width: 180px; }
+.policy-preview small { color: #835b00; }
+.weight { font-variant-numeric: tabular-nums; }
+.weight.active { display: inline-block; background: var(--accent-soft); color: #0f548c; border-radius: 4px; padding: 3px 8px; }
+#status a { margin-left: 8px; }
+section[id] { scroll-margin-top: 12px; }
+@media (max-width: 800px) {
+  .target-bar { grid-template-columns: 1fr; }
+  .target-bar > div + div { border: 0; border-top: 1px solid var(--border); padding: var(--panel-space) 0 0; }
+}
+@media (max-width: 700px) {
+  .pin-controls { grid-template-columns: 1fr; }
+  .controls { gap: 12px; }
+  .controls label { min-width: 0; max-width: 100%; }
+  td, th { min-width: 110px; }
+}

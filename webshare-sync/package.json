@@ -1,0 +1,17 @@
+{
+  "name": "network-monitor-webshare-sync",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "sync": "node sync.mjs"
+  },
+  "dependencies": {
+    "https-proxy-agent": "7.0.6",
+    "yaml": "2.8.1"
+  }
+}

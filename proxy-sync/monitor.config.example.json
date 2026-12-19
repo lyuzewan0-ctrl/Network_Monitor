@@ -1,0 +1,27 @@
+{
+  "pollIntervalMs": 5000,
+  "protocol": "http",
+  "targets": [
+    {
+      "id": 1,
+      "name": "Google",
+      "url": "https://www.google.com",
+      "intervalMs": 60000,
+      "retryIntervalMs": 60000,
+      "timeoutMs": 48000,
+      "maxRetries": 0,
+      "maxRedirects": 10,
+      "acceptedStatus": [
+        "200-299"
+      ]
+    }
+  ],
+  "notifications": {
+    "enabled": false,
+    "monitorStatus": true,
+    "monitorIds": [
+      1
+    ],
+    "serviceEvents": false
+  }
+}

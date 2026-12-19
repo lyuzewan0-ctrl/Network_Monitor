@@ -1,0 +1,153 @@
+import {digest} from './core.mjs';
+import {chainRegionReport} from './chain-regions.mjs';
+import {signature} from './subscription-model.mjs';
+import {poolTrimPlans} from './export-pool-trim.mjs';
+import {RANKING_POLICY} from './stability-analysis.mjs';
+import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
+import {DEFAULT_POLICY,normalizePolicy,pathEvidence,comparePolicy} from './path-policy.mjs';
+export const DEFAULT_EXPORT={scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
+export const pairId=(f,b)=>f+'::'+b;
+export function settings(value={}){
+ const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
+ const bad=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
+ if(!['pool','pool-first','manual'].includes(s.scope)||!['follow','fixed'].includes(s.mode)||!['fixed-paths','free','per-back'].includes(s.routingMode)||!['6h','24h','1week'].includes(s.window)||!['chain','reject'].includes(s.regionFallback))bad();
+ s.policy=normalizePolicy(s.target,s.policy);
+ for(const [k,max] of [['frontLimit',100],['backLimit',100],['pairLimit',1000]])if(!Number.isInteger(s[k])||s[k]<1||s[k]>max)bad();
+ for(const k of ['pinFronts','pinBacks','pinPairs','excludeFronts','excludeBacks','excludePairs','fixedPairs']){if(!Array.isArray(s[k])||s[k].length>2000||s[k].some(x=>typeof x!=='string'||x.length>200))bad();s[k]=[...new Set(s[k])];}
+ for(const v of [s.verifiedOnly,s.allowExternal,...Object.values(s.inherit),s.local.allowLan,s.local.tun])if(typeof v!=='boolean')bad();
+ if(typeof s.templateId!=='string'||s.templateId.length>100||!Number.isInteger(s.local.port)||s.local.port<0||s.local.port>65535||typeof s.local.secret!=='string'||s.local.secret.length>512||typeof s.local.controller!=='string'||s.local.controller&&!/^127\.0\.0\.1:\d{1,5}$/.test(s.local.controller))bad();
+ if(s.local.controller&&(!s.local.secret||Number(s.local.controller.split(':')[1])>65535||Number(s.local.controller.split(':')[1])<1))bad();
+ return s;
+}
+export function selectExport(data,evidence={},input={},now=Date.now()){
+ const s=settings(input),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
+ const ordinary=new Map((evidence.ordinary??[]).map(n=>[n.key,n])),chain=evidence.chain??{},targets=chain.batch?.targets??[],rank=new Map((chain.ranking?.targets??[]).map(n=>[n.key,n])),exits=new Map((chain.exits??[]).map(n=>[n.key+'@'+n.version,n]));
+ const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
+ const currentTargets=new Map(targets.map(t=>[t.key,t.configVersion]));
+ const measuredFronts=new Set(targets.map(t=>t.frontKey));
+ const freshMs=chain.settings?.exitEveryMs??21600000;
+ const pinnedFronts=new Set(s.pinFronts),pinnedBacks=new Set(s.pinBacks),pinnedPairs=new Set(s.pinPairs);
+ const excludeFronts=new Set(s.excludeFronts),excludeBacks=new Set(s.excludeBacks),excludePairs=new Set(s.excludePairs);
+ const fixedPairs=new Set(s.mode==='fixed'?s.fixedPairs:[]),missing=new Set([...pinnedPairs,...fixedPairs]);
+ const available=n=>n.enabled&&n.present!==false&&!n.migrationOnly;
+ const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:targets.some(t=>t.frontKey===(n.chainKey??n.key)||t.backKey===n.key)}));
+ for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n))errors.push('固定成员缺失、失效或停用：'+(n?.name??k));}
+ if(fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
+ const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0};
+ for(const f of fronts){
+  const ck=f.chainKey??f.key,fs=f.chainSourceId??f.sourceId;
+  const fv=f.chainConfig&&signature(f.chainConfig)!==signature(f.config)?f.configVersion:f.chainVersion??f.configVersion;
+  const o=ordinary.get(f.key);
+  for(const b of backs){
+   const id=pairId(f.key,b.key);
+   missing.delete(id);
+   const key=digest(['chain-link-v1',fs,ck,b.sourceId,b.key]),version=digest([fv,b.configVersion]);
+   const current=currentTargets.get(key)===version,proof=exits.get(key+'@'+version),r=rank.get(key);
+   const subject={key,frontKey:ck,backKey:b.key,ordinaryKey:f.key,sourceIds:[fs,f.sourceId,b.sourceId]};
+   const verified=!!(!proof?.manualExcluded&&proof?.verified&&proof.ip&&now>=proof.at&&now-proof.at<freshMs&&proofAllowed(rules,subject,proof.at,now));
+   const pinned=pinnedPairs.has(id)||pinnedFronts.has(f.key)||pinnedBacks.has(b.key),fixed=fixedPairs.has(id);
+   const inScope=s.mode==='fixed'?fixed:pinned||s.scope==='pool-first'||s.scope==='pool'&&current;
+   let exclusion;
+   if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
+   else if(excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
+   else if(!inScope)exclusion='scope';
+   else if(s.verifiedOnly&&!verified)exclusion='verification';
+   if(exclusion){
+    excluded[exclusion]++;
+    const reason={disabled:'成员失效或停用',manual:'手动排除',scope:'范围不符',verification:'缺少有效路径核验'}[exclusion];
+    if(fixed||pinnedPairs.has(id))errors.push('固定组合被排除：'+f.name+' → '+b.name+'（'+reason+'）');
+    continue;
+   }
+   const region=verified?chainRegionReport({...subject,configVersion:version},proof,now,freshMs).region:null;
+   const expectedVersion=current?version:f.configVersion;
+   let stats=current?r:o;
+   if(perBack && (stats?.configVersion!==expectedVersion || !current&&!o?.active))stats=null;
+   if(!perBack&&current&&r?.configVersion===version)poolEvidence.set(id,{
+    sampled:(r.currentVersion?.samples??r.samples)>=RANKING_POLICY.minSamples,
+    score:r.rankingEligible?r.riskScore:null
+   });
+   const policy=perBack?pathEvidence(stats,expectedVersion,current,s.policy):{};
+   candidates.push({...policy,id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+    reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
+    frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
+    verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
+    region:region??'未知',coverage:stats?.coverage?.ratio??stats?.coverage??0,riskScore:stats?.riskScore??null,
+    samples:stats?.samples??0,exitIP:verified?proof.ip:null,version:fv===f.configVersion?version:digest([f.configVersion,b.configVersion]),pinned,fixed});
+  }
+ }
+ for(const id of missing)errors.push('固定组合成员已缺失：'+id);
+ let allocation,eligible,applied;
+ // A per-exit group needs redundancy. Applying the legacy "drop worst axis"
+ // rule to a two-front pool would remove its only standby. Keep both axes and
+ // use the configured quotas plus quantized scores for these groups instead.
+ const plans=perBack?[{cuts:[],frontLimit:s.frontLimit,backLimit:s.backLimit}]:poolTrimPlans(candidates,chain.batch,s,poolEvidence);
+ for(const plan of plans){
+  eligible=plan.cuts.length?candidates.filter(path=>plan.cuts.every(cut=>path[cut.axis]!==cut.key)):candidates;
+  allocation=allocate(eligible,{...s,frontLimit:plan.frontLimit,backLimit:plan.backLimit},all);
+  applied=plan;
+  if(!allocation.errors.length)break;
+ }
+ errors.push(...allocation.errors);
+ const {chosen,fs,bs}=allocation;
+ const trimmed=applied.cuts.map(cut=>({...cut,name:members.find(n=>n.key===cut.key)?.name??cut.key}));
+ excluded.poolTrim=candidates.length-eligible.length;
+ if(!chosen.length)errors.push('没有可生成的链式组合');
+ if(perBack){
+  let single=0,pending=0;
+  for(const key of bs){
+   const rows=chosen.filter(row=>row.backKey===key);
+   if(rows.length===1)single++;
+   if(rows.some(r=>!r.verified))pending++;
+   if(new Set(rows.map(r=>r.exitIP).filter(Boolean)).size>1)errors.push('同一后置存在多个有效出口 IP，无法保证固定出口：'+backs.find(b=>b.key===key)?.name);
+  }
+  if(single)warnings.push(single+' 个后置只有一条路径，无法切换前置。');
+  if(pending)warnings.push(pending+' 个后置存在未核验路径，仅能固定后置节点。需要相同出口 IP 时，请启用有效核验筛选。');
+ }
+ const pairLimit=Math.min(s.pairLimit,applied.frontLimit*applied.backLimit);
+ const shortfall={fronts:Math.max(0,applied.frontLimit-fs.size),backs:Math.max(0,applied.backLimit-bs.size),pairs:Math.max(0,pairLimit-chosen.length)};
+ if(Object.values(shortfall).some(Boolean))warnings.push('数量为上限；范围、固定／排除、有效核验或组合上限导致未填满，请查看数量缺口。');
+ for(const n of chosen)n.scoreBasis=n.pairMonitored?'组合成绩':n.samples?'前置成绩，不代表组合已监测':'暂无有效成绩';
+ return {settings:s,selected:chosen,members,excluded,trimmed,limits:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
+}
+
+function allocate(candidates,s,all){
+ const errors=[];
+ const chosen=[],fs=new Set(),bs=new Set(),ips=new Set();
+ const perBack=s.routingMode==='per-back';
+ const cmp=perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
+  (a,b)=>a.tier-b.tier||b.coverage-a.coverage||(a.riskScore??Infinity)-(b.riskScore??Infinity)||Number(!!b.exitIP&&!ips.has(b.exitIP))-Number(!!a.exitIP&&!ips.has(a.exitIP))||b.samples-a.samples||a.id.localeCompare(b.id);
+ const fronts=new Set(s.pinFronts),backs=new Set(s.pinBacks),used=new Set();
+ const fits=n=>chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
+ const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};
+ const pinPairs=new Set(s.pinPairs);
+ for(const n of candidates.filter(n=>n.fixed||pinPairs.has(n.id)).sort(cmp))if(!add(n))errors.push('固定组合超过前置、后置或组合上限');
+ // Reserve pinned axes before filling the remaining quota; pins consume normal slots.
+ const matching=new Map(),missingFronts=s.pinFronts.filter(k=>!fs.has(k)),missingBacks=new Set(s.pinBacks.filter(k=>!bs.has(k)));
+ function match(f,seen=new Set()){for(const n of candidates.filter(n=>n.frontKey===f&&missingBacks.has(n.backKey)).sort(cmp)){if(seen.has(n.backKey))continue;seen.add(n.backKey);const prior=matching.get(n.backKey);if(!prior||match(prior.frontKey,seen)){matching.set(n.backKey,n);return true;}}return false;}
+ for(const f of missingFronts)match(f);
+ for(const n of matching.values())if(!add(n))errors.push('固定成员所需组合超过额度');
+ for(const [keys,axis,set] of [[s.pinFronts,'frontKey',fs],[s.pinBacks,'backKey',bs]])for(const key of keys)if(!set.has(key)){const n=candidates.filter(n=>n[axis]===key&&fits(n)).sort(cmp)[0];if(n)add(n);else errors.push('固定成员无法在当前额度、排除或核验条件下组成路径：'+(all.find(n=>n.key===key)?.name??key));}
+ if(s.mode==='follow'&&perBack){
+  // Share scarce slots among exits within the same priority tier. A queue
+  // head that no longer fits can be discarded as quotas only tighten.
+  const queues=new Map();
+  for(const row of candidates){
+   if(!queues.has(row.backKey))queues.set(row.backKey,{rows:[],count:0,index:0});
+   const queue=queues.get(row.backKey);
+   if(used.has(row))queue.count++;else queue.rows.push(row);
+  }
+  for(const q of queues.values())q.rows.sort(cmp);
+  while(chosen.length<s.pairLimit){
+   let best;
+   for(const [key,q] of queues){
+    while(q.index<q.rows.length&&!fits(q.rows[q.index]))q.index++;
+    if(q.index===q.rows.length){queues.delete(key);continue;}
+    const a=q.rows[q.index],b=best?.rows[best.index];
+    if(!b||(a.tier-b.tier||q.count-best.count||cmp(a,b))<0)best=q;
+   }
+   if(!best)break;
+   add(best.rows[best.index++]);best.count++;
+  }
+ }else if(s.mode==='follow')while(chosen.length<s.pairLimit){const n=candidates.filter(n=>!used.has(n)&&fits(n)).sort(cmp)[0];if(!n)break;add(n);}
+ return {chosen,fs,bs,errors};
+}

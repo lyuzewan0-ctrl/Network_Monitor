@@ -1,0 +1,23 @@
+{
+  "name": "network-monitor-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "doctor": "node doctor.mjs",
+    "web": "node mihomo-kuma/stability-server.mjs",
+    "subscriptions": "node mihomo-kuma/subscription-service.mjs",
+    "ordinary": "node mihomo-kuma/service.mjs",
+    "chain": "node mihomo-kuma/chain-service.mjs",
+    "connectivity": "node proxy-sync/proxy-sync.mjs",
+    "test": "node --test --test-concurrency=3 test/*.test.mjs mihomo-kuma/test/*.test.mjs proxy-sync/test/*.test.mjs webshare-sync/test/*.test.mjs",
+    "test:platform": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "https-proxy-agent": "7.0.6",
+    "yaml": "2.8.1"
+  }
+}

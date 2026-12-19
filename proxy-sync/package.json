@@ -1,0 +1,19 @@
+{
+  "name": "network-monitor-connectivity",
+  "version": "1.0.0",
+  "description": "Independent HTTP connectivity checks following Windows system proxy",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node proxy-sync.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "http-proxy-agent": "7.0.2",
+    "https-proxy-agent": "7.0.6",
+    "socks-proxy-agent": "8.0.5"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

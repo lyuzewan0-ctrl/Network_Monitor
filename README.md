@@ -38,6 +38,7 @@ npm run doctor -- --require=subscriptions,collectors
 
 | 我想… | 从这里开始 |
 | --- | --- |
+| 调整普通监控容量或启用自适应并发 | 在「轮换与地区设置」调整[容量与并发](mihomo-kuma/POOL-CAPACITY.md)。容量可设为 5–120 个节点，默认固定 8 并发 |
 | 找出更稳的双跳线路 | [添加后置订阅](mihomo-kuma/SUBSCRIPTIONS.md)，另开终端运行 `npm run chain`，查看[链式监控](http://127.0.0.1:3012/chain) |
 | 在 Clash Verge 或 FlClash 使用选好的线路 | [预览并发布客户端订阅](mihomo-kuma/DUAL-PUBLICATION.md)，两个客户端可分别设置 |
 | 确认常用网站能否正常访问 | 按[安装说明](PLATFORM.md)启用[系统网络监控](proxy-sync/README.md)，查看最近 15 天的记录 |

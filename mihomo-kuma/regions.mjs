@@ -1,3 +1,4 @@
+import {MAX_CAPACITY} from './pool-capacity.mjs';
 // Pure planning: no browser filters, probe calls or remote mutations.
 export const DEFAULT_RULES = { HK: { enabled:true, limit:5, mode:'explore', slots:1 } };
 export const validRegion = r => typeof r==='string' && /^(?:[A-Z]{2}|OTHER)$/.test(r);
@@ -5,7 +6,7 @@ export function validateRules(rules) {
   if(!rules || typeof rules!=='object' || Array.isArray(rules) || Object.keys(rules).length>250)throw new Error('INVALID_REGION_RULES');
   for(const [region,r] of Object.entries(rules))if(!validRegion(region)||!r||typeof r!=='object'||Array.isArray(r)||
     Object.keys(r).some(k=>!['enabled','limit','mode','slots'].includes(k))||typeof r.enabled!=='boolean'||
-    !Number.isInteger(r.limit)||r.limit<0||r.limit>45||!['limit','explore'].includes(r.mode)||
+    !Number.isInteger(r.limit)||r.limit<0||r.limit>MAX_CAPACITY||!['limit','explore'].includes(r.mode)||
     !Number.isInteger(r.slots)||r.slots<1||r.slots>5)throw new Error('INVALID_REGION_RULES');
   return structuredClone(rules);
 }

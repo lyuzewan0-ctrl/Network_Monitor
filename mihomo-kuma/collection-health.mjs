@@ -3,8 +3,8 @@ export function roundHealth(results,{session=null,roundId=null,now=Date.now(),er
  const valid=results.filter(r=>VALID_TYPES.has(classify(r))).length;
  return {session,roundId,completedAt:now,total:results.length,valid,errors:results.length-valid,error};
 }
-export function collectionHealth(store,now=Date.now()){
- const producer=store.meta('producer'),round=store.meta('collectionRound'),sources=store.meta('sources');
+export function collectionHealth(store,now=Date.now(),round=store.meta('collectionRound')){
+ const producer=store.meta('producer'),sources=store.meta('sources');
  const alive=producer?.state==='running'&&Number.isFinite(producer.heartbeat)&&now>=producer.heartbeat&&now-producer.heartbeat<=70000;
  const sourceErrors=Object.values(sources?.sources??{}).filter(s=>s.enabled&&s.status!=='removed'&&(s.status!=='synced'||s.error)).map(s=>({id:s.id,name:s.name,code:s.error??'SOURCE_UNAVAILABLE'}));
  const fresh=round?.session===producer?.session&&Number.isFinite(round?.completedAt)&&now>=round.completedAt&&now-round.completedAt<=90000;

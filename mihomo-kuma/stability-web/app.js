@@ -188,7 +188,7 @@ function ruleRows(rules){
   simpleTable('region-rules',['地区','启用','数量上限','模式','探索名额'],Object.entries(rules).sort(([a],[b])=>a.localeCompare(b)).map(([region,r])=>{
     const wrap=el('span',region);wrap.dataset.region=region;
     const enabled=el('input');enabled.type='checkbox';enabled.checked=r.enabled;enabled.dataset.field='enabled';enabled.setAttribute('aria-label',region+' 启用');
-    const limit=el('input');limit.type='number';limit.min='0';limit.max='45';limit.value=r.limit;limit.required=true;limit.dataset.field='limit';limit.setAttribute('aria-label',region+' 数量上限');
+    const limit=el('input');limit.type='number';limit.min='0';limit.max='120';limit.value=r.limit;limit.required=true;limit.dataset.field='limit';limit.setAttribute('aria-label',region+' 数量上限');
     const mode=el('select');mode.append(new Option('仅限制数量','limit'),new Option('限制数量＋定期探索','explore'));mode.value=r.mode;mode.dataset.field='mode';mode.setAttribute('aria-label',region+' 模式');
     const slots=el('input');slots.type='number';slots.min='1';slots.max='5';slots.value=r.slots;slots.required=true;slots.dataset.field='slots';slots.setAttribute('aria-label',region+' 探索名额');
     for(const input of [enabled,limit,mode,slots])input.onchange=()=>{regionsDirty=true;$('region-message').textContent='有未保存的地区规则';};

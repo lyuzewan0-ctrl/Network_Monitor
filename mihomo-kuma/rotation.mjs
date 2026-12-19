@@ -1,6 +1,7 @@
 import {config} from '../network-monitor.config.cjs';
 import {checkingExit} from './geo-campaign.mjs';
-import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
+import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './pool-capacity.mjs';
+import {concurrencyPlan,thresholds} from './ordinary-concurrency.mjs';
 import {undoOrdinary,blocksEvaluation} from './exclusion-decisions.mjs';
 import {activeRules,readPolicy,excludedAt,excludedDuration,evaluationRecords} from './manual-exclusions.mjs';
 import {ADMISSION,admissionReady,admissionQueue,admissionStatus,admissionChecked,completedExitAttempt,preAdmissionKeys,syncFrontFifo,trustedExit} from './admission.mjs';
@@ -12,7 +13,7 @@ import { DEFAULT_RULES, validateRules, planRegions, takeCandidates, regionCounts
 import { geoState, regionDetails } from './geolocation.mjs';
 import {EARLY,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
 
-export const CAPACITY = 45;
+export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
 export const BATCH = ORDINARY_BATCH;
 export const MAX_PINNED = 5;
 const RETRY_MS = 60000;
@@ -151,7 +152,7 @@ export class Rotation {
     this.store.transaction(()=>{const s=this.state();s.recoveryAfter=now;resetEarly(s);this.save(s);});
   }
   beginRound(now=Date.now()) {
-    this.store.transaction(()=>{
+    return this.store.transaction(()=>{
       const s=this.state();
       if(s.lastStartedAt && now-s.lastStartedAt>FRESH_MS){s.recoveryAfter=now;resetEarly(s);}
       s.lastStartedAt=now;this.save(s);
@@ -160,11 +161,13 @@ export class Rotation {
       const pending=s.pending?this.store.db.prepare('SELECT data FROM rotation_log WHERE id=?').get(s.pending.id):null;
       s.roundAdmissions=pending?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
       s.roundExitedKeys=[];this.save(s);
+      return {adaptiveConcurrency:s.adaptiveConcurrency,concurrencyGeneration:s.concurrencyGeneration};
     });
   }
   configure(input,now=Date.now()) {
     if (!input || typeof input!=='object' || Array.isArray(input) || !Object.keys(input).length ||
-      Object.keys(input).some(k=>!['enabled','period','window','pin','regionRules','capacity'].includes(k)) ||
+      Object.keys(input).some(k=>!['enabled','period','window','pin','regionRules','capacity','adaptiveConcurrency'].includes(k)) ||
+      ('adaptiveConcurrency' in input && typeof input.adaptiveConcurrency!=='boolean') ||
       ('enabled' in input && typeof input.enabled!=='boolean') ||
       ('period' in input && !Object.hasOwn(WINDOWS,input.period)) ||
       ('window' in input && !Object.hasOwn(WINDOWS,input.window))) throw new Error('INVALID_ROTATION_SETTINGS');
@@ -177,6 +180,10 @@ export class Rotation {
         const fixed=Object.values(s.profiles[s.currentProfile]?.active??{}).filter(n=>n.pinned).length;
         if(input.capacity<fixed)throw Error('CAPACITY_BELOW_PINNED');
         s.capacity=input.capacity;s.retryAt=null;
+      }
+      if('adaptiveConcurrency' in input && input.adaptiveConcurrency!==(s.adaptiveConcurrency??false)){
+        s.adaptiveConcurrency=input.adaptiveConcurrency;
+        s.concurrencyGeneration=(s.concurrencyGeneration??0)+1;
       }
       if(input.window&&input.window!==(input.period??s.period))throw new Error('INVALID_ROTATION_SETTINGS');
       if('regionRules' in input){if(s.pending)throw new Error('ROTATION_APPLYING');s.regionRules=structuredClone(input.regionRules);s.retryAt=null;}
@@ -203,7 +210,7 @@ export class Rotation {
       }
       s.revision++;
       this.log('settings',input,now); this.save(s);
-      return {enabled:s.enabled,period:s.period,window:s.window,revision:s.revision,capacity:ordinaryCapacity(s),regionRules:s.regionRules};
+      return {enabled:s.enabled,period:s.period,window:s.window,revision:s.revision,capacity:ordinaryCapacity(s),adaptiveConcurrency:s.adaptiveConcurrency??false,regionRules:s.regionRules};
     });
   }
   capacityPreview(capacity,now=Date.now(),s=this.state(),scores=this.scores(s,now)) {
@@ -574,7 +581,11 @@ export class Rotation {
       const logs=this.store.db.prepare('SELECT * FROM rotation_log WHERE rowid<? ORDER BY rowid DESC LIMIT ?')
         .all(Number.isFinite(before)?before:Number.MAX_SAFE_INTEGER,limit);
       const withCursor=logs.map(l=>({...l,cursor:this.store.db.prepare('SELECT rowid FROM rotation_log WHERE id=?').get(l.id).rowid,data:JSON.parse(l.data)}));
+      const last=this.store.meta('collectionRound');
+      const plan=concurrencyPlan(s,last,this.store.meta('producer')?.session,now);
       return {now,enabled:s.enabled,period:s.period,window:s.window,rankingPolicy:RANKING_POLICY,nextDue:s.nextDue,retryAt:s.retryAt,
+        maxCapacity:MAX_CAPACITY,adaptiveConcurrency:plan.adaptive,
+        concurrency:{nextLimit:plan.limit,last:last?.concurrency??null,thresholds},
         pending:s.pending,lastAppliedAt:s.lastAppliedAt,lastRoundAt:s.lastRoundAt,recoveryAfter:s.recoveryAfter,
         revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:BATCH,maxPinned:MAX_PINNED,profile:s.currentProfile,
         regionRules:s.regionRules,excludedNames:s.excludedNames,fairness:s.fairness,regions:view.regions,

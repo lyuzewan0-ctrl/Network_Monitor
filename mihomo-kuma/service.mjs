@@ -16,6 +16,8 @@ import {loadToken} from './geo-transport.mjs';
 import {openMultiSession} from './multi-geo.mjs';
 import {readProbeInterface,confirmProbeInterface} from './probe-interface.mjs';
 import {PROBE_KERNEL} from './kernel-policy.mjs';
+import {DEFAULT_CAPACITY} from './pool-capacity.mjs';
+import {FIXED_CONCURRENCY,concurrencyPlan,finishConcurrency} from './ordinary-concurrency.mjs';
 
 const log = value => console.log(JSON.stringify({ time: new Date().toISOString(), ...value }));
 let stopping = false;
@@ -25,7 +27,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping 
 export async function round({ get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
   const started = Date.now();
   const roundId = randomUUID();
-  rotation?.beginRound(started);
+  const settings=rotation?.beginRound(started);
   onProgress();
   let lastPulse = started;
   const progress = async (completed, total) => {
@@ -44,6 +46,9 @@ export async function round({ get, binding, previous, discoverLive = () => disco
   let pendingTopology;
   try {
     const live = await discoverLive();
+    const sameSource=previous.service==='up' && previous.profile===live.profile &&
+      previous.kernel===(live.kernel??PROBE_KERNEL) && previous.probeInterface===(live.probeInterface??null);
+    const plan=concurrencyPlan(settings,sameSource?previous.collection:null,recorder?.session,started);
     onProgress();
     // A profile UID is persisted shortly before the kernel applies it. Require
     // two successive stable inventories after a UID change; do not mistake
@@ -63,17 +68,20 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       await rotation.apply(onProgress);
       await rotation.undoExclusions(onProgress);
       selected=rotation.selected(live);
-    } else selected=selectNodes(live.nodes,previous.profile===live.profile?(previous.selected??[]).map(n=>n.key):[]).slice(0,45);
+    } else selected=selectNodes(live.nodes,previous.profile===live.profile?(previous.selected??[]).map(n=>n.key):[]).slice(0,DEFAULT_CAPACITY);
     recorder?.syncNodes(live.profile,selected);
     for (const p of selected) {
       const oldNode = previous.selected?.find(n => n.key === p.key);
       if (oldNode && (p.configVersion?oldNode.configVersion&&oldNode.configVersion!==p.configVersion:oldNode.id!==p.id)) recorder?.event('config_change', Date.now(), p.key);
       await progress(0, selected.length);
     }
-    let completed = 0;
-    const results = await mapLimit(selected, 3, async p => {
+    let completed = 0, active = 0, peakConcurrency = 0;
+    const results = await mapLimit(selected, plan.limit, async p => {
       const detectionId = recorder?.begin(p, live.profile, roundId);
-      const result = { ...p, ...await probeNode(p) };
+      peakConcurrency=Math.max(peakConcurrency,++active);
+      let result;
+      try { result = { ...p, ...await probeNode(p) }; }
+      finally { active--; }
       if (recorder) { recorder.complete(detectionId, result); result.detectionId = detectionId; }
       await progress(++completed, selected.length);
       return result;
@@ -86,7 +94,7 @@ export async function round({ get, binding, previous, discoverLive = () => disco
     }
     recorder?.confirm(roundId, results.filter(r => !after.nodes.some(n => n.key === r.key && n.id === r.id)).map(r => r.key));
     recorder?.syncNodes(after.profile, selected.filter(n => stillPresent.has(n.key)));
-    await mapLimit(results, 3, async result => {
+    await mapLimit(results, plan.limit, async result => {
       const current = after.nodes.find(p => p.key === result.key);
       if (!current) { result.code = 'NODE_REMOVED'; result.up = false; return; }
       if (current.id !== result.id) { result.up = false; result.ping = null; result.code = 'NODE_CHANGED'; }
@@ -94,13 +102,15 @@ export async function round({ get, binding, previous, discoverLive = () => disco
     });
     if (!selected.length) throw fail('NO_ELIGIBLE_NODES');
     const collection={...roundHealth(results,{session:recorder?.session,roundId}),probeInterface:live.probeInterface??null};
+    const healthy=recorder?collectionHealth(recorder,Date.now(),collection).ok:collection.total>0&&collection.errors===0;
+    const durationMs=collection.completedAt-started;
+    collection.concurrency=finishConcurrency(plan,durationMs,peakConcurrency,healthy);
     recorder?.meta('collectionRound',collection);
-    const healthy=recorder?collectionHealth(recorder).ok:collection.total>0&&collection.errors===0;
     if(!healthy)rotation?.collectionError();
     const status = { collection, kernel:live.kernel??PROBE_KERNEL, probeInterface:live.probeInterface??null, profile: live.profile, version: live.version, pid: process.pid, startedAt:started,
-      actualIntervalMs:previous.startedAt?started-previous.startedAt:null, peakConcurrency:Math.min(3,selected.length),
-      completedAt: new Date().toISOString(), durationMs: Date.now() - started,
-      overrunMs: Math.max(0, Date.now() - started - PERIOD),
+      actualIntervalMs:previous.startedAt?started-previous.startedAt:null, peakConcurrency,
+      completedAt: new Date(collection.completedAt).toISOString(), durationMs,
+      overrunMs: Math.max(0, durationMs - PERIOD),
       service: healthy?'up':'down', error:healthy?null:'COLLECTION_UNAVAILABLE', selected: results };
     await persist(status);
     if(rotation) {
@@ -112,15 +122,16 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       status.monitoredKeys=rotation.selected(after).map(n=>n.key);
       await persist(status);
     }
-    log({ event: 'round', nodes: results.length, up: results.filter(p => p.up).length, durationMs: status.durationMs, overrunMs: status.overrunMs });
+    log({ event: 'round', nodes: results.length, up: results.filter(p => p.up).length, durationMs, overrunMs: status.overrunMs, concurrency:collection.concurrency });
     return status;
   } catch (e) {
     const code = safeError(e);
     rotation?.collectionError();
-    recorder?.meta('collectionRound',roundHealth([],{session:recorder.session,roundId,error:code}));
+    const collection=roundHealth([],{session:recorder?.session,roundId,error:code});
+    recorder?.meta('collectionRound',collection);
     recorder?.abandon(roundId, code.startsWith('PROFILE_') ? 'config_change' : 'collection_error');
     // Discovery errors retain membership; only successful discovery removes nodes.
-    const status = { ...previous, kernel:null, version:null, probeInterface:null, pendingProfile, pendingTopology, service: 'down', error: code, pid: process.pid, completedAt: new Date().toISOString() };
+    const status = { ...previous, collection, peakConcurrency:null, kernel:null, version:null, probeInterface:null, pendingProfile, pendingTopology, service: 'down', error: code, pid: process.pid, completedAt: new Date().toISOString() };
     await persist(status);
     log({ event: 'round_error', code });
     return status;
@@ -148,7 +159,7 @@ async function main() {
     // The desktop client's optional named pipe is only for legacy discovery.
     catalog=await new SourceCatalog({root:ROOT,store:recorder}).init();
     let previous = await loadStatus();
-    log({ event: 'started', pid: process.pid, periodSeconds: 60, concurrency: 3, timeoutMs: 8000 });
+    log({ event: 'started', pid: process.pid, periodSeconds: 60, concurrency: FIXED_CONCURRENCY, adaptiveConcurrency:rotation.state().adaptiveConcurrency??false, timeoutMs: 8000 });
     // Installing the recorder/restarting PM2 must not inject an extra probe round.
     const previousEnd = Date.parse(previous.completedAt);
     if (Number.isFinite(previousEnd) && Number.isFinite(previous.durationMs)) {
@@ -176,7 +187,7 @@ async function main() {
             live = {...await catalog.sync(),probeInterface:route.name};
             return live;
           },probeNode:p=>probe((...args)=>catalog.getFor(p)(...args),p) });
-        // Run exit checks after ordinary probes release their three slots.
+        // Exit checks have their own budget and run only after ordinary probes drain.
         const maintenanceStart=Date.now();onProgress();
         if (live && !previous.error?.startsWith('PROBE_INTERFACE_')) await geo.tick({onProgress,token:loadToken,resolveNode:async job=>{
           const source=catalog.state(),node=source.nodes[job.key];

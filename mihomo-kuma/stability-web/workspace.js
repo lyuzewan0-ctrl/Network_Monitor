@@ -138,7 +138,7 @@ function build(){
   options('region',[['all','全部地区'],...[...new Set([...r.active,...r.queue].map(n=>n.effectiveRegion))].sort().map(v=>[v,v])]);
   state.columns=[c('name','节点名称'),c('admission','监控 / 入场状态',r=>r.admission,badge),c('source','来源'),c('position','排队顺序'),c('preparation','自动核验',r=>r.preparation?preparationText(r):'尚未列入预计轮入',badge),c('ip','核验出口 IP',ordinaryExitIP),c('exitRegion','核验出口地区',ordinaryRegion),c('effectiveRegion','名额归属地区',r=>regionLabel(r.effectiveRegion)),c('basis','地区依据'),c('verification','核验状态',r=>r.lookup?.error?'最近失败 · '+(r.verified?'有效历史':'待核验'):r.verified?'已核验':r.lookup?.queued?'待核验 · 排队中':'待核验',badge),c('rank','评分资格',r=>r.role==='queue'?'历史见详情':r.rankingEligible?'正式榜':'观察榜',badge),c('riskScore','风险分',r=>r.role==='queue'?null:r.riskScore,num),c('failureRate','失败率','failureRate',pct),c('timeoutRate','超时率','timeoutRate',pct),c('manualExcluded','手动排除样本'),c('exclusionActive','持续排除',r=>r.exclusionActive?'排除中':'—'),c('samples','有效样本'),c('coverage','窗口覆盖',r=>r.coverage?.ratio,pct),c('currentState','最近检测',r=>r.role==='queue'?'—':statusNames[r.currentState]??'未采集',badge),c('p95','成功 P95 ms','p95',num),c('verifiedAt','核验时间',r=>r.lookup?.verifiedAt,date),c('enteredAt','本次入场','enteredAt',date)];
   const order=scope==='queue'?['name','admission','position','preparation','ip','exitRegion','effectiveRegion','basis','verification']:['name','rank','riskScore','failureRate','p95','samples','coverage','ip','exitRegion','verification','effectiveRegion','basis'];state.columns.sort((a,b)=>(order.indexOf(a.key)<0?99:order.indexOf(a.key))-(order.indexOf(b.key)<0?99:order.indexOf(b.key)));
-  $('summary').textContent=`监控 ${r.active.length}/${r.capacity} · 候选 ${r.queue.length} · ${r.enabled?'下次轮换 '+date(r.nextDue):'轮换已暂停'}`;
+  $('summary').textContent=`监控 ${r.active.length}/${r.capacity} · 候选 ${r.queue.length}${r.concurrency?" · "+(r.adaptiveConcurrency?"自适应":"固定")+"并发 "+r.concurrency.nextLimit:""} · ${r.enabled?'下次轮换 '+date(r.nextDue):'轮换已暂停'}`;
   if(a.collection?.ok===false)notice('采集异常，请查看采集诊断');
   else if(scope==='queue'&&r.preview.pendingVerification)notice(`预计轮入中有 ${r.preview.pendingVerification} 个待核验`);
   $('note').textContent=preparationProgress(r)+` · ${r.geolocation.useLookup?'入场须完成出口核验尝试':'当前按标注约束'} · 地区上限 ${Object.entries(r.regionRules).filter(([,v])=>v.enabled).map(([k,v])=>k+' '+v.limit).join(' / ')} · ${r.active.length<r.capacity?'补位每轮最多核验 5 个，最多 3 个并发':'每轮最多核验 1 个'}`;
@@ -381,8 +381,8 @@ function capacitySettings(root,chain,r){
  root.append(E('p',chain?`当前 ${current}×5，目标 ${target}×5`:`当前 ${current} 个，目标 ${target} 个`));
  if(plan?.excess)root.append(E('p',`待缩减 ${plan.excess} 个${chain?'前置':'节点'}；观察最早完成：${date(plan.notBefore)}。${plan.note}`));
  if(plan?.excess)root.append(E('p',plan.waitingReason));
- const count=field(root,chain?'前置数量（2–9，后置固定 5）':'监控节点上限（5–45）',input(target,'number'));
- count.id=chain?'chain-capacity':'ordinary-capacity';count.min=chain?2:5;count.max=chain?9:45;count.step=1;
+ const count=field(root,chain?'前置数量（2–9，后置固定 5）':'监控节点上限（5–'+(r.maxCapacity??45)+'）',input(target,'number'));
+ count.id=chain?'chain-capacity':'ordinary-capacity';count.min=chain?2:5;count.max=chain?9:(r.maxCapacity??45);count.step=1;
  const preview=E('div');root.append(action('预览容量调整',async()=>{
    const value=Number(count.value);
    if(!Number.isInteger(value)||value<Number(count.min)||value>Number(count.max))throw Error('请输入范围内的整数');
@@ -399,13 +399,27 @@ function capacitySettings(root,chain,r){
    preview.append(action('保存此容量目标',async()=>{await write(base+'/settings',body);settings();}));
  }),preview);
 }
+function concurrencySettings(root,r){
+ const c=r.concurrency;
+ if(!c)return;
+ const {last,thresholds:t}=c;
+ root.append(E('h3','普通节点探测并发'));
+ const adaptive=field(root,'启用自适应并发',checkbox(r.adaptiveConcurrency));
+ adaptive.id='ordinary-adaptive-concurrency';
+ root.append(E('p','默认固定 8 并发，多来源共用。开启后在 8、12、16 三档间调整，关闭后下一轮恢复 8。'),
+  E('p','连续 '+t.slowRounds+' 轮采集达到 '+t.slowMs/1000+' 秒升一档，连续 '+t.fastRounds+' 轮不超过 '+t.fastMs/1000+' 秒降一档。出口核验独立限流。'),
+  E('p',(last?'上轮耗时 '+(last.durationMs/1000).toFixed(1)+' 秒，实际峰值 '+last.peak+' / '+last.limit+' · ':'')+'计划并发 '+c.nextLimit),
+  action('保存并发设置',async()=>{await write('/api/rotation/settings',{adaptiveConcurrency:adaptive.checked});settings();}));
+}
 function settings(){
  if(state.view==='subscriptions'){location.href='/chain-export';return;}
  const root=panel($('settings').textContent);
  if(state.view==='chain'){const r=state.chain;capacitySettings(root,true,r);fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
  const r=state.rotation;capacitySettings(root,false,r);root.append(E('p','固定节点、完整观察期及超额逐步收敛规则保持。设置不会主动进行测速。'));
+ concurrencySettings(root,r);
+ root.append(E('h3','普通节点轮换'));
  const f=E('form'),enabled=field(f,'启用轮换',checkbox(r.enabled)),period=E('select');period.append(...[['6h','6 小时'],['24h','24 小时'],['1week','1 周']].map(([v,l])=>new Option(l,v)));period.value=r.period;field(f,'轮换周期 / 评价窗口',period);f.append(action('保存轮换设置',()=>write('/api/rotation/settings',{enabled:enabled.checked,period:period.value})));root.append(f);
- const rules=structuredClone(r.regionRules),grid=E('div');grid.className='rules';const refs={};function drawRules(){grid.replaceChildren(...['地区','启用','上限','模式','探索'].map(t=>E('b',t)));for(const [code,v]of Object.entries(rules)){const on=checkbox(v.enabled),limit=input(v.limit,'number'),mode=E('select'),slots=input(v.slots,'number');limit.min=0;limit.max=45;slots.min=1;slots.max=5;mode.append(new Option('仅限制数量','limit'),new Option('限量 + 探索','explore'));mode.value=v.mode;refs[code]={on,limit,mode,slots};grid.append(E('span',code),on,limit,mode,slots);}}drawRules();root.append(E('h3','地区上限（保留当前手动设置）'),grid);const add=field(root,'添加地区',input(''));root.append(action('添加规则',()=>{const code=add.value.trim().toUpperCase();if(!/^(?:[A-Z]{2}|OTHER)$/.test(code))throw Error('请输入两位地区代码或 OTHER');for(const [k,v]of Object.entries(refs))rules[k]={enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)};rules[code]??={enabled:true,limit:5,mode:'limit',slots:1};drawRules();}),action('保存地区规则',()=>write('/api/rotation/settings',{regionRules:Object.fromEntries(Object.entries(refs).map(([k,v])=>[k,{enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)}]))})));
+ const rules=structuredClone(r.regionRules),grid=E('div');grid.className='rules';const refs={};function drawRules(){grid.replaceChildren(...['地区','启用','上限','模式','探索'].map(t=>E('b',t)));for(const [code,v]of Object.entries(rules)){const on=checkbox(v.enabled),limit=input(v.limit,'number'),mode=E('select'),slots=input(v.slots,'number');limit.min=0;limit.max=r.maxCapacity??45;slots.min=1;slots.max=5;mode.append(new Option('仅限制数量','limit'),new Option('限量 + 探索','explore'));mode.value=v.mode;refs[code]={on,limit,mode,slots};grid.append(E('span',code),on,limit,mode,slots);}}drawRules();root.append(E('h3','地区上限（保留当前手动设置）'),grid);const add=field(root,'添加地区',input(''));root.append(action('添加规则',()=>{const code=add.value.trim().toUpperCase();if(!/^(?:[A-Z]{2}|OTHER)$/.test(code))throw Error('请输入两位地区代码或 OTHER');for(const [k,v]of Object.entries(refs))rules[k]={enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)};rules[code]??={enabled:true,limit:5,mode:'limit',slots:1};drawRules();}),action('保存地区规则',()=>write('/api/rotation/settings',{regionRules:Object.fromEntries(Object.entries(refs).map(([k,v])=>[k,{enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)}]))})));
  const geo=E('form'),ge=field(geo,'启用出口核验',checkbox(r.geolocation.enabled)),gl=field(geo,'约束优先使用有效查询地区',checkbox(r.geolocation.useLookup));geo.append(E('p','候选缺少可信出口时保留队列位置，不以名称或 OTHER 绕过入场配额。手动指定与历史核验校准单独标记。'),action('保存核验设置',()=>write('/api/geolocation/settings',{enabled:ge.checked,useLookup:gl.checked})));root.append(geo);planning(section(root,'查看轮换名单与地区名额'),r);
 }
 async function previewRegion(mode,regionValue=''){try{const keys=[...state.selected],calibration=mode==='calibration',payload={keys,...(calibration?{}:{region:mode==='clear'?null:regionValue.trim().toUpperCase()})};const v=await json(calibration?'/api/geolocation/calibration/preview':'/api/geolocation/preview',payload),root=panel(calibration?'核验地区校准预览':'手动地区操作预览');root.append(E('p',v.note));fields(root,{可应用:v.applied??v.rows.length,跳过:v.skipped??0});showData(root,'地区数量变化',v.regions);const list=E('div');for(const n of v.rows)list.append(E('p',`${n.name}：${n.before} → ${n.after}${n.reason?' · 跳过：'+textValue('reason',n.reason):''}`));root.append(list,action('应用此预览',async()=>{await write(calibration?'/api/geolocation/calibration/apply':'/api/geolocation/settings',calibration?{...payload,token:v.token}:{overrides:{...payload,token:v.token}});$('detail').hidden=true;}));if(v.pendingKeys?.length)root.append(E('p','待核验候选保留队列位置；预计名单在每轮采集结束后自动核验。手动重试位于采集诊断。'));}catch(e){fail(e);}}

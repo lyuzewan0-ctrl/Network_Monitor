@@ -5,12 +5,12 @@
   <header><div><p class="eyebrow">MIHOMO / LOCAL OBSERVATORY</p><h1>节点稳定性<span class="local">仅本机</span></h1><p class="subtitle">从每一次真实检测，观察长期表现与眼下的连接状态。</p></div><div class="live"><i id="dot"></i><span id="refresh-state">正在连接</span><small id="updated">—</small></div></header>
   <section class="rotation" aria-label="配置来源">
     <div class="section-title"><h2>配置来源</h2><label>来源筛选 <select id="source-filter"><option value="all">全部来源</option></select></label></div>
-    <p class="method">所有来源共用 45 个持续监控名额，每轮最多换入 5 个。新旧候选按数量比例在整个队列中均匀穿插，旧节点不享有优先次序。Network Monitor 独立更新订阅，更新失败保留上次有效库存。</p>
+    <p class="method">所有来源共用普通监控池名额，每轮最多换入 5 个。新旧候选按数量比例在整个队列中均匀穿插，旧节点不享有优先次序。Network Monitor 独立更新订阅，更新失败保留上次有效库存。</p>
     <p id="source-status" class="method" role="status"></p><div id="source-list" class="table-wrap"></div><p id="source-acceptance" class="method"></p>
   </section>
   <section class="rotation" aria-label="定时轮换">
     <div class="section-title"><h2>定时轮换 <span id="rotation-state">连接中</span></h2><button id="rotation-toggle" disabled>加载中</button></div>
-    <p class="method">最多 45 个监控名额，每轮探索至多 5 个候选。使用下方同一套加权稳定性评分，默认看最近 24 小时；从符合淘汰资格的节点中按风险从高到低轮出。严格筛选、页面排序与地区筛选不影响轮换。轮出不代表故障。</p>
+    <p class="method">最多 120 个监控名额，每轮探索至多 5 个候选。使用下方同一套加权稳定性评分，默认看最近 24 小时；从符合淘汰资格的节点中按风险从高到低轮出。严格筛选、页面排序与地区筛选不影响轮换。轮出不代表故障。</p>
     <form id="rotation-settings" class="toolbar">
       <label>轮换周期<select id="rotation-period"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label>
       <label>淘汰评价窗口<select id="rotation-window" disabled><option value="follow">固定与周期一致</option></select></label>

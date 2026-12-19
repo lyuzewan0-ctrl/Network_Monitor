@@ -55,11 +55,25 @@ function chain(t){
 }
 test('ordinary validates bounds and saving/preview never change membership or history',async t=>{
  const f=await ordinary(t),before=f.r.state().profiles.p;
- for(const capacity of [0,4,46,40.5,'40',null])assert.throws(()=>f.r.configure({capacity}),/INVALID_POOL_CAPACITY/);
+ for(const capacity of [0,4,121,40.5,'40',null])assert.throws(()=>f.r.configure({capacity}),/INVALID_POOL_CAPACITY/);
  const preview=f.r.capacityPreview(40);assert.equal(preview.waiting,5);assert.equal(preview.ready,false);
  f.r.configure({capacity:40});assert.deepEqual(f.r.state().profiles.p,before);assert.equal(new Rotation(f.store).report().capacity,40);
  assert.equal(await f.r.finishRound({now:f.now}),false);assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);
  assert.deepEqual(f.r.expectedAdmission(f.r.state(),f.now).incoming,[]);
+});
+test('ordinary growth past 45 respects the five admissions shared by both reconciliations',async t=>{
+ const f=await ordinary(t),live={profile:'p',multiSource:true,nodes:f.nodes};
+ const original=f.r.state().profiles.p.active;
+ assert.equal(f.r.capacityPreview(120).target,120);
+ f.r.configure({capacity:90});
+ for(const expected of [50,55]){
+  f.time(f.now+60000);f.r.beginRound(f.now);
+  for(let i=0;i<2;i++){f.r.sync(live);await f.r.apply();}
+  const active=f.r.state().profiles.p.active;
+  assert.equal(Object.keys(active).length,expected);
+  for(const [key,value] of Object.entries(original))assert.deepEqual(active[key],value);
+ }
+ assert.equal(new Rotation(f.store).report().capacity,90);
 });
 test('ordinary shrinks at boundary by risk, protects pins, retains IDs, history and survivor observations',async t=>{
  const f=await ordinary(t);f.r.configure({pin:{key:'n00',pinned:true}});f.fill();f.r.configure({capacity:40});
@@ -132,9 +146,18 @@ test('HTTP capacity preview is read-only, validates input and enforces same-orig
  const f=await ordinary(t),server=createServer(f.store);await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
  const url='http://127.0.0.1:'+server.address().port,post=(route,data,headers={})=>fetch(url+route,{method:'POST',headers:{'content-type':'application/json','x-rotation-control':'1',...headers},body:JSON.stringify(data)});
  assert.equal((await post('/api/rotation/capacity-preview',{capacity:40})).status,200);assert.equal(f.r.report().capacity,45);
- assert.equal((await post('/api/rotation/capacity-preview',{capacity:100})).status,400);
+ assert.equal((await post('/api/rotation/capacity-preview',{capacity:121})).status,400);
  assert.equal((await post('/api/rotation/capacity-preview',{capacity:40},{origin:'http://example.com'})).status,403);
  assert.equal((await post('/api/rotation/settings',{capacity:40})).status,200);assert.equal(f.r.report().capacity,40);
+ assert.equal(f.r.report().adaptiveConcurrency,false);
+ assert.equal((await post('/api/rotation/settings',{capacity:90,adaptiveConcurrency:'false'})).status,400);
+ assert.equal(f.r.report().capacity,40);
+ assert.equal((await post('/api/rotation/settings',{capacity:120,adaptiveConcurrency:true})).status,200);
+ const report=new Rotation(f.store).report();
+ assert.equal(report.maxCapacity,120);assert.equal(report.capacity,120);
+ assert.equal(report.adaptiveConcurrency,true);assert.equal(report.concurrency.nextLimit,8);
+ assert.equal((await post('/api/rotation/settings',{adaptiveConcurrency:false})).status,200);
+ assert.equal(f.r.report().adaptiveConcurrency,false);assert.equal(f.r.report().capacity,120);
 });
 test('chain file-backed settings API owns a single transaction and persists across connections',t=>{
  const dir=mkdtempSync(path.join(os.tmpdir(),'capacity-api-')),file=path.join(dir,'chain.sqlite');t.after(()=>rmSync(dir,{recursive:true,force:true}));

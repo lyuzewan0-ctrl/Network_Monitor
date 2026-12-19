@@ -1,3 +1,4 @@
+import {MAX_CAPACITY} from './pool-capacity.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
 
 const HOURS={'6h':6,'24h':24,'1week':168};
@@ -74,7 +75,7 @@ export async function undoOrdinary(rotation,onProgress=()=>{},now=Date.now()){
         }
         if(s.early)s.early.events=s.early.events.filter(e=>e.id!==d.id);
       }
-      if(Object.keys(p?.active??{}).length>45)throw Error('EXCLUSION_UNDO_CAPACITY');
+      if(Object.keys(p?.active??{}).length>MAX_CAPACITY)throw Error('EXCLUSION_UNDO_CAPACITY');
       for(const d of decisions)store.db.prepare("UPDATE rotation_log SET status='reverted',data=? WHERE id=?").run(JSON.stringify({...d.data,revertedBy:rule.id,revertedAt:now}),d.id);
       if(p){p.queue=[...new Set(p.queue)].filter(k=>p.nodes[k]&&!p.active[k]);p.frontFifo=(p.frontFifo??[]).filter(k=>p.active[k]);}
       if(decisions.length){

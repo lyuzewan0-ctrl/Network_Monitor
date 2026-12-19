@@ -97,7 +97,7 @@ export class Geolocation {
       limit:s.regionRules[region]?.enabled?s.regionRules[region].limit:null,
       overLimit:Boolean(s.regionRules[region]?.enabled&&(after[region]??0)>s.regionRules[region].limit)}));
     return {profile:s.currentProfile,rows,regions,token:digest([s.currentProfile,s.revision,s.pending,rows,regions,g.useLookup,s.regionRules]),
-      note:'仅改变地区归属；现有超额仍等待合格自然轮次收敛，固定、观察期和 45 个名额规则不变。'};
+      note:'仅改变地区归属；现有超额仍等待合格自然轮次收敛，固定、观察期和监控池容量规则不变。'};
   }
   configure(input,now=Date.now()){
     if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||

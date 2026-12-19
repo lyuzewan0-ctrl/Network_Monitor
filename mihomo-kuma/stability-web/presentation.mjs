@@ -10,6 +10,7 @@ export const textValue=(key,value)=>{
   if(typeof value==='number'&&(/Rate$|Ratio$/.test(key)||['ratio','spanRatio','coverage'].includes(key)))return (value*100).toFixed(1)+'%';
   return valueNames[value]??(typeof value==='number'&&!Number.isInteger(value)?value.toFixed(2):String(value));
 };
+Object.assign(fieldNames,{adaptiveConcurrency:'自适应并发',concurrency:'探测并发',nextLimit:'计划并发',peak:'实际并发峰值',slowRounds:'连续慢轮次',fastRounds:'连续快轮次',adaptive:'自适应',generation:'设置版本'});
 fieldNames.probeInterface='探测出口网卡';
 Object.assign(valueNames, {
   PROBE_INTERFACE_CHANGED:'探测出口网卡已切换，本轮未计分',

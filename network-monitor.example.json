@@ -1,5 +1,5 @@
 {
-  "probeNetwork": { "interfaceName": "auto", "kernel": "mihomo" },
+  "probeNetwork": { "interfaceName": "auto", "kernel": "concord" },
   "ports": {
     "web": 3012,
     "subscriptions": 3013,

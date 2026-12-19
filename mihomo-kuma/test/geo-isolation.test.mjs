@@ -17,7 +17,7 @@ test('real isolated Mihomo routes only the requested node, with zero automatic t
     const config={mode:'rule','log-level':'silent','allow-lan':false,'bind-address':'127.0.0.1',ipv6:false,tun:{enable:false},dns:{enable:false},
       'geo-auto-update':false,profile:{'store-selected':false,'store-fake-ip':false},'proxy-groups':[],
       proxies:servers.map((s,j)=>({name:'target-'+j,type:'http',server:'127.0.0.1',port:s.address().port})),rules:['MATCH,target-'+i]};
-    const core=await startInstance(config);
+    const core=await startInstance(config,{kernel:'mihomo'});
     try{
       const before=[...counts];await sleep(250);assert.deepEqual(counts,before);
       const socket=await new Promise((resolve,reject)=>{

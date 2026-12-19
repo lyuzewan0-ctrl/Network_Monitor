@@ -32,7 +32,7 @@ function loadConfig(file = CONFIG_FILE, { optional = file === CONFIG_FILE && !pr
     }
   }
   const config = {
-    probeNetwork: { interfaceName: 'auto', kernel: 'mihomo', ...raw.probeNetwork },
+    probeNetwork: { interfaceName: 'auto', kernel: 'concord', ...raw.probeNetwork },
     ports: { web: 3012, subscriptions: 3013, publication: 3014, ...raw.ports },
     installation: { ...raw.installation },
     filters: { excludedSourceIds: [], excludedSourceNames: [], excludedNodeNames: [], ignoredNodeNameFragments: [], ...raw.filters },

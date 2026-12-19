@@ -26,9 +26,9 @@ async function temporary(t) {
 test('fresh installation has generic defaults and rejects invalid or missing explicit configuration', async t => {
   const dir = await temporary(t), file = path.join(dir, 'settings.json');
   const defaults = loadConfig(file, {optional:true});
-  assert.equal(defaults.probeNetwork.kernel, 'mihomo');
-  await fs.writeFile(file, JSON.stringify({probeNetwork:{kernel:'concord'}}));
-  assert.equal(loadConfig(file).probeNetwork.kernel, 'concord');
+  assert.equal(defaults.probeNetwork.kernel, 'concord');
+  await fs.writeFile(file, JSON.stringify({probeNetwork:{kernel:'mihomo'}}));
+  assert.equal(loadConfig(file).probeNetwork.kernel, 'mihomo');
   await fs.unlink(file);
   assert.deepEqual(defaults.ports, {web:3012, subscriptions:3013, publication:3014});
   assert.ok(Object.values(defaults.filters).every(values => values.length === 0));

@@ -7,7 +7,7 @@ import path from 'node:path';
 import {verifiedCore,verifyKernel,CONCORD_BINARY,KERNEL_BINARY,kernelBinary} from '../kernel-policy.mjs';
 import {checkWarnings,concordConfig,checkConcordInventory,concordResponse,prepareConcord} from '../concord.mjs';
 import {startInstance} from '../geo-instance.mjs';
-import {pickGroups,compareGroup,summarize} from '../kernel-compare.mjs';
+import {checkGroup,main} from '../kernel-compare.mjs';
 
 test('Concord needs its own verified binary and version, never accepted as a client or a Mihomo replacement',async()=>{
   const v={version:'v0.1.0',meta:true};
@@ -51,23 +51,30 @@ test('Concord startup file disappears after release and after a failed preflight
   assert.deepEqual(await readdir(home),[]);
 });
 
-test('paired sampling rotates eligible groups, excludes collection errors, records only aggregate evidence and closes both cores',async()=>{
-  const groups=[{kind:'ordinary',names:['one','two'],config:{proxies:[{name:'one'}]}},{kind:'chain',names:[]}];
-  assert.deepEqual(pickGroups(groups,1).map(g=>g.name),['two']);
-  const group=pickGroups(groups,0)[0];
-  let closed=0;
-  const start=async(_,{kernel})=>({version:'fixture',get:async route=>route==='/proxies'?{proxies:{one:{id:kernel}}}:{name:'one',id:kernel},close:async()=>{closed++;}});
-  const measure=async()=>[{privateMiB:8,cpuMs:25},{privateMiB:4,cpuMs:20}];
-  const sample=async(_,n)=>n.id==='mihomo'?{phase:'evidence',code:'HTTP_204_VERIFIED',ping:120}:{phase:'delay',code:'API_HTTP_504'};
-  const row=await compareGroup(group,{}, {start,measure,sample,confirm:async()=>{}});
-  assert.equal(closed,2);
-  assert.ok(!JSON.stringify(row).includes('one'));
-  const bad={...row,concord:{outcome:'collection_error'}};
-  const report=summarize([{rows:[row,bad]}]).ordinary;
-  assert.equal(report.validPairs,1);assert.equal(report.disagreements,1);
-  assert.equal(report.concord.collectionErrors,1);assert.equal(report.concord.meanPrivateMiB,4);
-  await assert.rejects(compareGroup(group,{}, {start,measure,sample,confirm:async()=>{throw Error('route');}}),/route/);
-  assert.equal(closed,4);
-  await assert.rejects(compareGroup(group,{}, {start:async(c,o)=>{if(o.kernel==='concord')throw Error('missing');return start(c,o);}}),/missing/);
-  assert.equal(closed,5);
+test('inventory check rejects the old sampling commands before opening the vault',async()=>{
+  for(const args of [[],['--once'],['--hours','72'],['--check','--once']]){
+    await assert.rejects(main(args),/USE_CHECK_ONLY/);
+  }
+});
+
+test('inventory check uses one core at a time, makes no delay requests and closes even on mismatch',async()=>{
+  const group={kind:'ordinary',config:{proxies:[{name:'private'}]}};
+  const calls=[];
+  let missing=false;
+  const start=async(_,{kernel})=>{
+    calls.push('start '+kernel);
+    return {version:'fixture',get:async route=>{
+      assert.equal(route,'/proxies');
+      return {proxies:missing?{}:{private:{id:kernel}}};
+    },close:async()=>calls.push('close '+kernel)};
+  };
+  const measure=async cores=>{assert.equal(cores.length,1);return [{privateMiB:5}];};
+  const result=await checkGroup(group,{}, {start,measure});
+  assert.deepEqual(calls,['start mihomo','close mihomo','start concord','close concord']);
+  assert.equal(result.concord.count,1);
+  assert.equal(result.mihomo.privateMiB,5);
+  assert.ok(!JSON.stringify(result).includes('"private"'));
+  missing=true;
+  await assert.rejects(checkGroup(group,{},{start,measure}),/INVENTORY_MISMATCH/);
+  assert.equal(calls.at(-1),'close mihomo');
 });

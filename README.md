@@ -15,7 +15,9 @@
 
 准备一台 **Windows x64** 电脑，安装 [Node.js 24 或更高版本](https://nodejs.org/zh-cn/download)。无需启动 Clash 客户端，也无需安装 Uptime Kuma。
 
-**1 · 下载并解压**　分别下载[项目源码](https://github.com/lyuzewan0-ctrl/Network_Monitor/archive/refs/heads/main.zip)和 [Mihomo v1.19.31（Windows x64 v2）](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.31/mihomo-windows-amd64-v2-v1.19.31.zip)。在项目里新建 `mihomo-kuma/runtime/kernel/`，把解压出的 `mihomo-windows-amd64-v2.exe` 放进去，改名为 `verge-mihomo-v1.19.31.exe`。
+**1 · 下载并解压**　解压[项目源码](https://github.com/lyuzewan0-ctrl/Network_Monitor/archive/refs/heads/main.zip)，在项目里新建 `mihomo-kuma/runtime/kernel/`。下载 [Concord v0.1.0+3（Windows x64 独立版）](https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe)，保留原文件名放入该目录。
+
+普通和链式监控默认使用 **Concord**。要使用 Mihomo，可按[内核校验表](AI_GUIDE.md#内核校验表)安装对应版本，在本机配置中设置 `probeNetwork.kernel` 为 `mihomo`。已有安装请先核对[升级说明](mihomo-kuma/DUAL-PUBLICATION.md#已有安装升级)。
 
 **2 · 安装并检查**　在项目根目录（含 `package.json`）打开 PowerShell，运行以下两条命令。
 

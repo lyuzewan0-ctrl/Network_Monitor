@@ -26,12 +26,12 @@ test('Mieru TCP native encrypted transport and TLS query prove the exact target 
  t.after(async()=>{for(const s of sockets)s.destroy();secure.closeAllConnections();await Promise.all([secure,upstream].map(s=>new Promise(r=>s.close(r))));});
  const probe=net.createServer();await new Promise(r=>probe.listen(0,'127.0.0.1',r));const port=probe.address().port;await new Promise(r=>probe.close(r));
  const base={'log-level':'silent',tun:{enable:false},dns:{enable:false},'geo-auto-update':false,profile:{'store-selected':false,'store-fake-ip':false}};
- const server=await startInstance({...base,listeners:[{name:'mieru-fixture',type:'mieru',listen:'127.0.0.1',port,transport:'TCP',users:{fixture:'fixture-password'}}],proxies:[{name:'local',type:'http',server:'127.0.0.1',port:upstream.address().port}],rules:['MATCH,local']});t.after(()=>server.close());
+ const server=await startInstance({...base,listeners:[{name:'mieru-fixture',type:'mieru',listen:'127.0.0.1',port,transport:'TCP',users:{fixture:'fixture-password'}}],proxies:[{name:'local',type:'http',server:'127.0.0.1',port:upstream.address().port}],rules:['MATCH,local']},{kernel:'mihomo'});t.after(()=>server.close());
  const proxy={name:'exact-mieru',type:'mieru',server:'192.0.2.1',port,transport:'TCP',username:'fixture',password:'fixture-password'};
  const built=buildConfig({dns:{enable:true,nameserver:['1.1.1.1'],'default-nameserver':['1.1.1.1']},proxies:[proxy]},proxy,{proxies:{'exact-mieru':{type:'Mieru',id:'fixture'}}},{});
  assert.deepEqual(built.config.proxies,[proxy]);assert.throws(()=>buildConfig({dns:{},proxies:[{...proxy,transport:'UDP'}]},proxy,{proxies:{'exact-mieru':{type:'Mieru'}}},{}),/protocol_unsupported/);
  built.config.proxies[0].server='127.0.0.1';built.config.dns={enable:false};
- const client=await startInstance(built.config);t.after(()=>client.close());
+ const client=await startInstance(built.config,{kernel:'mihomo'});t.after(()=>client.close());
  const live=await client.get('/proxies/exact-mieru'),proof=[];
  const query=createRoutedJSON(client.get,{authorization:client.authorization,onEvidence:p=>proof.push(p)});
  assert.deepEqual(await query({name:'exact-mieru',id:live.id},'https://api.ipinfo.io/lite/me',{Authorization:'Bearer fixture-only'}),{ip:'192.0.2.9',country_code:'JP'});

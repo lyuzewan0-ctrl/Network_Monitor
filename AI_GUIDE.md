@@ -13,8 +13,8 @@
 ## 首次启动普通监控
 
 1. 在项目根目录确认 `node --version` 为 24 或更高。运行 `npm ci --ignore-scripts` 安装公共依赖。默认配置可直接使用。
-2. 下载 [Mihomo Windows AMD64 v2 压缩包](https://github.com/MetaCubeX/mihomo/releases/download/v1.19.31/mihomo-windows-amd64-v2-v1.19.31.zip)，将其中的 `mihomo-windows-amd64-v2.exe` 保存为 `mihomo-kuma/runtime/kernel/verge-mihomo-v1.19.31.exe`。核对[内核校验表](#内核校验表)中的 SHA-256。
-3. 在实际运行账户执行 `npm run doctor -- --require=subscriptions,collectors`。确认 Web 看板、订阅库、普通与链式采集均通过。单用 Mihomo 可以忽略 Concord、系统网络、通知脚本及 PM2 的缺失提示。
+2. 下载 [Concord v0.1.0+3（Windows x64 独立版）](https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe)，保留文件名放入 `mihomo-kuma/runtime/kernel/`。核对[内核校验表](#内核校验表)中的 SHA-256。
+3. 在实际运行账户执行 `npm run doctor -- --require=subscriptions,collectors`。确认 Web 看板、订阅库、普通与链式采集均通过。单用 Concord 可以忽略 Mihomo、系统网络、通知脚本及 PM2 的缺失提示。
 4. 在三个独立终端中，先执行 `npm run subscriptions`，等待订阅库初始化，再分别执行 `npm run ordinary` 与 `npm run web`。三个进程均需持续运行。
 5. 引导用户打开[订阅管理](http://127.0.0.1:3012/subscriptions)，选择「普通 / 前置」来源，填入可直连的 HTTPS 链接，勾选「启用来源」，点击「保存订阅设置」。需要立即拉取时，点击「立即更新此订阅」。
 6. **验收**时确认来源显示「已验证」且节点数大于零。[普通监控](http://127.0.0.1:3012/)应出现节点，随后「有效样本」随轮次增加。只完成环境自检时，应说明尚未验证实际采集。
@@ -38,7 +38,7 @@
 - 按后置分组时，每条完整链路单独入组。两种内核均支持手选、Fallback、URL-Test 和 Load-Balance。Concord 的 Smart 还使用长期评分生成的 `policy-priority`。
 - 页面：`http://127.0.0.1:3012/`；系统网络：`http://127.0.0.1:3012/connectivity`。
 
-普通节点和链式节点使用独立内核探测，默认 Mihomo，可选 Concord。正式结果写入本项目 SQLite。系统网络独立检测，不会给普通节点或链式节点增加额外探测。
+普通节点和链式节点使用独立内核探测，默认 Concord，可选 Mihomo。正式结果写入本项目 SQLite。系统网络独立检测，不会给普通节点或链式节点增加额外探测。
 
 普通监控和链式监控支持 6 小时、24 小时和 1 周三个统计窗口。当前列表加载后，看板会依次预读其他窗口。切换时可先显示最近的统计结果，后台更新期间会标明所显示的窗口和统计时间。首次读取一周历史仍可能需要几秒。页面隐藏或暂停刷新时停止预读。浏览窗口不改变轮换周期，也不会触发额外探测。
 
@@ -72,15 +72,15 @@ npm run doctor
 | --- | --- |
 | `ports.web`、`ports.subscriptions`、`ports.publication` | 三个服务端口，内部请求、Host 检查、链接生成和健康检查共用 |
 | `probeNetwork.interfaceName` | 普通与链式节点的探测出口。默认 `auto`，也可填 Windows 物理网卡名称，例如 `以太网` 或 `WLAN`。修改后重启这两个采集器。 |
-| `probeNetwork.kernel` | 安装默认值，缺省 `mihomo`，也可选 `concord`。页面选择优先，校验失败时报告采集异常。 |
+| `probeNetwork.kernel` | 安装默认值，缺省 `concord`，也可选 `mihomo`。页面选择优先，校验失败时报告采集异常。 |
 | `installation.nodeExecutable` | Node.js 可执行文件，通常自动取当前 Node.js 路径，PowerShell 首次安装从 PATH 查找 |
 | `installation.pm2Module` | PM2 包目录，优先查找本地安装，再查当前账户的全局 npm 目录 |
 | `installation.pm2Home` | PM2 状态目录，默认使用 `PM2_HOME` 或用户目录下的 `.pm2` |
 | `installation.account` | Windows 运行账户，默认当前账户，安装脚本要求由该账户执行 |
 | `installation.userProfile`、`installation.appData`、`installation.localAppData` | 运行账户目录，安装时解析并保存，供开机任务使用 |
 | `installation.clientMihomoExecutable` | Webshare 同步校验使用的客户端内核，默认位于 Program Files 的 Clash Verge 目录 |
-| `installation.probeMihomoExecutable` | 隔离探测内核，默认使用项目 `runtime/kernel/` 中已校验的版本，继续校验固定 SHA-256 |
-| `installation.probeConcordExecutable` | 可选的 Windows x64 独立版 Concord 路径。使用下文指定的构建和固定 SHA-256。 |
+| `installation.probeMihomoExecutable` | 可选的 Mihomo 探测与导出内核路径，使用下表指定的构建 |
+| `installation.probeConcordExecutable` | 默认探测内核 Concord 的 Windows x64 独立程序路径。使用下文指定的构建和固定 SHA-256。 |
 | `filters.excludedSourceIds` | 按客户端配置 UID 排除来源 |
 | `filters.excludedSourceNames` | 来源名称、文件名或路径中的排除片段，忽略大小写 |
 | `filters.excludedNodeNames` | 普通节点的完整名称排除列表 |
@@ -115,26 +115,11 @@ npm run connectivity
 | [Mihomo v1.19.31](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.31) | `verge-mihomo-v1.19.31.exe` | `3a8a2d412e200407f3d5c96aedaa023898463295bc8ea5e0a2637d782a9b1f9d` |
 | [Concord v0.1.0+3](https://github.com/concord-net/concord/releases/tag/v0.1.0%2B3) | `concord-v0.1.0.3-x86_64-pc-windows-msvc.exe` | `6ddccdbb94b4fb5de537ea2f649142a4fca306826711729fd099ef42cbb94d42` |
 
-### 可选的双内核对比
+### 选择探测内核
 
-独立对比命令使用实际监控账户，保持 `probeNetwork.kernel` 缺省即可。一次只能运行一个对比进程。
+普通、链式和下载测速使用所选内核。应用不再运行双内核配对采样，已保存的对比记录可继续查看。仅在需要检查两套内核的节点加载情况时，运行 `node mihomo-kuma/kernel-compare.mjs --check`。它逐个启动和关闭内核，只读检查节点清单，不发送测速请求。
 
-```powershell
-# 核对三个方面，包括节点加载、当前链式配置、进程内存。没有主动测速。
-node mihomo-kuma/kernel-compare.mjs --check
-# 仅运行一轮配对测速
-node mihomo-kuma/kernel-compare.mjs --once
-# 持续验证 1 到 72 小时，每 5 分钟一轮
-node mihomo-kuma/kernel-compare.mjs --hours 72
-```
-
-每轮从最近有效的普通监控名单和在测链式组合各轮选一个，跳过手动排除和配置版本不一致的目标。两种内核使用相同配置快照、物理网卡和 HTTP 204 目标，监听端口和认证独立。每轮最多增加四次测速。网卡切换时丢弃该组结果。每组结束后关闭测试内核。对比进程不加入 PM2，关闭终端或重启可能中断，结束后不会自动迁移。
-
-结果在 `mihomo-kuma/runtime/kernel-comparison/`，按启动时间戳分开存放。每轮追加 `.jsonl`，汇总到 `.jsonl.summary.json`。时间为 Unix 毫秒。只读生产库和加密订阅快照，不写评分、轮换、订阅、通知或系统代理。报告不保存节点名称、地址或凭据。
-
-- 分开看 `ordinary` 和 `chain` 的有效配对数、分歧数、单边成功次数以及采集异常。只有两边均成功的样本才比较平均延迟，异常和缺样不能当成一致。
-- `meanPrivateMiB` 是独立内核进程的私有工作集，`meanCpuMs` 是该进程自启动累计的 CPU 毫秒。均为短时实例采样，不代表长期驻留值或整个应用的资源降幅。缺少性能计数时查看 `resourcePairs`。
-- 决定切换前应检查各类节点的覆盖率、持续分歧、超时分类、链式出口和资源开销。Concord 此版本的 REST 接口不返回原生节点 ID 或前置拨号信息。应用使用实例内标识，检查两端节点是否存在，出口核验仍要求 TLS 和最终出站证据。完整双跳路径在本地双代理测试中验证。
+Concord 此版本的 REST 接口不返回原生节点 ID 或前置拨号信息。应用使用实例内标识，检查两端节点是否存在，出口核验仍要求 TLS 和最终出站证据。完整双跳路径在本地双代理测试中验证。
 
 首次升级需在原 PM2 会话让订阅、Web 和两个采集器加载新代码。此后在“生成链式配置”页选择探测内核并点击“应用探测设置”，普通与链式采集器各自从下一轮生效，沿用历史和轮换队列。选择“跟随安装配置”可撤销页面覆盖。原始订阅校验和下载后备使用探测内核，导出校验使用各自目标内核。系统网络检测仍跟随 Windows 系统代理。
 

@@ -11,7 +11,8 @@ module.exports = { apps: [{
   name: 'mihomo-kuma', cwd: __dirname, script: path.join(__dirname, 'service.mjs'),
   interpreter: installation.nodeExecutable, instances: 1, exec_mode: 'fork',
   autorestart: true, restart_delay: 5000, min_uptime: 10000, max_restarts: 20,
-  kill_timeout: 60000, max_memory_restart: '320M',
+  // Allow the old and replacement city databases to coexist during monthly updates.
+  kill_timeout: 60000, max_memory_restart: '576M',
   out_file: path.join(__dirname, 'logs/out.log'), error_file: path.join(__dirname, 'logs/error.log'),
   merge_logs: true, time: false, env: { NODE_ENV: 'production' },
 }, {
@@ -26,7 +27,7 @@ module.exports = { apps: [{
   name: 'mihomo-chain', cwd: __dirname, script: path.join(__dirname, 'chain-service.mjs'),
   interpreter: installation.nodeExecutable, instances: 1, exec_mode: 'fork',
   autorestart: true, restart_delay: 5000, min_uptime: 10000, max_restarts: 20,
-  kill_timeout: 60000, max_memory_restart: '384M',
+  kill_timeout: 60000, max_memory_restart: '640M',
   out_file: path.join(__dirname, 'logs/chain-out.log'), error_file: path.join(__dirname, 'logs/chain-error.log'),
   merge_logs: true, time: false, env: { NODE_ENV: 'production' },
 }, {name:'mihomo-subscriptions',cwd:__dirname,script:path.join(__dirname,'subscription-service.mjs'),interpreter: installation.nodeExecutable,instances:1,exec_mode:'fork',autorestart:true,restart_delay:5000,kill_timeout:10000,max_memory_restart:'320M',out_file:path.join(__dirname,'logs/subscriptions-out.log'),error_file:path.join(__dirname,'logs/subscriptions-error.log'),merge_logs:true,env:{NODE_ENV:'production'}}] };

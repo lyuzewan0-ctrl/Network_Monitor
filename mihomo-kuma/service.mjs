@@ -11,6 +11,7 @@ import { StabilityStore } from './stability-store.mjs';
 import { Rotation } from './rotation.mjs';
 import { classify, VALID_TYPES } from './stability-store.mjs';
 import {UnifiedCatalog as SourceCatalog} from './unified-catalog.mjs';
+import {GeoDatabase} from './geo-database.mjs';
 import {Geolocation} from './geolocation.mjs';
 import {loadToken} from './geo-transport.mjs';
 import {openMultiSession} from './multi-geo.mjs';
@@ -143,7 +144,7 @@ async function main() {
   let recorder;
   let rotation;
   let heartbeat;
-  let catalog,exitCheck;
+  let catalog,exitCheck,database;
   let lastPrune = Date.now();
   const stopRecorder = () => { if (recorder) { try { recorder.stop(); recorder.close(); } catch {} recorder = null; } };
   try {
@@ -154,7 +155,8 @@ async function main() {
     // Exit hooks are synchronous so SQLite can persist the boundary on normal shutdown.
     process.once('exit', stopRecorder);
     heartbeat = setInterval(() => { try { recorder.touch(); } catch { log({ event: 'storage_error', code: 'SQLITE_WRITE_FAILED' }); process.exit(1); } }, 10000);
-    const geo=new Geolocation(recorder);
+    database=new GeoDatabase(ROOT,{log}).start(()=>recorder.meta('geolocation')?.enabled!==false);
+    const geo=new Geolocation(recorder,database);
     // UnifiedCatalog reads the encrypted library and starts isolated cores.
     // The desktop client's optional named pipe is only for legacy discovery.
     catalog=await new SourceCatalog({root:ROOT,store:recorder}).init();
@@ -204,7 +206,7 @@ async function main() {
       if (process.argv.includes('--once') || stopping) break;
       await sleep(Math.max(0, PERIOD - (performance.now() - started)), undefined, { signal: wake.signal }).catch(() => {});
     } while (!stopping);
-  } finally { await exitCheck; clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
+  } finally { await exitCheck; await database?.close(); clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

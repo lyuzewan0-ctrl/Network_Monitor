@@ -70,10 +70,11 @@ test('background checks run once per round, retry after an hour and never alter 
  assert.deepEqual(f.rotation.state().profiles.p,before);
 });
 
-test('unavailable tokens and configuration changes never roll back entry',async t=>{
+test('token-free ipify attempts and configuration changes never roll back entry',async t=>{
  const f=await fixture(t);
  await f.geo.tick({...f.deps,token:async()=>null});
- assert.equal(admissionChecked(f.nodes[0],geoState(f.store),now),false);
+ assert.deepEqual(f.calls,['n0']);
+ assert.equal(admissionChecked(f.nodes[0],geoState(f.store),now),true);
  f.nodes[0].configVersion='v2';
  f.rotation.sync(f.live,[],now+60000);
  await f.rotation.apply(()=>{},()=>now+60000);

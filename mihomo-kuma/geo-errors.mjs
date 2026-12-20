@@ -1,6 +1,7 @@
 // Only this fixed vocabulary may cross the backend boundary. Never persist
 // provider bodies, command output, exception text, URLs or credentials.
 export const GEO_ERRORS = {
+  geo_unavailable:['response','本地地区库尚未就绪或未收录此 IP，暂时无法确定地区'],
   token_missing:['credentials','后端 Token 未配置或无法解密'],
   node_unavailable:['inventory','当前配置中已无此节点'],
   config_unverified:['configuration','编译配置与运行库存无法对应'],

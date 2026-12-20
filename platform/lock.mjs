@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 
-const services = new Set(['mihomo-kuma','mihomo-chain','nm-compare','network-connectivity']);
+const services = new Set(['mihomo-kuma','mihomo-chain','nm-compare','nm-geo','network-connectivity']);
 
 // Keep the exact legacy identities, including the two different hashes.
 // Old workers must exclude new workers throughout a rolling Windows upgrade.

@@ -22,8 +22,8 @@ try{
    }
   }catch{publicationWarnings.push(target);}
  }
- const configured=tokenConfigured();if(configured&&!await loadToken())throw Error('TOKEN_UNREADABLE');
- await fs.writeFile(path.join(root,'runtime/boot-preflight.json'),JSON.stringify({at:Date.now(),pid:process.pid,vaultsReadable,publicationWarnings,tokenReadable:configured,ok:true}));
+ const tokenReadable=tokenConfigured()&&Boolean(await loadToken().catch(()=>null));
+ await fs.writeFile(path.join(root,'runtime/boot-preflight.json'),JSON.stringify({at:Date.now(),pid:process.pid,vaultsReadable,publicationWarnings,tokenReadable,ok:true}));
 }catch{
  await fs.writeFile(path.join(root,'runtime/boot-preflight.json'),JSON.stringify({at:Date.now(),ok:false,error:'BOOT_CREDENTIALS_UNREADABLE'}));process.exitCode=1;
 }

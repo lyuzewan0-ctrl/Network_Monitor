@@ -11,7 +11,7 @@ function saveClaims(g,claims){
   g.extraClaims=claims.slice(1);
 }
 export const WEEK=7*86400000;
-export const geoState=store=>({...store.meta('geolocation')??{enabled:false,useLookup:false,overrides:{},results:{},cache:{},jobs:[],claim:null},manualExclusions:activeRules(store)});
+export const geoState=store=>({...store.meta('geolocation')??{enabled:true,useLookup:false,overrides:{},results:{},cache:{},jobs:[],claim:null},manualExclusions:activeRules(store)});
 export function regionDetails(node,g,now=Date.now()) {
   const result=g.results[node.key]??{},last=result.valid??null;
   const stale=Boolean(last&&(now-last.queriedAt>=WEEK||now-last.verifiedAt>=WEEK||(node.configVersion&&last.configVersion!==node.configVersion)));
@@ -36,7 +36,29 @@ function selectedKeys(store,keys){
   return {s,p,keys:[...new Set(keys)]};
 }
 export class Geolocation {
-  constructor(store){this.store=store;this.busy=false;}
+  constructor(store,database){this.store=store;this.database=database;this.busy=false;}
+  // Fill in older country-only results without extending proof lifetime or
+  // changing the country used by quota rules. Never promote a failed lookup.
+  enrichExisting(){
+    const version=this.database?.version;
+    if(!version||version===this.version)return;
+    this.store.transaction(()=>{
+      const g=geoState(this.store);
+      if(!g.enabled)return;
+      let changed=false;
+      for(const result of Object.values(g.results)){
+        const v=result.valid;
+        if(!v)continue;
+        const place=this.database.lookup(v.ip);
+        if(place?.region===v.region&&place.source==='DBIP-City-Lite'){
+          Object.assign(v,{subdivision:place.subdivision,city:place.city,edition:place.edition});
+          changed=true;
+        }
+      }
+      if(changed)this.store.meta('geolocation',g);
+      this.version=version;
+    });
+  }
   previewCalibration(input,now=Date.now()){
     if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['keys','token'].includes(k)))throw new Error('INVALID_GEO_SETTINGS');
     const {s,p,keys}=selectedKeys(this.store,input.keys),g=geoState(this.store),next=structuredClone(g),sources=this.store.meta('sources');
@@ -159,6 +181,7 @@ export class Geolocation {
       const key=manual??Object.keys(p.active).find(k=>{
         const node=p.nodes[k],r=g.results[k];
         if(p.active[k].enteredAt==null||!ready(k))return false;
+        if(['token_missing','geo_unavailable'].includes(r?.error)&&this.database?.version&&r.failedEdition!==this.database.version)return true;
         if(r?.error&&r.attemptedVersion===(node.configVersion??node.id))return now>=(r.nextAt??0);
         return !trustedExit(node,g,now);
       });
@@ -189,6 +212,7 @@ export class Geolocation {
     if(this.busy)return;
     this.busy=true;
     try{
+      this.enrichExisting();
       const [task]=this.planChecks(now());
       if(!task)return;
       const job=this.claimCheck(task,now());
@@ -199,13 +223,14 @@ export class Geolocation {
   async runCheck(job,{resolveNode,requestJSON,openSession,token},now){
       let valid=null,error=null,failure=null,observedIP=null,cacheHit=false,session=null,operation='prepare';
       try{
-        const secret=await token();if(!secret)throw new Error('token_missing');
+        const optionalToken=async()=>{try{return await token?.();}catch{return null;}};
+        const secret=this.database?.version?null:await optionalToken();
         const node=await resolveNode(job);if(!node)throw new Error('node_unavailable');
         const enabled=()=>geoState(this.store).enabled;
         if(!enabled())throw new Error('disabled');
         if(openSession)session=await openSession(node,job);
         const query=session?.requestJSON??requestJSON;operation='exit_ip';
-        if(session?.lookupSelf){
+        if(secret&&session?.lookupSelf){
           // The service observes the requesting socket's exit IP and returns
           // its region on that same proved TLS connection. No lookup of an
           // entry address, second connection, redirect or implicit retry.
@@ -213,16 +238,24 @@ export class Geolocation {
           if(!isIP(data?.ip)||!validRegion(data.country_code)||data.country_code==='OTHER')throw new Error('invalid_response');
           observedIP=data.ip;valid={ip:data.ip,region:data.country_code,source:'IPinfo Lite',queriedAt:now(),verifiedAt:now()};
         }else{
-        const ipResult=await query(node,'https://api.ipify.org?format=json',{},enabled);
-        if(!isIP(ipResult?.ip))throw new Error('invalid_response');observedIP=ipResult.ip;
-        const cached=geoState(this.store).cache[observedIP];
-        if(cached&&now()-cached.queriedAt<WEEK){valid={...cached,verifiedAt:now()};cacheHit=true;}
-        else{
+          const ipResult=await query(node,'https://api.ipify.org?format=json',{},enabled);
+          if(!isIP(ipResult?.ip))throw new Error('invalid_response');
+          observedIP=ipResult.ip;
           if(!enabled())throw new Error('disabled');
-          operation='region';const data=await query(node,'https://api.ipinfo.io/lite/'+encodeURIComponent(observedIP),{Authorization:'Bearer '+secret},enabled);
-          if(data?.ip!==observedIP||!validRegion(data.country_code)||data.country_code==='OTHER')throw new Error('invalid_response');
-          valid={ip:observedIP,region:data.country_code,source:'IPinfo Lite',queriedAt:now(),verifiedAt:now()};
-        }
+          operation='region';
+          const place=this.database?.lookup(observedIP);
+          const cached=geoState(this.store).cache[observedIP];
+          if(place){
+            valid={ip:observedIP,...place,queriedAt:now(),verifiedAt:now()};
+          }else if(cached&&now()>=cached.queriedAt&&now()-cached.queriedAt<WEEK){
+            valid={...cached,verifiedAt:now()};cacheHit=true;
+          }else{
+            const fallback=secret??(this.database?.version?await optionalToken():null);
+            if(!fallback)throw new Error('geo_unavailable');
+            const data=await query(node,'https://api.ipinfo.io/lite/'+encodeURIComponent(observedIP),{Authorization:'Bearer '+fallback},enabled);
+            if(data?.ip!==observedIP||!validRegion(data.country_code)||data.country_code==='OTHER')throw new Error('invalid_response');
+            valid={ip:observedIP,region:data.country_code,source:'IPinfo Lite',queriedAt:now(),verifiedAt:now()};
+          }
         }
       }catch(e){failure=safeFailure(e,operation);error=failure.code;}
       finally{await session?.close().catch(()=>{});}
@@ -238,7 +271,7 @@ export class Geolocation {
         const completed=operation!=='prepare'&&(!failure||['connect','tls','request','response','route'].includes(failure.stage));
         const completedAttempt=completed?{nodeKey:job.key,sourceId:job.sourceId,configVersion:job.configVersion,
           startedAt:job.at,finishedAt,error}:r.completedAttempt;
-        g.results[job.key]={...r,error,failure,cacheHit,...(observedIP?{observedIP}:{}),...(valid?{valid}:{}),
+        g.results[job.key]={...r,error,failure,cacheHit,failedEdition:error?this.database?.version??null:null,...(observedIP?{observedIP}:{}),...(valid?{valid}:{}),
           ...(completedAttempt?{completedAttempt}:{}),...(error?{nextAt:finishedAt+3600000}:{}),finishedAt};
         if(valid&&!cacheHit){const {evidence,...cached}=valid;g.cache[valid.ip]=cached;}
         const attempt=g.campaign?.attempts[job.key]?.find(a=>a.id===job.id);

@@ -13,6 +13,10 @@
 
 在[普通监控](http://127.0.0.1:3012/)和[链式监控](http://127.0.0.1:3012/chain)中可比较风险分、延迟、下载均速及波动。**监控池定时自动测速默认开启**，每 15 分钟最多测 3 项，每项最多 4 MiB，共享滚动 24 小时预算 1,152 MiB。在「监控设置 → 下载测速」可关闭或调整。点击名称查看出口 IP、速度趋势和晚高峰表现。[历史记录](http://127.0.0.1:3012/history)保留执行结果和旧版本数据。详见[任务设置与测速说明](mihomo-kuma/QUALITY.md)。
 
+新安装默认开启出口核验。普通节点和链式组合通过已核对的目标路径向 [ipify](https://www.ipify.org/) 查询出口 IP，再使用本地 DB-IP 免费数据库显示国家或地区、州省和城市，无需注册或配置 Token。数据不全时仅显示可用层级，地点为估计值。普通核验开关在「监控设置 → 地区与出口核验」，升级保留已保存的开关。
+
+[IP Geolocation by DB-IP](https://db-ip.com/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [数据说明](THIRD_PARTY_NOTICES.md)
+
 ## 快速开始
 
 准备一台 **Windows x64** 电脑，安装 [Node.js 24 或更高版本](https://nodejs.org/zh-cn/download)。无需启动 Clash 客户端，也无需安装 Uptime Kuma。

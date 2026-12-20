@@ -67,13 +67,13 @@ test('a newly entered batch rechecks reused combination paths after entry while 
  await pool(f,tr).runRound();assert.equal(tr.calls.verify,4);assert.equal(tr.calls.region,1);assert.equal(f.campaign.report().round.regionCacheHits,2);
 });
 
-test('invalid response, missing token and invalid path never produce trusted geography',async t=>{
+test('invalid response, unavailable local and remote providers and invalid path never produce trusted geography',async t=>{
  const f=fixture(t),target=f.campaign.batch().targets[0],exit=insertExit(f,target);
  await assert.rejects(()=>f.regions.lookup({...target,backKey:null},exit,()=>{throw Error('NO_QUERY');}),/ADMITTED_PATH/);
  await assert.rejects(()=>f.regions.lookup(target,{...exit,verified:false},()=>{throw Error('NO_QUERY');}),/ADMITTED_PATH/);
  const bad=await f.regions.lookup(target,exit,async()=>({ip:'192.0.2.99',country_code:'HK'}));assert.equal(bad.lookup.error,'invalid_response');
  const missing=new ChainRegions(f.store,{clock:f.clock,token:async()=>null});
- const absent=await missing.lookup(target,{...exit,ip:'192.0.2.2'},()=>{throw Error('NO_QUERY');});assert.equal(absent.lookup.error,'token_missing');assert.equal(absent.networkRequests,0);
+ const absent=await missing.lookup(target,{...exit,ip:'192.0.2.2'},()=>{throw Error('NO_QUERY');});assert.equal(absent.lookup.error,'geo_unavailable');assert.equal(absent.networkRequests,0);
 });
 
 test('region transport uses the admitted combination listener and routes IPinfo authorization through the proven TLS path',async()=>{
@@ -82,4 +82,18 @@ test('region transport uses the admitted combination listener and routes IPinfo 
  await tr.queryRegion({key:'link',backKey:'back'},'2001:db8::1','fixture-secret');
  assert.equal(call.node.name,'l-link');assert.equal(call.config['mixed-port'],12345);assert.equal(call.url,'https://api.ipinfo.io/lite/2001%3Adb8%3A%3A1');assert.equal(call.headers.Authorization,'Bearer fixture-secret');
  await assert.rejects(()=>tr.queryRegion({key:'link'},'192.0.2.1','fixture-secret'),/TARGET_INVALID/);
+});
+
+test('local city results bind to each proved combination, with no credential access or external region queries',async t=>{
+ const f=fixture(t),tr=transport(f);
+ let tokens=0;
+ const database={version:'city-2026-12',lookup:()=>({region:'US',subdivision:'Washington',city:'Seattle',source:'DBIP-City-Lite'})};
+ f.regions=new ChainRegions(f.store,{clock:f.clock,token:async()=>{tokens++;return null;},database});
+ const round=await pool(f,tr).runRound();
+ assert.equal(round.regionQueries,0);assert.equal(tokens,0);
+ assert.equal(tr.calls.verify,2);assert.equal(round.regionCacheHits,1);
+ const report=f.campaign.report(),target=report.batch.targets[0],exit=report.exits.find(e=>e.key===target.key);
+ assert.equal(exit.city,'Seattle');assert.equal(exit.subdivision,'Washington');
+ assert.equal(chainRegionReport(target,{...exit,ip:'192.0.2.42'},f.clock(),21600000).city,null);
+ assert.equal(chainRegionReport(target,exit,f.clock()+21600001,21600000).subdivision,null);
 });

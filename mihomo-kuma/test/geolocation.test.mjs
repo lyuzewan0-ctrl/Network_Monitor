@@ -23,7 +23,7 @@ async function fixture(t,file=':memory:'){
 }
 test('disabled makes zero requests; enabling first admission runs once independently, caches by exit IP, never touches statistics',async t=>{
   const f=await fixture(t);f.deps.token=async()=>{f.tokens=(f.tokens??0)+1;return 'test-only-secret';};
-  await f.geo.tick(f.deps);assert.equal(f.calls.length,0);assert.equal(f.tokens,undefined);
+  f.geo.configure({enabled:false});await f.geo.tick(f.deps);assert.equal(f.calls.length,0);assert.equal(f.tokens,undefined);
   f.geo.configure({enabled:true});await f.geo.tick(f.deps);await f.geo.tick(f.deps);await f.geo.tick(f.deps);
   assert.equal(f.calls.length,3);assert.equal(f.calls.filter(c=>c.url.includes('ipinfo')).length,1);
   assert.equal(geoState(f.store).results.b.cacheHit,true);assert.equal(geoState(f.store).cache['8.8.8.8'].region,'US');
@@ -73,11 +73,11 @@ test('manual jobs and IP cache survive restart; interrupted claims back off and 
   f.advance(61000);await f.geo.tick(f.deps);assert.equal(geoState(f.store).results.a.error,'interrupted');assert.ok(geoState(f.store).results.a.valid);
   f.geo.request(['a'],f.now());f.geo.configure({enabled:false});assert.deepEqual(geoState(f.store).jobs,[]);assert.throws(()=>f.geo.request(['a']),/GEO_DISABLED/);
 });
-test('missing token and malformed response stay unverified, redact provider errors and never retry at probe frequency',async t=>{
+test('unavailable database without optional token and malformed response stay unverified, redact provider errors and never retry at probe frequency',async t=>{
   const f=await fixture(t);f.geo.configure({enabled:true});f.deps.token=async()=>null;await f.geo.tick(f.deps);
-  assert.equal(geoState(f.store).results.a.error,'token_missing');assert.equal(f.calls.length,0);
+  assert.equal(geoState(f.store).results.a.error,'geo_unavailable');assert.equal(f.calls.length,1);assert.match(f.calls[0].url,/ipify/);
   f.deps.token=async()=>'secret';f.deps.requestJSON=async()=>{throw new Error('secret response body');};await f.geo.tick(f.deps);
-  assert.equal(geoState(f.store).results.b.error,'query_failed');assert.ok(!JSON.stringify(geoState(f.store)).includes('secret'));await f.geo.tick(f.deps);assert.equal(f.calls.length,0);
+  assert.equal(geoState(f.store).results.b.error,'query_failed');assert.ok(!JSON.stringify(geoState(f.store)).includes('secret'));await f.geo.tick(f.deps);assert.equal(f.calls.length,1);
 });
 test('connection proof requires exact socket and final outbound, not entry server IP, dialer or selected group',()=>{
   const node={name:'target'};const metadata={sourcePort:'51234',sourceIP:'127.0.0.1',host:'api.ipinfo.io',destinationPort:'443',network:'tcp'};
@@ -105,6 +105,7 @@ test('Web GET only exposes persisted lookup in all ranking sections and candidat
   const base=`http://127.0.0.1:${server.address().port}`;const post=(route,body,headers={})=>fetch(base+route,{method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1',...headers},body:JSON.stringify(body)});
   assert.equal((await post('/api/geolocation/settings',{token:'secret'})).status,400);
   assert.equal((await post('/api/geolocation/settings',{enabled:true},{Origin:'https://example.com'})).status,403);
+  assert.equal((await post('/api/geolocation/settings',{enabled:false})).status,200);
   assert.equal((await post('/api/geolocation/verify',{keys:['a']})).status,400);
   assert.equal((await post('/api/geolocation/settings',{enabled:true})).status,200);
   assert.equal((await post('/api/geolocation/verify',{keys:['a']})).status,200);
@@ -113,4 +114,43 @@ test('Web GET only exposes persisted lookup in all ranking sections and candidat
     for(const n of data.active??[...data.ranked,...data.insufficient,...data.unstable])assert.ok(n.lookup);
   }
   assert.equal(f.calls.length,0);assert.deepEqual(geoState(f.store).jobs,['a']);assert.equal(f.store.db.prepare('SELECT count(*) n FROM records').get().n,0);
+});
+
+test('new installs prove the ipify exit without credentials, use local city and keep quotas country-only',async t=>{
+  const f=await fixture(t);
+  assert.equal(geoState(f.store).enabled,true);
+  f.geo.database={version:'city-2026-12',lookup:ip=>{
+    assert.equal(ip,'8.8.8.8');
+    return {region:'US',subdivision:'California',city:'Mountain View',source:'DBIP-City-Lite',edition:'2026-12'};
+  }};
+  let credentials=0;
+  f.deps.token=async()=>{credentials++;return 'unused';};
+  f.deps.openSession=async()=>({lookupSelf:true,requestJSON:f.deps.requestJSON,close:async()=>{}});
+  await f.geo.tick(f.deps);
+  assert.deepEqual(f.calls,[{key:'a',url:'https://api.ipify.org?format=json',headers:{}}]);
+  assert.equal(credentials,0);
+  const g=geoState(f.store),node=f.nodes[0];
+  assert.equal(regionDetails(node,g,f.now()).effectiveRegion,'HK');
+  g.useLookup=true;
+  const result=regionDetails(node,g,f.now());
+  assert.equal(result.lookup.city,'Mountain View');
+  assert.equal(result.effectiveRegion,'US');
+  assert.equal(result.lookup.verified,true);
+});
+
+test('existing country proofs gain city labels only on a country match and retain the original timestamps',async t=>{
+  const f=await fixture(t);
+  await f.geo.tick(f.deps);
+  const original=geoState(f.store).results.a.valid;
+  const database={version:'city-2026-11',lookup:()=>({region:'CA',city:'Montreal',source:'DBIP-City-Lite'})};
+  const geo=new Geolocation(f.store,database);
+  geo.enrichExisting();
+  assert.deepEqual(geoState(f.store).results.a.valid,original);
+  database.version='city-2026-12';
+  database.lookup=()=>({region:'US',city:'Mountain View',source:'DBIP-City-Lite',edition:'2026-12'});
+  f.advance(60000);geo.enrichExisting();
+  const enriched=geoState(f.store).results.a.valid;
+  assert.equal(enriched.city,'Mountain View');
+  assert.equal(enriched.queriedAt,original.queriedAt);
+  assert.equal(enriched.verifiedAt,original.verifiedAt);
 });

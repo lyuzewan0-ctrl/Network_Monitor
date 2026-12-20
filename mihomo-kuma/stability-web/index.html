@@ -26,7 +26,7 @@
     </details>
     <details><summary>出口 IP 地区核验 · 可选</summary>
       <p class="method">默认关闭。启用后入池再核验，每轮最多 1 个节点，有效缓存复用 7 天，独立于稳定性检测；页面刷新不触发查询。候选仅展示上次结果与历史时间。API 地区仅作地理归属参考，不是节点质量结论。</p>
-      <p class="method">使用按需启动的独立 Mihomo 指定目标节点，并核对实际连接链。主 TUN 开启、配置变化或不兼容时明确标记未核实。独立实例不测速、不刷新订阅；Token 仅在后端安全使用。</p>
+      <p class="method">使用按需启动的独立 Mihomo 指定目标节点，并核对实际连接链。主 TUN 开启、配置变化或不兼容时明确标记未核实。独立实例不测速、不刷新订阅；默认使用 ipify 和本地 DB-IP 地区库，无需 Token。</p>
       <form id="geo-settings" class="toolbar"><label class="check"><input id="geo-enabled" type="checkbox">启用核验</label><label class="check"><input id="geo-use-lookup" type="checkbox">约束优先使用有效查询地区（未核实或过期回退标注）</label><button type="submit">保存核验设置</button><span id="geo-status" class="method"></span></form>
       <div class="toolbar" aria-label="核验及覆盖节点筛选">
         <label>任意名称关键词<input id="geo-search" type="search" placeholder="例如 pro、直连、01；多个词用空格分隔"></label>
@@ -44,7 +44,7 @@
       <h3>统一手动指定地区</h3>
       <div class="toolbar"><label>统一目标地区代码<input id="geo-override" placeholder="例如 JP / OTHER" maxlength="5"></label><button id="geo-preview-set">预览统一手动指定地区</button><button id="geo-preview-clear">预览取消覆盖 / 校准</button></div>
       <div id="geo-impact" hidden><h3>逐节点地区变更预览</h3><p id="geo-impact-note" class="method"></p><div id="geo-impact-regions" class="table-wrap"></div><div id="geo-impact-nodes" class="table-wrap"></div><div class="toolbar"><button id="geo-apply">应用此批次</button><button id="geo-verify-pending" hidden>批量核验待核验节点</button></div></div>
-      <p id="geo-message" class="method" role="status">正在加载节点列表…</p><p class="method">地区数据来源：<a href="https://ipinfo.io" target="_blank" rel="noreferrer">IPinfo Lite</a>。无结果、过期或身份 / 配置版本不匹配时跳过；失败保留历史。</p>
+      <p id="geo-message" class="method" role="status">正在加载节点列表…</p><p class="method">地区数据来源：<a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a>（<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>），可选 <a href="https://ipinfo.io" target="_blank" rel="noreferrer">IPinfo Lite</a>。无结果、过期或身份 / 配置版本不匹配时跳过；失败保留历史。</p>
     </details>
     <div class="rotation-preview"><div><h3>预计轮出</h3><ol id="rotation-out"></ol></div><div><h3>预计轮入 · FIFO</h3><ol id="rotation-in"></ol></div></div>
     <p id="rotation-explanation" class="method"></p>

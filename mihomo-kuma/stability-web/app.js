@@ -210,7 +210,7 @@ function renderRegions(report){
     (r.blocked?'轮前达上限：禁止换入':'按剩余额度 FIFO 补入')+(r.lastOpportunity?' · 最近机会序号 '+r.lastOpportunity:' · 尚未分配探索机会')]));
   $('region-exclusions').textContent='持久化排除（保留历史）：'+report.excludedNames.join('；')+'。OTHER 仍可正常参与。';
   if(!geoDirty){$('geo-enabled').checked=report.geolocation.enabled;$('geo-use-lookup').checked=report.geolocation.useLookup;}
-  $('geo-status').textContent=`${report.geolocation.enabled?'核验已启用':'核验已关闭'} · ${report.geolocation.tokenConfigured?'后端 Token 已配置':'后端 Token 未配置'} · 排队 ${report.geolocation.queued}`;
+  $('geo-status').textContent=`${report.geolocation.enabled?'核验已启用':'核验已关闭'} · ${report.geolocation.tokenConfigured?'本地定位 · IPinfo 备用':'本地定位 · 无需 Token'} · 排队 ${report.geolocation.queued}`;
   renderGeoPicker(report);
 }
 async function control(url,input,target){

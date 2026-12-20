@@ -22,7 +22,7 @@ export function quotaRows(regions){return regions.map(n=>({地区:n.region,上�
 export function protectionRows(r){const duration={'6h':21600000,'24h':86400000,'1week':604800000}[r.period]??0;return r.active.filter(n=>n.reason).map(n=>({节点:n.name,保护原因:textValue('reason',n.reason),到期或解除条件:n.reason==='pinned'?'手动取消固定':n.reason==='observation'?time(Math.max(n.observeUntil??0,(n.enteredAt??0)+duration)):n.reason==='recovery'?`恢复后有效样本 ${n.freshSamples??0}/30；达标后解除`:'证据达标后解除，无固定到期时间'}));}
 export function exchangeRows(r,side){return (r.preview[side]??[]).map(n=>{const node=[...r.active,...r.queue].find(v=>v.key===n.key)??n;return {节点:n.name??node.name,核验出口地区:ordinaryRegion(node),出口IP:ordinaryExitIP(node),名额归属地区:regionLabel(r.preview.kind==='vacancy'?node.labeledRegion:node.effectiveRegion),归属依据:r.preview.kind==='vacancy'?'名称标注地区':textValue('regionBasis',node.regionBasis),原因:textValue('decision',n.decision??(side==='incoming'?'fifo':'global_eviction')),...(n.forecast?{等待条件:n.waitingReason}:{}),...(n.preparation?{自动核验:preparationText(n)}:{}),普通节点核验:admissionText(node),核验时间:time(node.lookup?.verifiedAt),...(node.lookup?.error?{最近失败:textValue('error',node.lookup.error)}:{}),预计时间:r.preview.kind==='vacancy'?'下个采集轮次':r.enabled?`${time(r.nextDue)} 起，条件满足后的自然轮次`:'轮换已暂停'};});}
 
-Object.assign(valueNames,{"token_missing":"后端 Token 未配置或无法解密","node_unavailable":"当前配置中已无此节点","config_unverified":"编译配置与运行库存无法对应","config_changed":"核验期间配置或节点身份发生变化","provider_unverified":"订阅本地缓存缺失、过期或存在不支持的覆盖","chain_unsupported":"链式依赖循环、缺失或动态策略无法确定","protocol_unsupported":"协议或附加功能尚未完成独立通道验证","dns_unsupported":"DNS 策略无法在独立实例中安全复现","tun_interference":"主 TUN 已开启，无法保证独立出站路径","core_binary":"监控专用内核缺失或校验失败","core_version":"Mihomo 版本尚未验证","instance_start":"独立实例启动或配置校验失败","instance_timeout":"独立实例启动超时","route_unverified":"实际连接链无法证明目标节点为最终出口","proxy_connect":"目标代理连接建立失败","tls_failed":"查询连接 TLS 握手或证书校验失败","request_timeout":"查询连接超时","http_unauthorized":"查询服务拒绝凭据（HTTP 401/403）","http_rate_limited":"查询服务限流（HTTP 429）","http_error":"查询服务返回非成功状态","response_too_large":"查询响应超过允许大小","invalid_response":"查询响应格式或 IP / 地区无效","query_failed":"查询未完成","interrupted":"上次核验中断，保留历史并延后自动重试","disabled":"核验已关闭"});
+Object.assign(valueNames,{"geo_unavailable":"本地地区库尚未就绪或未收录此 IP","token_missing":"后端 Token 未配置或无法解密","node_unavailable":"当前配置中已无此节点","config_unverified":"编译配置与运行库存无法对应","config_changed":"核验期间配置或节点身份发生变化","provider_unverified":"订阅本地缓存缺失、过期或存在不支持的覆盖","chain_unsupported":"链式依赖循环、缺失或动态策略无法确定","protocol_unsupported":"协议或附加功能尚未完成独立通道验证","dns_unsupported":"DNS 策略无法在独立实例中安全复现","tun_interference":"主 TUN 已开启，无法保证独立出站路径","core_binary":"监控专用内核缺失或校验失败","core_version":"Mihomo 版本尚未验证","instance_start":"独立实例启动或配置校验失败","instance_timeout":"独立实例启动超时","route_unverified":"实际连接链无法证明目标节点为最终出口","proxy_connect":"目标代理连接建立失败","tls_failed":"查询连接 TLS 握手或证书校验失败","request_timeout":"查询连接超时","http_unauthorized":"查询服务拒绝凭据（HTTP 401/403）","http_rate_limited":"查询服务限流（HTTP 429）","http_error":"查询服务返回非成功状态","response_too_large":"查询响应超过允许大小","invalid_response":"查询响应格式或 IP / 地区无效","query_failed":"查询未完成","interrupted":"上次核验中断，保留历史并延后自动重试","disabled":"核验已关闭"});
 
 Object.assign(fieldNames,{before:'变更前',after:'变更后',regionRules:'地区规则',enabled:'启用',period:'轮换周期',window:'评价窗口',mode:'名额模式',slots:'探索名额',useLookup:'优先使用有效查询地区',pin:'固定监控设置',pinned:'固定监控',rows:'节点明细',note:'说明',action:'处理方式',earlyRotation:'提前轮换',thresholds:'提前轮出门槛',minimum:'最低要求',allowance:'剩余名额',minFailures:'最少失败数',dailyLimit:'每日限额',nextDue:'轮换最早时间',lastRoundAt:'最近自然轮次',lastAppliedAt:'最近轮换完成',recoveryAfter:'恢复证据起点',overdue:'已到期',resetSchedule:'重置轮换计划',inherited:'继承观察',freshSamplesRequired:'恢复后所需样本',retained:'保留成员'});
 Object.assign(valueNames,{healthy:'正常',unavailable:'暂不可用',geo_calibration:'核验地区校准',geo_settings:'核验设置变更',limit:'仅限制数量',explore:'限量并探索',no_change:'地区未变化',no_result:'没有有效核验结果',config_mismatch:'配置版本不匹配',identity_mismatch:'节点身份不匹配',expired:'核验已过期',unverified:'尚未可信核验',skip:'跳过',apply:'应用','6h':'6 小时','24h':'24 小时','1week':'1 周',COLLECTOR_STOPPED:'采集服务已停止',NO_RECENT_COMPLETE_ROUND:'暂无新鲜完整自然轮次',NO_ELIGIBLE_NODES:'暂无可采集节点',COLLECTION_ERRORS:'存在采集异常'});
@@ -68,11 +68,15 @@ export function regionLabel(code){
  if(!/^[A-Z]{2}$/.test(code))return '—';
  const name=({HK:'香港',MO:'澳门',TW:'台湾'})[code]??regionNames.of(code);return `${name}（${code}）`;
 }
+export function placeLabel(place){
+ const names=[...new Set([place.subdivision,place.city].filter(Boolean))];
+ return [regionLabel(place.region),...names].join(' · ');
+}
 export function ordinaryRegion(n){
- const l=n.lookup??{};return l.region?regionLabel(l.region)+(n.admissionVerified?'':' · 历史结果，当前无效'):l.error?'核验失败，地区未知':'待核验';
+ const l=n.lookup??{};return l.region?placeLabel(l)+(n.admissionVerified?'':' · 历史结果，当前无效'):l.error?'核验失败，地区未知':'待核验';
 }
 export function ordinaryExitIP(n){return n.lookup?.ip?n.lookup.ip+(n.admissionVerified?'':' · 历史结果，当前无效'):'—';}
-export function finalRegion(exit){return exit?.current&&exit.region?regionLabel(exit.region):'待核验';}
+export function finalRegion(exit){return exit?.current&&exit.region?placeLabel(exit):'待核验';}
 export function finalRegionStatus(exit){
  if(!exit?.current)return '等待有效组合路径核验';
  return ({verified:'地区已核验',cached:'复用有效 IP 地区缓存',pending:'待自然轮次补齐地区',failed:'地区查询失败',expired:'地区缓存过期，待更新',not_applicable:'前置直测，不查询最终地区',waiting_path:'等待有效组合路径核验'})[exit.regionStatus]??'待自然轮次补齐地区';
@@ -90,10 +94,11 @@ export function backRegionSummary(paths){
  const valid=paths.filter(p=>backRegionPathState(p.exit)==='有效');
  const regions=[...new Set(valid.map(p=>p.exit.region))].sort();
  const pending=[...new Set(paths.filter(p=>backRegionPathState(p.exit)!=='有效').map(p=>backRegionPathState(p.exit)))];
- const label=regions.length>1?'多地区 · '+regions.join(' / '):regions.length?regionLabel(regions[0]):pending.join(' / ')||'待核验';
+ const places=[...new Set(valid.map(p=>placeLabel(p.exit)))].sort();
+ const label=regions.length>1?'多地区 · '+regions.join(' / '):places.length?places.join(' / '):pending.join(' / ')||'待核验';
  return {label:label+(valid.length&&valid.length<paths.length?` · ${valid.length}/${paths.length} 已核验`:''),verified:valid.length,total:paths.length,regions,pending};
 }
-Object.assign(fieldNames,{regionLookup:'最终出口地区查询',regionStatus:'地区核验状态',regionQueriedAt:'地区查询时间',regionRetryAt:'地区重试时间',regionError:'地区查询异常',regionHistory:'历史地区（当前无效）',regionChecks:'地区处理数',regionQueries:'地区查询请求数',regionCacheHits:'地区缓存复用数',regionErrors:'地区查询失败数',cacheHit:'复用地区缓存',checkedAt:'绑定路径时间',retryAt:'重试不早于'});
+Object.assign(fieldNames,{subdivision:'州 / 省',city:'城市',edition:'地区库版本',localVersion:'本地数据库',regionLookup:'最终出口地区查询',regionStatus:'地区核验状态',regionQueriedAt:'地区查询时间',regionRetryAt:'地区重试时间',regionError:'地区查询异常',regionHistory:'历史地区（当前无效）',regionChecks:'地区处理数',regionQueries:'地区查询请求数',regionCacheHits:'地区缓存复用数',regionErrors:'地区查询失败数',cacheHit:'复用地区缓存',checkedAt:'绑定路径时间',retryAt:'重试不早于'});
 Object.assign(valueNames,{cached:'复用有效缓存',not_applicable:'不适用',waiting_path:'等待路径核验'});
 Object.assign(fieldNames,{adjustedRisk:'搭档校正风险',adjustedExcluded:'受搭档影响次数',adjustedPartners:'校正后有样本的搭档',commonRounds:'自身共性异常轮次',commonFailures:'自身共性失败次数',sustained:'持续共性异常',partnerPolicy:'搭档校正规则',quorum:'异常搭档比例门槛',controlRate:'其他路径成功比例门槛',minPeers:'最少搭档数',minRounds:'最低轮次',minRoundShare:'最低异常轮次占比',minFailureShare:'最低共性失败占比',rotation:'轮换方案'});
 // Column choices only affect the table. CSV always uses the complete schema.
@@ -107,12 +112,12 @@ export function defaultColumns(view,scope,mode='weighted'){
  if(view==='ordinary'){
   if(scope==='queue')return ['name','position','admission','source','exitRegion','verification'];
   const rate=mode==='timeout'?'timeoutRate':'failureRate';
-  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank'];
+  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank','exitRegion'];
  }
  if(view==='chain')return ({
   fronts:['name','adjustedRisk','rank','plan','p95','medianSpeed','verifiedPaths','samples'],
   backs:['name','adjustedRisk','rank','plan','exitRegion','p95','medianSpeed','verifiedPaths','samples'],
-  combinations:['name','currentState','riskScore','failureRate','p95','speed','speedCV','rank','exitStatus','samples'],
+  combinations:['name','currentState','riskScore','failureRate','p95','speed','speedCV','rank','exitRegion','exitStatus','samples'],
   plan:['name','axis','plan','decision','notBefore'],
   fifo:['name','position','status','plan']
  })[scope];

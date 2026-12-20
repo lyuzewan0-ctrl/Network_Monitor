@@ -12,16 +12,20 @@ export function chainRegionReport(target,exit,now,freshMs){
  const bound=g?.nodeKey===target.key&&g?.configVersion===target.configVersion&&g?.ip===exit?.ip;
  const valid=pathValid&&chainRegionValid(target,exit,now);
  const regionStatus=!target.backKey?'not_applicable':!pathValid?'waiting_path':!g||!bound?'pending':g.error?'failed':!valid?'expired':g.cacheHit?'cached':'verified';
- return {region:valid?g.region:null,regionStatus,regionQueriedAt:bound?g.queriedAt:null,regionRetryAt:bound&&g.error?g.retryAt:null,
+ return {region:valid?g.region:null,subdivision:valid?g.subdivision??null:null,city:valid?g.city??null:null,regionStatus,regionQueriedAt:bound?g.queriedAt:null,regionRetryAt:bound&&g.error?g.retryAt:null,
   regionError:bound?g.error??null:null,regionHistory:!valid&&g?.region?{ip:g.ip,region:g.region,queriedAt:g.queriedAt}:null};
 }
 // Geography is cached by observed IP only. Every combination must still have
 // its own versioned path proof; no ordinary-node geography enters this cache.
 export class ChainRegions{
- constructor(store,{clock=Date.now,token=loadToken}={}){Object.assign(this,{store,clock,token});this.pending=new Map();this.secret=null;}
+ constructor(store,{clock=Date.now,token=loadToken,database}={}){Object.assign(this,{store,clock,token,database});this.pending=new Map();this.secret=null;}
  needsLookup(target,exit){
-  if(!target.backKey||!exit?.verified||!isIP(exit.ip)||chainRegionValid(target,exit,this.clock()))return false;
+  if(!target.backKey||!exit?.verified||!isIP(exit.ip))return false;
   const g=exit.regionLookup;
+  if(chainRegionValid(target,exit,this.clock())){
+   return Boolean(this.database?.version&&g.localVersion!==this.database.version&&this.database.lookup(exit.ip));
+  }
+  if(g?.error&&this.database?.lookup(exit.ip))return true;
   return !g||g.nodeKey!==target.key||g.configVersion!==target.configVersion||g.ip!==exit.ip||this.clock()>=(g.retryAt??0);
  }
  async secretValue(){
@@ -31,15 +35,17 @@ export class ChainRegions{
  async lookup(target,exit,request){
   if(!target.backKey||!exit?.verified||exit.key!==target.key||exit.version!==target.configVersion||!isIP(exit.ip))throw Error('CHAIN_REGION_REQUIRES_ADMITTED_PATH');
   const ip=exit.ip,now=this.clock(),cache=this.store.meta('chainRegionCache')??{},cached=cache[ip];let data,networkRequests=0,cacheHit=false;
-  if(cached&&now>=cached.queriedAt&&now-cached.queriedAt<REGION_TTL&&!cached.error&&validCountry(cached.region)){data=cached;cacheHit=true;}
-  else if(cached?.error&&now<cached.retryAt){data=cached;cacheHit=true;}
+  const place=this.database?.lookup(ip);
+  if(cached&&(!place||cached.localVersion===this.database.version)&&now>=cached.queriedAt&&now-cached.queriedAt<REGION_TTL&&!cached.error&&validCountry(cached.region)){data=cached;cacheHit=true;}
+  else if(!place&&cached?.error&&now<cached.retryAt){data=cached;cacheHit=true;}
   else{
    let promise=this.pending.get(ip);
    if(!promise){
     promise=(async()=>{
      let result;
-     try{
-      const secret=await this.secretValue();if(!secret)throw Error('token_missing');
+     if(place)result={ip,...place,localVersion:this.database.version,queriedAt:now,error:null};
+     else try{
+      const secret=await this.secretValue();if(!secret)throw Error('geo_unavailable');
       networkRequests++;
       const value=await request(target,ip,secret);
       if(value?.ip!==ip||!validCountry(value.country_code))throw Error('invalid_response');

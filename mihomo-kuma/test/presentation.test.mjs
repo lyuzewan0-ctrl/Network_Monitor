@@ -149,3 +149,14 @@ test('back geography distinguishes waiting, failed and expired evidence and neve
  assert.equal(backRegionSummary(cases.map(([exit])=>({exit}))).label,'待核验 / 已过期（路径） / 路径核验失败 / 地区查询失败 / 已过期（地区）');
  assert.equal(backRegionSummary([]).label,'待核验');
 });
+
+test('subdivision and city are optional, deduplicated and never inferred from another path',()=>{
+ const exit={current:true,verified:true,regionStatus:'verified',region:'US',subdivision:'Washington',city:'Seattle'};
+ assert.equal(finalRegion(exit),'美国（US） · Washington · Seattle');
+ assert.equal(ordinaryRegion({lookup:exit,admissionVerified:true}),finalRegion(exit));
+ assert.equal(finalRegion({...exit,subdivision:'Seattle'}),'美国（US） · Seattle');
+ const paths=[{exit},{exit:{...exit,city:'Tacoma'}},{exit:{...exit,current:false,city:'Spokane'}}];
+ const summary=backRegionSummary(paths);
+ assert.match(summary.label,/Seattle.*Tacoma/);assert.doesNotMatch(summary.label,/Spokane/);
+ assert.deepEqual(summary.regions,['US']);
+});

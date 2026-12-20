@@ -74,7 +74,7 @@ export async function diagnose(adapter = platform) {
       try { return db.prepare('SELECT 1 AS ok').get().ok === 1; } finally { db.close(); }
     }),
     check('dependencies', async () => {
-      await Promise.all([import('yaml'),import('https-proxy-agent')]);
+      await Promise.all([import('yaml'),import('https-proxy-agent'),import('mmdb-lib')]);
       return true;
     }, 'install_root_dependencies'),
     check('proxyDependencies', () => import('./proxy-sync/http-check.mjs'), 'install_proxy_dependencies'),

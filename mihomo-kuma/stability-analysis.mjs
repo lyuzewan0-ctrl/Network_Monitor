@@ -149,7 +149,12 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
         return {...score,
           ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null};
       });
-    return { now, window, mode, region, strict, scoreVersion: SCORE_VERSION,
+    const lastRotationAt=rotation?.currentProfile&&store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rotation_log'").get()
+      ?store.db.prepare(`SELECT coalesce(json_extract(data,'$.appliedAt'),at) AS applied
+        FROM rotation_log WHERE kind='rotation' AND status='applied'
+        AND json_extract(data,'$.profile')=? AND json_array_length(data,'$.incoming')>0
+        ORDER BY rowid DESC LIMIT 1`).get(rotation.currentProfile)?.applied??null:null;
+    return { now, window, mode, region, strict, scoreVersion: SCORE_VERSION,lastRotationAt,
       rankingPolicy: {...RANKING_POLICY,minObservedMs:duration*RANKING_POLICY.minSpanRatio},
       historyStart: store.meta('historyStart'), producer, collection:collectionHealth(store,now),
       retentionDays: 15, historyPolicy: '仅使用直接留存的真实检测；旧 Kuma 心跳缺少检测身份与原始检测时间，未计入。',

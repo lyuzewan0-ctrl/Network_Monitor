@@ -53,6 +53,10 @@
 </div></details><p id="pinStatus" role="status" aria-live="polite"></p><div id="overrides"></div>
 <details id="memberPicker"><summary>逐个选择或排除成员</summary><label>查找成员<input id="memberSearch" type="search" placeholder="名称、来源"></label><div id="members" class="scroll"></div></details></details>
 <details id="advanced"><summary>高级设置 <small id="advancedSummary"></small></summary>
+<div id="admissionOptions" hidden>
+ <label class="check"><input id="allowNewAdmissions" type="checkbox">允许新入监节点参与优选</label>
+ <p id="admissionHint"></p>
+</div>
 <div class="controls" id="ordinaryOptions" hidden>
  <label class="check"><input id="globalGroup" type="checkbox">生成全局优选组</label>
  <label class="check"><input id="regionGroups" type="checkbox">生成地区优选组</label>

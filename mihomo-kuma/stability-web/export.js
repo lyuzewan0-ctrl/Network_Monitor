@@ -1,7 +1,7 @@
 import {initializeAppearance} from './presentation.mjs';
 initializeAppearance();
 const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
-const fields=['independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
+const fields=['allowNewAdmissions','independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
 let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
 const errors={
  EXPORT_PUBLICATION_FAILED:'发布保存失败，订阅继续提供上次成功版本，请稍后重试。',
@@ -175,12 +175,12 @@ function renderEditor(p,updated=false){
   const [frontKey,backKey]=id.split('::');rows.push({frontKey,backKey,id,unmonitored:true});
  }
  hint.textContent=grouped?({all:'预览或自动发布时，按每个在监后置分别选前置。',pinned:'每次读取监控中固定的后置和固定组合所在组。取消固定后，下次更新移除。',custom:'仅优选勾选的后置。'}[s.groupScope]+
-  ' 只使用有正式成绩的在监组合。'+(s.groupScope!=='custom'?' 勾选调整会切换为自定义。':'')+(hard.size?' 手动固定的成员额外保留，可在下方解除。':'')):'展开后置勾选具体组合，名单不会随监控池轮换。';
+  ' 只使用有正式成绩的在监组合。'+(p.monitoredPaths?.some(n=>n.awaitingRotation)&&!$('allowNewAdmissions').checked?' 待轮换的组合暂不优选。':'')+(s.groupScope!=='custom'?' 勾选调整会切换为自定义。':'')+(hard.size?' 手动固定的成员额外保留，可在下方解除。':'')):'展开后置勾选具体组合，名单不会随监控池轮换。';
  if(!grouped&&!updated)count.textContent='已指定 '+fixed.size+' 条组合';
  editor.replaceChildren();
  if(!keys.size){editor.append(E('p','暂时没有在监组合。请在链式监控中添加后置。'));return;}
  const header=E('div');header.className='recipe-row recipe-head';
- for(const name of (grouped?['导出','后置节点','在监 / 达标','导出上限','优选依据','切换策略','入选']:['后置节点','在监','已指定']))header.append(E('span',name));
+ for(const name of (grouped?['导出','后置节点','在监 / 可选','导出上限','优选依据','切换策略','入选']:['后置节点','在监','已指定']))header.append(E('span',name));
  if(!grouped)header.className+=' exact';
  editor.append(header);
  for(const key of keys){
@@ -229,17 +229,18 @@ function renderEditor(p,updated=false){
     showPolicy();changed();
    };
    by.disabled=policy.disabled=!check.checked;
-   line.append(check,title,E('span',(info?.count??0)+' / '+(info?.ranked??0)),step,by,policy,E('b',updated?group.filter(n=>selected.has(n.id)).length:'—'));
+   line.append(check,title,E('span',(info?.count??0)+' / '+group.filter(n=>(n.qualified??n.eligible)&&(!n.awaitingRotation||$('allowNewAdmissions').checked)).length),step,by,policy,E('b',updated?group.filter(n=>selected.has(n.id)).length:'—'));
    if(rule)body.append(button('恢复默认数量和排序',()=>{delete s.pathRules[key];changed();}));
   }else line.append(title,E('span',info?.count??0),E('b',group.filter(n=>fixed.has(n.id)).length));
   if(!group.length)body.append(E('p','暂无在监路径'));
   else table(body,['前置节点','状态','风险分','P95','失败率','操作'],group.sort((a,b)=>Number(selected.has(b.id))-Number(selected.has(a.id))).map(n=>{
-   const state=updated&&selected.has(n.id)?'入选':n.unmonitored?'未在监':!n.eligible?'观察中':'达标';
+   const waiting=n.awaitingRotation&&grouped&&!$('allowNewAdmissions').checked;
+   const state=updated&&selected.has(n.id)?(n.awaitingRotation?'入选 · 新入监':'入选'):n.unmonitored?'未在监':waiting?'待轮换':!(n.qualified??n.eligible)?'观察中':'达标';
    const actions=E('div');actions.className='recipe-actions';
    if(grouped){
     const pinned=s.pinPairs.includes(n.id),excluded=s.excludePairs.includes(n.id);
     const pin=button(pinned?'取消固定':'固定',()=>pathAction(n,pinned?'auto':'pin'));
-    pin.disabled=!pinned&&(!included(key)||!n.eligible);
+    pin.disabled=!pinned&&(!included(key)||!(n.qualified??n.eligible));
     actions.append(pin,button(excluded?'取消排除':'排除',()=>pathAction(n,excluded?'auto':'exclude')));
    }else{
     const use=E('input');use.type='checkbox';use.checked=fixed.has(n.id);
@@ -254,6 +255,8 @@ function renderEditor(p,updated=false){
 
 function showPolicy(){
  const mode=$('routingMode').value, policy=draft.policy;
+ $('admissionOptions').hidden=typeof draft.allowNewAdmissions!=='boolean'||draft.mode==='fixed'||!ordinary&&mode!=='per-back';
+ $('admissionHint').textContent=(ordinary?'默认只优选上次常规轮换前已在监的节点。':'各后置单独计算，默认只优选本组上次常规轮换前已在监的组合。')+'首次轮换前按原成绩规则筛选。开启后仍须符合原有条件。';
  $('routingNote').textContent={
   'fixed-paths':'每个“前置 → 出口”保持预览中的具体拨号关系，切换路径需要手动选取。',
   'free':'先选前置，再选出口。切换前置会影响所有出口的新连接。仅当交叉组合全部入选时可用。',

@@ -11,7 +11,7 @@ const html=await read('export.html'),script=await read('export.js');
 
 // Exercise the page's event handlers and real manager without a browser profile,
 // OS clipboard, listener, disk vault or a connection to a running service.
-async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false}={}){
+async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false,recent=false}={}){
  const ids=new Map(),calls=[],listeners={},links=[],labels=[];
  class Element{
   constructor(){this.options=[];this.children=[];this.value='';this.textContent='';this.disabled=false;}
@@ -49,6 +49,10 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
  else {
   evidence.chain.ranking.targets[0].rankingEligible=true;
   evidence.chain.settings.preferences={enabled:true,groups:[{key:'b1',pinned:true,locked:[]}]};
+ }
+ if(recent){
+  if(ordinary){evidence.lastRotationAt=now;evidence.ordinary[0].enteredAt=now;}
+  else evidence.chain.batch.targets[0].awaitingRotation=true;
  }
  if(missingPins)await manager.draft({settings:{...manager.current(),pinFronts:['f1','missing-front'],pinBacks:['missing-back']}});
  const state=()=>{
@@ -290,4 +294,26 @@ test('ordinary editor scopes target changes, node checkboxes, limits and optiona
  $('target').value='concord';await $('target').onchange();
  assert.equal(links.at(-1),'/chain-export?target=concord&kind=ordinary');
  assert.ok(calls.every(c=>c.url.startsWith('/api/subscriptions/ordinary/')));
+});
+
+test('recent admission opt-in follows the selection mode and saves only on the current draft',async()=>{
+ for(const ordinary of [true,false]){
+  const {$,manager}=await openPage('mihomo',{ordinary,fresh:true,recent:true});
+  const option=$('allowNewAdmissions');
+  assert.equal($('admissionOptions').hidden,false);
+  assert.equal(option.checked,false);
+  assert.equal($('generate').disabled,true);
+  option.checked=true;option.oninput();
+  await $('preview').onclick();
+  assert.equal(manager.current().allowNewAdmissions,true);
+  assert.equal($('generate').disabled,false);
+  $('choosePairs').onclick();
+  assert.equal($('admissionOptions').hidden,true);
+  $('chooseFree').onclick();
+  assert.equal($('admissionOptions').hidden,!ordinary);
+  $('chooseGrouped').onclick();
+  assert.equal($('admissionOptions').hidden,false);
+  assert.equal(option.checked,true);
+  assert.equal(manager.publishedLast,null);
+ }
 });

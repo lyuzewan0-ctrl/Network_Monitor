@@ -149,7 +149,7 @@ main summary:hover { color:var(--accent-hover); }
  .recipe-row.recipe-head:not(.exact) { display:none; }
  .recipe-row:not(.exact) .recipe-name { grid-column:2 / 4; }
  .recipe-row:not(.exact) > span { grid-column:2; font-size:12px; }
- .recipe-row:not(.exact) > span::before { content:'在监 / 达标 '; }
+ .recipe-row:not(.exact) > span::before { content:'在监 / 可选 '; }
  .recipe-row:not(.exact) > select:first-of-type { grid-column:2; }
  .recipe-row:not(.exact) > b { grid-column:2; font-size:12px; }
  .recipe-row:not(.exact) > b::before { content:'入选 '; }

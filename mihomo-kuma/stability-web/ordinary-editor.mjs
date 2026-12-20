@@ -68,7 +68,7 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
   const query=$('ordinarySearch').value.trim().toLowerCase();
   const rowClass='recipe-row'+(regional?'':' exact');
   const header=E('div');header.className=rowClass+' recipe-head';
-  for(const text of regional?['导出','地区','在监 / 达标','导出上限','优选依据','地区组策略','入选']:['地区',manual?'可选':'在监',manual?'已指定':'入选'])header.append(E('span',text));
+  for(const text of regional?['导出','地区','在监 / 可选','导出上限','优选依据','地区组策略','入选']:['地区',manual?'可选':'在监',manual?'已指定':'入选'])header.append(E('span',text));
   root.append(header);
   let shown=0;
   for(const code of [...groups.keys()].sort()){
@@ -85,7 +85,8 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
     const ordered=rows.sort((a,b)=>top(a)-top(b)||(a.riskScore??Infinity)-(b.riskScore??Infinity));
     table(body,['节点 / 来源','状态','风险分','P95','失败率','下载 Mbps',manual?'指定':'操作'],ordered.map(n=>{
      const name=E('span',n.name);name.append(E('small',n.source));
-     const state=!n.available?'不可用':excluded.has(n.id)?'已排除':updated&&selected.has(n.id)?'入选':!n.active?'未在监':n.eligible?'达标':'观察中';
+     const waiting=!manual&&n.awaitingRotation&&!$('allowNewAdmissions').checked;
+     const state=!n.available?'不可用':excluded.has(n.id)?'已排除':updated&&selected.has(n.id)?(n.awaitingRotation?'入选 · 新入监':'入选'):!n.active?'未在监':waiting?'待轮换':(n.qualified??n.eligible)?'达标':'观察中';
      const actions=E('div');actions.className='recipe-actions';
      if(manual){
       const check=E('input');check.type='checkbox';check.checked=wanted.has(n.id);
@@ -137,7 +138,7 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
      if(policy.value)s.policy.overrides[code]=policy.value;else delete s.policy.overrides[code];
      showPolicy();changed();
     };
-    line.append(check,title,E('span',active+' / '+all.filter(n=>n.eligible).length),step,select,policy,E('b',count));
+    line.append(check,title,E('span',active+' / '+all.filter(n=>(n.qualified??n.eligible)&&(!n.awaitingRotation||$('allowNewAdmissions').checked)).length),step,select,policy,E('b',count));
     if(rule.limit!==undefined){
      const reset=button('↺',()=>update({limit:undefined}));
      reset.title='恢复默认名额';reset.setAttribute('aria-label',label+' 恢复默认名额');

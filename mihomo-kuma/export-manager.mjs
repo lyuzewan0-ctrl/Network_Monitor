@@ -33,20 +33,21 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
  // Avoid sending thousands of per-minute timelines over worker IPC.
  const ordinary=['ranked','unstable','insufficient','paused'].flatMap(k=>report[k]??[]).map(
   n=>{
-   const {key,sourceId,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+   const {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     effectiveRegion,p95,failureRate}=n;
-   return {key,sourceId,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+   return {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     effectiveRegion,p95,failureRate};
   });
  if(onlyOrdinary){
+  const lastRotationAt=report.lastRotationAt;
   try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
-  catch{return {ordinary,exclusions,healthy:report.collection.ok,speedError:true};}
-  return {ordinary,exclusions,healthy:report.collection.ok};
+  catch{return {ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
+  return {ordinary,exclusions,lastRotationAt,healthy:report.collection.ok};
  }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.
  const chainNow=asOf??Date.now();
- const chain=chainReport({window,now:chainNow,exclusionFile:file},path.join(root,'runtime','chain.sqlite'));
+ const chain=chainReport({window,exportAdmissions:true,now:chainNow,exclusionFile:file},path.join(root,'runtime','chain.sqlite'));
  const round=chain?.round,age=chainNow-round?.completedAt;
  const healthy=report.collection.ok&&(!chain?.batch?.targets.length||chain.state==='running'&&!chain.sourceError&&
   round?.batchId===chain.batch.id&&round.purpose!=='recheck'&&!round.error&&!round.collectionErrors&&age>=0&&age<=Math.max(90000,round.periodMs*1.5));
@@ -177,8 +178,10 @@ export class ExportManager{
    const frontKey=front.key,f=chainFrontIdentity(front),version=digest([f.version,back.configVersion]);
    const current=t.configVersion===version&&t.key===digest(['chain-link-v1',f.source,f.key,back.sourceId,back.key]);
    const stats=ranks.get(t.key),r=current&&stats?.configVersion===version?stats:null;
-   const eligible=available.has(frontKey)&&available.has(back.key)&&pathEvidence(r,version,current,s.policy).policySource==='chain';
-   return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,
+   const qualified=available.has(frontKey)&&available.has(back.key)&&pathEvidence(r,version,current,s.policy).policySource==='chain';
+   const awaitingRotation=!!t.awaitingRotation;
+   const eligible=qualified&&(!awaitingRotation||s.allowNewAdmissions||s.routingMode!=='per-back');
+   return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
   return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,

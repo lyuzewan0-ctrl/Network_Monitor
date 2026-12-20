@@ -5,7 +5,7 @@ import {poolTrimPlans} from './export-pool-trim.mjs';
 import {RANKING_POLICY} from './stability-analysis.mjs';
 import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
 import {DEFAULT_POLICY,normalizePolicy,pathEvidence,comparePolicy} from './path-policy.mjs';
-export const DEFAULT_EXPORT={guided:false,groupScope:'all',selectedBacks:[],independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
+export const DEFAULT_EXPORT={allowNewAdmissions:false,guided:false,groupScope:'all',selectedBacks:[],independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
 export const pairId=(f,b)=>f+'::'+b;
 export function settings(value={}){
  const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
@@ -17,7 +17,7 @@ export function settings(value={}){
   if(s.independent)s.scope='pool';
  }
  if(!['pool','pool-first','manual'].includes(s.scope)||!['follow','fixed'].includes(s.mode)||!['fixed-paths','free','per-back'].includes(s.routingMode)||!['6h','24h','1week'].includes(s.window)||!['chain','reject'].includes(s.regionFallback))bad();
- if(['independent','diverse','confirmChanges'].some(k=>typeof s[k]!=='boolean')||
+ if(['allowNewAdmissions','independent','diverse','confirmChanges'].some(k=>typeof s[k]!=='boolean')||
     !Number.isInteger(s.perBackLimit)||s.perBackLimit<1||s.perBackLimit>100||
     !s.pathRules||typeof s.pathRules!=='object'||Array.isArray(s.pathRules)||Object.keys(s.pathRules).length>2000)bad();
  for(const [key,rule] of Object.entries(s.pathRules)){
@@ -74,6 +74,8 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  if(reviewedIds){s.mode='fixed';s.fixedPairs=reviewedIds;}
  const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
  const independent=perBack&&s.independent;
+ const waiting=new Set(targets.filter(t=>t.awaitingRotation).map(t=>t.key));
+ let held=0;
  const currentTargets=new Map(targets.map(t=>[t.key,t.configVersion]));
  const measuredFronts=new Set(targets.map(t=>t.frontKey));
  const freshMs=chain.settings?.exitEveryMs??21600000;
@@ -122,7 +124,16 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     if(fixed||pinnedPairs.has(id))errors.push('独立优选需要当前组合正式成绩：'+f.name+' → '+b.name);
     continue;
    }
-   candidates.push({...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   // reviewedIds locks a preview during validation. It is not an explicit
+   // user selection. Pinning an exit alone must not exempt all its paths.
+   const awaitingRotation=current&&waiting.has(key);
+   const explicit=recipe.mode==='fixed'||pinnedPairs.has(id)||pinnedFronts.has(f.key);
+   if(perBack&&awaitingRotation&&!s.allowNewAdmissions&&!explicit){
+    held++;
+    if(fixed)errors.push('组合已重新入监，请重新预览：'+f.name+' → '+b.name);
+    continue;
+   }
+   candidates.push({awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
@@ -146,6 +157,9 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  const {chosen,fs,bs}=allocation;
  const trimmed=applied.cuts.map(cut=>({...cut,name:members.find(n=>n.key===cut.key)?.name??cut.key}));
  excluded.poolTrim=candidates.length-eligible.length;
+ if(held)warnings.push('已跳过 '+held+' 条本组上轮起新入监的组合，等待各后置下次常规轮换。');
+ if(chosen.some(n=>n.awaitingRotation&&(recipe.mode==='fixed'||pinnedPairs.has(n.id)||pinnedFronts.has(n.frontKey))))
+  warnings.push('手动固定或指定的组合中有新入监路径，尚未经历本组下一次常规轮换。');
  if(!chosen.length)errors.push('没有可生成的链式组合');
  if(perBack){
   let single=0,pending=0;

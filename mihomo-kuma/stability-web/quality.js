@@ -132,7 +132,6 @@ export function initQuality(callbacks){
   $('quality-status').before(shortcut);
   $('days').onchange=()=>{ui.close();syncQuality(true);};
   for(const id of filterIds)$(id).oninput=ui.render;
-  $('reset-quality').onclick=()=>{resetFilters();ui.render();};
   $('quality-runs').onclick=()=>ui.history();
   $('stop').onclick=()=>current&&act('cancel',{run:current.id});
   setInterval(()=>{if(current)void syncQuality();},4000);
@@ -151,7 +150,7 @@ export function qualityControls(view,scope){
   const direct=directScope(view,scope);
   const summary=view==='chain'&&['fronts','backs'].includes(scope);
   const history=view==='history'&&['runs','archive'].includes(scope);
-  $('quality-filter').hidden=!['ordinary','chain'].includes(view)||view==='chain'&&!direct&&!summary&&$('back-filter').hidden&&$('chain-rank-label').hidden;
+  $('quality-filter').hidden=(!['ordinary','chain'].includes(view)&&scope!=='archive')||view==='chain'&&!direct&&!summary&&$('back-filter').hidden&&$('chain-rank-label').hidden;
   $('quality-fields').hidden=!direct;
   $('quality-strip').hidden=!history;
   $('quality-runs').hidden=!['ordinary','chain'].includes(view);
@@ -279,6 +278,10 @@ function settingsForm(){
   </details><div class="actions sticky"><button type="button" id="back">监控设置</button><button class="primary">保存设置</button></div></form>`,'settings');
   $('back').onclick=ui.settings;
   const form=$('form'),fields=form.elements;
+  form.addEventListener('invalid',event=>{
+    const section=event.target.closest('details');
+    if(section)section.open=true;
+  },true);
   const estimate=()=>{
     const enabled=fields.poolEnabled.checked;
     fields.poolMinutes.disabled=fields.poolPerRun.disabled=!enabled;

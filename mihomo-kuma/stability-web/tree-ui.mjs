@@ -152,12 +152,11 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
 
  const fragment=document.createDocumentFragment();
  root.classList.toggle('view-only',!editing);
- $('focus-settings').textContent=editing?'完成编辑':'管理分组';
+ $('focus-settings').textContent=editing?'名额与分组设置':'管理分组';
  if(editing){
   const bar=el('div',null,'tree-changes');
   bar.append(el('span','正在编辑分组 · '+assigned(groups)+' / '+budget+' 条'),
-   button('名额与分组设置',manage),
-   button('取消编辑',()=>{draft=null;editing=false;rebuild();}));
+   button('取消编辑',()=>{if(!writing){draft=null;editing=false;rebuild();}}));
   fragment.append(bar);
  }
  const exploration=r.tree.exploration;
@@ -316,7 +315,8 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
   drop.disabled=!editable||!!g.count&&(g.locked.length>0||groups.length<=1||g.pinned);
   row.append(titleBox,stat('在监',paths.length+' / '+g.count),stat('在线',online,online===paths.length&&online?'tree-good':''),stat('核验',verified),step,pin,drop);
   if(!editing){
-   const status=g.pinned?'已固定':g.locked.length?'含固定组合':paths.length<g.count?'补位中':online<paths.length?'部分离线':'正常';
+   const status=!names.has(k)?'来源失效':paths.length<g.count?'补位中':!online?'无在线路径':
+    online<paths.length?'部分未在线':g.pinned?'已固定':g.locked.length?'含固定组合':'正常';
    row.append(stat('状态',status,online<paths.length?'tree-wait':''));
   }
   group.append(row);fragment.append(group);
@@ -371,7 +371,7 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
  root.querySelectorAll('.tree-paths').forEach((n,i)=>{n.scrollLeft=scroll[i]??0;});
  return ()=>{
   if(writing)return;
-  if(editing&&draft){review();return;}
-  editing=!editing;rebuild();
+  if(editing)return manage();
+  editing=true;rebuild();
  };
 }

@@ -268,3 +268,56 @@ aside h3 { margin: 20px 0 8px; }
 
 .explore-stats { flex-basis:100%; padding-left:7px; line-height:1.55; }
 .explore-option { justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border); }
+
+/* Shared tools and compact monitor controls. */
+#app-menu { position:relative; font-size:13px; }
+#app-menu > summary { color:var(--accent); list-style:none; padding:9px 12px; letter-spacing:2px; border-radius:6px; }
+#app-menu > summary:hover, #app-menu[open] > summary { background:var(--accent-soft); }
+#app-menu .menu-panel { z-index:12; padding:14px; }
+#app-menu .menu-panel > * { display:flex; padding:9px 3px; justify-content:space-between; }
+#app-menu .menu-panel details { display:block; color:var(--muted); }
+#app-menu a { text-decoration:none; }
+#app-menu details p { margin-bottom:0; }
+#app-menu:has([aria-current]) summary { background:var(--accent-soft); }
+.monitor-toolbar #refresh { font-size:19px; padding:0 10px; }
+#quality-filter .menu-panel { width:280px; }
+#quality-filter #ordinary-command { display:block; }
+#quality-filter summary { color:var(--accent); }
+#filter-tags { display:contents; }
+#filter-tags button { background:var(--accent-soft); border:0; color:#0f548c; }
+#grid td .badge + .badge, #grid td .name-button + .badge, #grid td button + button { margin-left:7px; }
+#grid td:has(.name-button) .name-button { vertical-align:middle; }
+#grid td:has(.name-button + .badge) .name-button { max-width:calc(100% - 102px); }
+#grid td:has(.name-button + .badge) { min-width:230px; }
+#score-label { padding:6px 4px 12px; border-bottom:1px solid var(--border); }
+aside .more-info > summary { padding:10px 0; font-weight:500; }
+aside .more-info > summary:hover { color:var(--accent-hover); }
+.connectivity:not(.show-codes) table :is(th,td):nth-child(3) { display:none; }
+.connectivity .panel-heading h2 { margin:0; }
+.connectivity .command details { margin-left:auto; color:var(--accent); }
+.connectivity .command details label { margin-top:8px; }
+.connectivity aside select { max-width:min(70vw,500px); }
+.connectivity aside label { margin-top:16px; }
+#tree-board.view-only .tree-main > :is(.tree-step,.tree-pin,.tree-link),
+#tree-board.view-only .tree-paths tr > :last-child { display:none; }
+#tree-board.view-only .tree-paths table { min-width:700px; }
+#tree-board.view-only .tree-paths td:nth-last-child(2) { padding-right:16px; }
+@media(min-width:861px){
+ #tree-board.view-only .tree-main { grid-template-columns:minmax(200px,1fr) 130px 110px 110px 150px; }
+}
+@media(max-width:860px){
+ #tree-board.view-only .tree-main > :last-child { grid-column:1/-1; text-align:left; padding-left:7px; }
+}
+@media(max-width:600px){
+ #app-menu { grid-column:2; grid-row:1; }
+ .monitor-toolbar input[type=search] { width:100%; }
+ .monitor-toolbar > label:first-child { flex:1 1 100%; }
+ .monitor-toolbar .toolbar-actions { width:100%; gap:4px; }
+ .monitor-toolbar .toolbar-actions summary { padding-inline:4px; }
+ #grid td:has(.name-button + .badge) { min-width:135px; }
+ #grid td:has(.name-button + .badge) .name-button { max-width:calc(42vw - 56px); }
+ #grid td .name-button + .badge { display:block; width:fit-content; margin:3px 0 0; }
+}
+@media(min-width:601px) and (max-width:950px) {
+ .monitor-toolbar .menu-panel { position:fixed; inset:auto 16px 16px; width:auto !important; }
+}

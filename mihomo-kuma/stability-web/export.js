@@ -59,7 +59,14 @@ async function loadState(){
  return state;
 }
 const fail=e=>{$('error').textContent=e.message;$('actionError').textContent=e.message;};
-function invalidate(){$("previewBody").hidden=true;$("pinStatus").textContent="";$('actionStatus').textContent='选择已修改，请保存草稿并重新预览。';$('actionError').textContent='';$('download').hidden=true;dirty=true;revision++;previewData=null;$('generate').disabled=true;$('status').textContent='修改尚未生成，正在保存草稿…';}
+function invalidate(){
+ // Keep per-exit +/- controls available for multiple changes in one edit.
+ if(!$('previewBody').contains?.(document.activeElement))$('previewBody').hidden=true;
+ $('pinStatus').textContent='';
+ $('actionStatus').textContent='设置已修改，旧预览已失效。请重新预览后发布。';
+ $('actionError').textContent='';$('download').hidden=true;dirty=true;revision++;
+ previewData=null;$('generate').disabled=true;$('status').textContent='正在保存草稿…';
+}
 const policyTypes={
  select:['手动选择','逐个指定组内使用的前置路径。'],
  fallback:['Fallback · 故障切换','按预览顺序选择可用路径。首选前置失效时，自动尝试同组的下一条路径。'],
@@ -143,7 +150,7 @@ function save(){
   // Keep override callbacks bound to their original object, retain only valid
   // policy values for fields that later become hidden.
   if(value.policy)for(const key of policyKeys)draft.policy[key]=value.policy[key];
-  dirty=false;$('status').textContent='草稿已保存。上次成功生成记录未改变。';
+  dirty=false;$('status').textContent='草稿已保存，尚未发布。';
   $('error').textContent='';$('actionError').textContent='';
  });
  return queue;
@@ -152,14 +159,15 @@ function summarize(){
  const count=Object.keys(labels).filter(k=>$('inherit-'+k).checked).length;
  const template=!!$('templateId').value;
  $('templateOptions').hidden=!template;
- const inherited=count===7?'全部继承':'已自定义 '+count+'/7';
+ const total=Object.keys(labels).length;
+ const inherited=count===total?'全部继承':'已自定义 '+count+'/'+total;
  $('inheritSummary').textContent=inherited;
  $('limitsSummary').textContent=[$('mode').value==='fixed'?'固定名单':'自动更新',
    '前置 '+$('frontLimit').value+' · 后置 '+$('backLimit').value+' · 组合 '+$('pairLimit').value,
    $('verifiedOnly').checked?'仅限已核验':''].filter(Boolean).join(' · ');
  const pins=Object.keys(overrideNames).reduce((n,k)=>n+(k==='fixedPairs'&&draft.mode!=='fixed'?0:draft[k].length),0);
  $('pinSummary').textContent=pins?pins+' 项':'未设置';
- $('advancedSummary').textContent=[template&&inherited,template&&$('allowExternal').checked&&'允许外部依赖',
+ $('advancedSummary').textContent=[template&&'模板'+inherited,template&&$('allowExternal').checked&&'允许外部依赖',
    $('routingMode').value==='per-back'&&$('independent').checked&&'独立优选',
    $('allowLan').checked&&'局域网访问',$('tun').checked&&'TUN',$('controller').value&&'控制接口'].filter(Boolean).join(' · ');
 }
@@ -323,6 +331,7 @@ function renderPreview(p){const root=$('previewBody');root.replaceChildren();con
  const names=E('details');names.append(E('summary','导出节点名称与拨号关系 · '+p.naming.length));table(names,['用途','导出名称','来源','通过此前置／策略组拨号'],p.naming.map(n=>[n.kind,n.name,n.source,n.dialer]));info.append(names);
  const excluded=E('details');excluded.append(E('summary','数量缺口与排除原因'),E('p',`数量缺口：前置 ${p.shortfall.fronts}、后置 ${p.shortfall.backs}、组合 ${p.shortfall.pairs}。排除组合：失效／停用 ${p.excluded.disabled}，手动排除 ${p.excluded.manual}，范围外 ${p.excluded.scope}，缺有效核验 ${p.excluded.verification}，缺组合成绩 ${p.excluded.evidence??0}，监控池裁剪 ${p.excluded.poolTrim??0}。`));info.append(excluded);
  if(p.settings.routingMode==='per-back')renderPolicies(fold(root,'按后置查看策略与路径'),p);
+ else renderPolicyOverrides();
  const summary=E('details');summary.append(E('summary','模板继承摘要'));table(summary,['处理','字段／策略组','说明'],p.notes.map(n=>[n.status,n.field,n.detail]));if(p.template)info.append(summary);
  const diff=fold(root,'配置变化');
  diff.append(E('p',p.lastAt?'相较上次 '+new Date(p.lastAt).toLocaleString('zh-CN')+'：配置'+(p.changes.configuration?'有变化':'无变化'):'首次生成，尚无上次成功记录。'));for(const [k,name]of [['added','新增组合'],['removed','移除组合'],['changed','连接配置变化'],['fields','配置字段变化']])list(diff,name,p.changes[k]);
@@ -364,6 +373,12 @@ async function preview({saveDraft=true}={}){
 }
 for(const [key,label]of Object.entries(labels)){const l=E('label');l.className='check';const input=E('input');input.type='checkbox';input.id='inherit-'+key;l.append(input,document.createTextNode(label));$('inherit').append(l);}
 $('importTemplate').onclick=()=>$('templateFile').click();
+$('scope').onchange=()=>{
+ if($('scope').value==='manual'){
+  $('pins').open=true;
+  $('members').closest('details').open=true;
+ }
+};
 $('resetInherit').onclick=()=>{
  for(const key of Object.keys(labels))$('inherit-'+key).checked=true;
  changed();

@@ -107,7 +107,7 @@ export function defaultColumns(view,scope,mode='weighted'){
  if(view==='ordinary'){
   if(scope==='queue')return ['name','position','admission','source','exitRegion','verification'];
   const rate=mode==='timeout'?'timeoutRate':'failureRate';
-  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank','samples'];
+  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank'];
  }
  if(view==='chain')return ({
   fronts:['name','adjustedRisk','rank','plan','p95','medianSpeed','verifiedPaths','samples'],
@@ -116,7 +116,7 @@ export function defaultColumns(view,scope,mode='weighted'){
   plan:['name','axis','plan','decision','notBefore'],
   fifo:['name','position','status','plan']
  })[scope];
- if(view==='subscriptions')return ['name','kind','enabled','count','status','lastSuccessAt','nextAt'];
+ if(view==='subscriptions')return ['name','kind','enabled','count','status','lastSuccessAt'];
  if(view==='history'&&scope==='batches')return ['name','phase','ended_at'];
  if(view==='history'&&scope==='events')return ['name','at','reason'];
 }
@@ -171,6 +171,13 @@ export function initializeAppearance() {
   function bind() {
     const picker = document.getElementById('ui-density');
     if (!picker) return;
+    const menu=document.getElementById('app-menu');
+    if(menu){
+      document.addEventListener('click',event=>{if(!menu.contains(event.target))menu.open=false;});
+      menu.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();event.stopPropagation();}
+      });
+    }
     picker.value = density;
     picker.addEventListener('change', () => {
       density = normalize(picker.value);

@@ -47,9 +47,26 @@ const client=async(route,input)=>{
     if(generateAttempts===2)throw Error('EXPORT_PREVIEW_CHANGED');
    }
    return {status:200,body:await exporter.generate(input.token),type:'application/yaml; charset=utf-8'};
-  }else result={sources:[]};
+  }else result={sources:Object.values(data.sources).map(({id,name,kind,nodes})=>({
+   id,name,kind,count:nodes.length,enabled:true,status:'ok',intervalMinutes:60,lastSuccessAt:now,nextAt:now+3600000
+  }))};
   return {status:200,body:JSON.stringify(result),type:'application/json'};
  }catch(e){return {status:400,body:JSON.stringify({error:e.message}),type:'application/json'};}
 };
-const server=createServer(store,{subscriptionClient:client,chainReader:()=>evidence.chain});await new Promise(r=>server.listen(3016,'127.0.0.1',r));console.log('ISOLATED_EXPORT_UI http://127.0.0.1:3016/chain-export');
+// Provide the full grouping view for browser checks without touching real subscriptions.
+function chainReader(){
+ const members=source=>source.nodes.map(({key,name})=>({key,name}));
+ const fronts=members(data.sources.s),backs=members(data.sources.b);
+ const targets=backs.flatMap(b=>fronts.slice(0,2).map(f=>({
+  key:f.key+'::'+b.key,name:f.name+' → '+b.name,frontKey:f.key,backKey:b.key,configVersion:'v1',
+  riskScore:1,currentState:'success',rankingEligible:true,failureRate:0,p95:75,samples:100
+ })));
+ const groups=backs.map(({key})=>({key,count:2,pinned:false,locked:[]}));
+ const ranking={targets,backs,fronts,durationMs:86400000,window:'24h',windowStart:now-86400000,windowEnd:now};
+ return {now,ranking,evaluation:ranking,backOptions:backs,exits:[],
+  settings:{rotationMs:86400000,preferences:{enabled:true,groups,budget:8,client:'manual',omit:[]}},
+  batch:{targets,fronts:fronts.slice(0,2).map(f=>f.key),backs:backs.map(b=>b.key)},
+  tree:{groups,fronts,basis:'fixture'}};
+}
+const server=createServer(store,{subscriptionClient:client,chainReader});await new Promise(r=>server.listen(3016,'127.0.0.1',r));console.log('ISOLATED_EXPORT_UI http://127.0.0.1:3016/chain-export');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>server.close(async()=>{store.close();await fs.rm(root,{recursive:true,force:true});process.exit();}));

@@ -45,3 +45,4 @@ aside .task p{margin:6px 0}
  .quality-form label{flex-wrap:wrap}
  .step .order{margin-left:0}
 }
+@media(max-width:600px) { #quality-filter .menu-panel { width:auto; } }

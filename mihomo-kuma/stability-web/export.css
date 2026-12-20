@@ -79,3 +79,36 @@ section[id] { scroll-margin-top: 12px; }
 .exit-step button { padding:3px 8px; min-height:30px; }
 .exit-step strong { min-width:20px; text-align:center; }
 @media(max-width:930px){ .exit-header {float:none;width:100%;justify-content:flex-start;} }
+
+.page-form main { max-width:1190px; }
+.page-form main > section { margin:14px 0; }
+.export-main { display:grid; grid-template-columns:repeat(auto-fit,minmax(184px,1fr)); align-items:end; gap:14px; }
+.export-main label { font-weight:600; }
+.export-main select { width:100%; font-weight:400; text-overflow:ellipsis; }
+.export-meta { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; margin:8px 0; font-size:13px; color:var(--muted); }
+#importTemplate { border:0; color:var(--accent); min-height:28px; padding:3px; }
+main details { margin:0; padding:10px 0; }
+main details:last-child { padding-bottom:0; }
+main summary { font-weight:500; line-height:24px; }
+main summary small { font-size:12px; color:var(--muted); margin-left:12px; font-weight:400; }
+main summary:hover { color:var(--accent-hover); }
+#inherit { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); }
+#inherit label { min-width:0; }
+#policyPanel { margin:10px 0; padding:14px; }
+#policyPanel h3 { margin-top:4px; }
+#review h2, #automation h2, #publication h2 { font-size:18px; margin:0; }
+#review h2 { display:inline-block; }
+#review > .buttons { display:inline-flex; margin:0 0 0 20px; }
+#review .metrics { margin:12px 0; gap:10px; }
+#review .metric { display:flex; align-items:center; gap:12px; padding:6px 14px; font-size:13px; color:var(--muted); border:0; background:#f2f6fa; }
+#review .metric b { color:#174e7b; font-size:19px; }
+#previewBody > p, #publication > p, #automation > p { font-size:13px; margin:10px 0; }
+#status:not(:empty), #actionStatus:not(:empty), #publicationStatus:not(:empty) { background:transparent; padding:0; border:0; color:var(--muted); font-size:13px; margin:8px 0; }
+#automation .run-summary { margin-bottom:10px; }
+#previewBody .warnings > summary, #previewBody p.warnings { color:#835b00; }
+#advanced .controls label { max-width:100%; }
+@media(max-width:700px){
+ #review > .buttons { display:flex; margin:12px 0; }
+ main summary small { display:block; margin-left:17px; }
+ #review .metric { flex:1 0 42%; justify-content:space-between; padding:6px 10px; }
+}

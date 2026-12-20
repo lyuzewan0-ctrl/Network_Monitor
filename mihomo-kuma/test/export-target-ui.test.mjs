@@ -77,6 +77,30 @@ async function openPage(target,{legacy=false,missingPins=false}={}){
  return {$,calls,listeners,links,manager};
 }
 
+test('template controls follow the selected template without resetting hidden draft choices',async()=>{
+ const {$,manager}=await openPage('mihomo');
+ assert.equal($('templateOptions').hidden,true);
+ assert.equal($('allowExternal').checked,false);
+ $('templateId').value='example';
+ $('templateId').oninput();
+ assert.equal($('templateOptions').hidden,false);
+ assert.equal($('inheritSummary').textContent,'全部继承');
+ $('inherit-dns').checked=false;
+ $('inherit-dns').oninput();
+ assert.match($('advancedSummary').textContent,/已自定义 6\/7/);
+ assert.equal($('generate').disabled,true);
+ $('templateId').value='';
+ $('templateId').oninput();
+ assert.equal($('templateOptions').hidden,true);
+ await $('preview').onclick();
+ assert.equal(manager.current().inherit.dns,false);
+ $('resetInherit').onclick();
+ await $('preview').onclick();
+ assert.ok(Object.values(manager.current().inherit).every(Boolean));
+ assert.equal(manager.current().allowExternal,false);
+ assert.equal(manager.publishedLast,null);
+});
+
 test('missing pins stay blocked with readable positions and recoverable member identifiers',async()=>{
  const {$,manager}=await openPage('mihomo',{missingPins:true});
  function labels(el){return [el.textContent,...(el.children??[]).flatMap(labels)].filter(Boolean);}

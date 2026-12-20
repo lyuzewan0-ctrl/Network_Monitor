@@ -67,16 +67,6 @@ function compactTable(root,rows){
  const wrap=E('div'),table=E('table'),head=E('thead'),body=E('tbody'),keys=[...new Set(rows.flatMap(Object.keys))];wrap.className='compact-table';
  const tr=E('tr');keys.forEach(k=>tr.append(E('th',k)));head.append(tr);
  for(const row of rows){const tr=E('tr');for(const k of keys){const td=E('td'),value=row[k];td.append(value instanceof Node?value:document.createTextNode(value??'—'));tr.append(td);}
-  if(state.view==='subscriptions'){
-   const actions=E('td');
-   const update=action('立即更新',async()=>{
-    update.disabled=true;
-    try{await write('/api/subscriptions/refresh',{id:row.id});}
-    finally{update.disabled=false;}
-   });
-   update.setAttribute('aria-label','立即更新 '+row.name);
-   actions.append(update,action('设置',()=>details(row)));tr.append(actions);
-  }
   body.append(tr);}
  table.append(head,body);wrap.append(table);root.append(wrap);
 }
@@ -164,7 +154,7 @@ function build(){
   state.rows=state.rows.filter(n=>scope==='all'||scope==='active'&&n.role==='active'||scope==='queue'&&n.role==='queue'||scope==='ranked'&&n.role==='active'&&n.rankingEligible||scope==='observing'&&n.role==='active'&&!n.rankingEligible||scope==='unstable'&&n.role==='active'&&n.strictUnstable);
   options('source',[['all','全部来源'],...[...new Map([...r.active,...r.queue].map(n=>[n.sourceId??'',n.sourceName??'原始配置']))]]);
   options('region',[['all','全部地区'],...[...new Set([...r.active,...r.queue].map(n=>n.effectiveRegion))].sort().map(v=>[v,v])]);
-  state.columns=[c('name','节点名称'),c('admission','监控 / 入场状态',r=>r.admission,badge),c('source','来源'),c('position','排队顺序'),c('preparation','自动核验',r=>r.preparation?preparationText(r):r.geolocation.enabled?'入池后后台核验':'核验已关闭',badge),c('ip','核验出口 IP',ordinaryExitIP),c('exitRegion','核验出口地区',ordinaryRegion),c('effectiveRegion','名额归属地区',r=>regionLabel(r.effectiveRegion)),c('basis','地区依据'),c('verification','核验状态',r=>r.lookup?.error?'最近失败 · '+(r.verified?'有效历史':'待核验'):r.verified?'已核验':r.lookup?.queued?'待核验 · 排队中':'待核验',badge),c('rank','评分资格',r=>r.role==='queue'?'历史见详情':r.rankingEligible?'正式榜':'观察榜',badge),c('riskScore','风险分',r=>r.role==='queue'?null:r.riskScore,num),c('failureRate','失败率','failureRate',pct),c('timeoutRate','超时率','timeoutRate',pct),c('manualExcluded','手动排除样本'),c('exclusionActive','持续排除',r=>r.exclusionActive?'排除中':'—'),c('samples','有效样本'),c('coverage','窗口覆盖',r=>r.coverage?.ratio,pct),c('currentState','最近检测',r=>r.role==='queue'?'—':statusNames[r.currentState]??'未采集',badge),c('p95','成功 P95 ms','p95',num),c('verifiedAt','核验时间',r=>r.lookup?.verifiedAt,date),c('enteredAt','本次入场','enteredAt',date)];
+  state.columns=[c('name','节点名称'),c('admission','监控 / 入场状态',r=>r.admission,badge),c('source','来源'),c('position','排队顺序'),c('preparation','自动核验',r=>r.preparation?preparationText(r):r.geolocation.enabled?'入池后后台核验':'核验已关闭',badge),c('ip','核验出口 IP',ordinaryExitIP),c('exitRegion','核验出口地区',ordinaryRegion),c('effectiveRegion','名额归属地区',r=>regionLabel(r.effectiveRegion)),c('basis','地区依据'),c('verification','核验状态',r=>r.lookup?.error?'最近失败 · '+(r.verified?'有效历史':'待核验'):r.verified?'已核验':r.lookup?.queued?'待核验 · 排队中':'待核验',badge),c('rank','评分资格标签',r=>r.role==='queue'?'历史见详情':r.rankingEligible?'正式榜':'观察榜',badge),c('riskScore','风险分',r=>r.role==='queue'?null:r.riskScore,num),c('failureRate','失败率','failureRate',pct),c('timeoutRate','超时率','timeoutRate',pct),c('manualExcluded','手动排除样本'),c('exclusionActive','持续排除',r=>r.exclusionActive?'排除中':'—'),c('samples','有效样本'),c('coverage','窗口覆盖',r=>r.coverage?.ratio,pct),c('currentState','最近检测',r=>r.role==='queue'?'—':statusNames[r.currentState]??'未采集',badge),c('p95','成功 P95 ms','p95',num),c('verifiedAt','核验时间',r=>r.lookup?.verifiedAt,date),c('enteredAt','本次入场','enteredAt',date)];
   const order=scope==='queue'?['name','admission','position','preparation','ip','exitRegion','effectiveRegion','basis','verification']:['name','rank','riskScore','failureRate','p95','samples','coverage','ip','exitRegion','verification','effectiveRegion','basis'];state.columns.sort((a,b)=>(order.indexOf(a.key)<0?99:order.indexOf(a.key))-(order.indexOf(b.key)<0?99:order.indexOf(b.key)));
   $('summary').textContent=`监控 ${r.active.length}/${r.capacity} · 候选 ${r.queue.length} · ${r.enabled?'下次轮换 '+date(r.nextDue):'轮换已暂停'}`;
   if(a.collection?.ok===false)notice('采集异常，请查看采集诊断');
@@ -200,7 +190,7 @@ function build(){
    if(scope==='backs')$('chain-window-note').textContent+=' · 出口地区汇总当前组合的最新有效核验，不代表整个统计窗口始终使用同一地区；已核验组合数仅统计路径核验。';
   }else $('chain-window-note').textContent='轮换计划遵守当前批次观察期，浏览窗口不改变成员、核验或轮换时间。';
   $('chain-window-note').hidden=false;
-  $('summary').textContent=`${ch.batch.fronts.length} 个前置 · ${ch.batch.backs.length} 个后置 · ${targets.length} 条组合 · ${ch.reason??statusNames[ch.phase]??''}`;
+  $('summary').textContent=[ch.batch.fronts.length+' 个前置',ch.batch.backs.length+' 个后置',targets.length+' 条组合',ch.reason??statusNames[ch.phase]].filter(Boolean).join(' · ');
   if(ch.state==='stopped')notice('链式采集已停止');
   else if(ch.round?.error||ch.sourceError)notice('采集或来源异常，请查看采集诊断');
   else if(scope==='plan')notice(ch.preview?.waitingReason);
@@ -214,7 +204,8 @@ function build(){
   state.columns=[c('name','订阅来源'),c('kind','用途',r=>r.kind==='front'?'普通 / 前置':'后置'),c('enabled','启用',r=>r.enabled?'启用':'停用'),c('count','节点数'),c('status','更新状态','status',badge),c('error','最近错误'),c('intervalMinutes','周期（分钟）'),c('lastSuccessAt','最近成功','lastSuccessAt',date),c('nextAt','下次更新','nextAt',date),c('urlMasked','订阅链接')];
   const failed=state.rows.filter(n=>n.enabled&&n.error).length;
   if(failed)notice(`${failed} 个来源更新异常，点击名称查看原因`);
-  $('summary').textContent=`${state.rows.length} 个来源 · 最近生成链式配置 ${date(state.subscriptions.exportAt)}`;$('note').textContent='选择来源打开右侧设置；刷新按钮只读取状态，订阅更新需在详情中操作';
+  $('summary').textContent=state.rows.length+' 个来源 · '+state.rows.filter(n=>n.enabled).length+' 个已启用';
+  $('note').textContent='点击来源名称查看设置。刷新只读取状态，点击「立即更新」可重新获取该来源。';
  }else if(state.view==='history'&&r&&ch){
   $('batch-label').hidden=!['batches','events','frozen'].includes(scope);
   if(scope==='rotation'){state.rows=[...new Map([...r.logs,...state.older].map(n=>[n.id,n])).values()].map(n=>({...n,key:n.id,name:valueNames[n.kind]??n.kind}));state.columns=[c('name','事件'),c('at','时间','at',date),c('status','状态',r=>textValue('status',r.status),badge),c('outgoing','轮出',r=>r.data.outgoing?.map(n=>n.name??n.key).join(' / ')),c('incoming','轮入',r=>r.data.incoming?.map(n=>n.name??n.key).join(' / ')),c('reason','原因',r=>textValue('reason',r.data.reason))];}
@@ -236,9 +227,13 @@ function filterSummary(){
   const checked=field.type==='checkbox';
   if(checked?!field.checked:field.value===initial)return;
   const value=field.selectedOptions?.[0]?.textContent??field.value;
-  const clear=()=>{if(checked)field.checked=false;else field.value=initial;};
+  const clear=()=>{
+   if(checked)field.checked=false;else field.value=initial;
+   if(id==='back-choice')state.selected.clear();
+  };
   entries.push(clear);
-  const b=action((label?label+' ':'')+(checked?'':value)+' ×',()=>{clear();state.sort=null;build();});
+  const unit={minSpeed:' Mbps',maxCv:'%',maxDelay:' ms'}[id]??'';
+  const b=action([label,checked?'':value+unit,'×'].filter(Boolean).join(' '),()=>{clear();state.sort=null;build();});
   tags.append(b);
  }
  add('source','','all');add('region','','all');add('chain-rank','','all');add('back-choice','后置');
@@ -268,7 +263,9 @@ function render(){
     rebuild:()=>{if(state.view==='chain'&&state.chain?.batch)build();},exitFor,filtering});
   return;
  }
- const columns=chooseColumns(state.view,$('scope').value);
+ const chosen=chooseColumns(state.view,$('scope').value);
+ const inlineRank=ordinary&&chosen.some(c=>c.key==='rank');
+ const columns=inlineRank?chosen.filter(c=>c.key!=='rank'):chosen;
  const visible=state.filtered.filter(r=>state.selected.has(r.key)).length;
  const tr=E('tr'),selectCell=E('th'),all=checkbox(visible>0&&visible===state.filtered.length);
  all.id='select-all';all.setAttribute('aria-label','全选筛选结果');all.title='全选筛选结果';
@@ -282,7 +279,21 @@ function render(){
  if(state.view==='subscriptions')tr.append(E('th','操作'));
  $('grid').tHead.replaceChildren(tr);
  const body=document.createDocumentFragment();for(const row of state.filtered){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label','选择 '+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);
-  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);if(ordinary&&row.role==='active'&&!columns.some(c=>c.key==='rank')&&!row.rankingEligible)td.append(badge('观察中'));if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}body.append(tr);
+  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);if(ordinary&&row.role==='active'&&(inlineRank||!row.rankingEligible))td.append(badge(row.rankingEligible?'正式榜':'观察中'));if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}
+  if(state.view==='subscriptions'){
+   const actions=E('td');
+   const update=action('立即更新',async()=>{
+    update.disabled=true;
+    try{
+     await write('/api/subscriptions/refresh',{id:row.id});
+     if(state.view==='subscriptions')$('message').textContent='已请求更新「'+row.name+'」，请查看更新状态。';
+    }
+    finally{update.disabled=false;}
+   });
+   update.setAttribute('aria-label','立即更新 '+row.name);
+   actions.append(update,action('设置',()=>details(row)));tr.append(actions);
+  }
+  body.append(tr);
  }if(!state.filtered.length){const tr=E('tr'),td=E('td','没有符合条件的记录。');td.colSpan=columns.length+(state.view==='subscriptions'?2:1);tr.append(td);body.append(tr);}
  $('grid').tBodies[0].replaceChildren(body);
  $('selection').textContent=`共 ${state.filtered.length} 条`+(state.selected.size?` · 已选 ${state.selected.size}`:'')+(state.selected.size>visible?`（筛选外 ${state.selected.size-visible}）`:'');
@@ -647,7 +658,7 @@ function settings(){
  probeSettings(root);
  if(state.view==='chain'&&!state.chain?.batch){root.append(E('p','链式监控尚未启动。'));return;}
  const r=state.view==='chain'?state.chain:state.rotation;
- const hint=state.view==='chain'?r.batch.targets.length+' 条组合':r.active.length+'/'+r.capacity+' 个 · '+(r.enabled?r.period:'已暂停');
+ const hint=state.view==='chain'?r.batch.targets.length+' 条组合':r.active.length+'/'+r.capacity+' 个 · '+(r.enabled?({'6h':'6 小时','24h':'24 小时','1week':'1 周'}[r.period]??r.period):'已暂停');
  const rotationGroup=section(root,'轮换与容量 · '+hint);
  rotationSettings(rotationGroup);
  if(state.view==='ordinary')regionSettings(section(root,'地区与出口核验 · '+(r.geolocation.enabled?'已开启':'已关闭')),state.rotation);

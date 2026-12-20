@@ -52,4 +52,5 @@ npm run doctor -- --require=subscriptions,collectors
 | 找出更稳的双跳线路 | [添加后置订阅](mihomo-kuma/SUBSCRIPTIONS.md)，另开终端运行 `npm run chain`，查看[链式监控](http://127.0.0.1:3012/chain) |
 | 调整链式监控容量或启用自适应并发 | 在链式监控设置中调整[容量与并发](mihomo-kuma/POOL-CAPACITY.md#链式探测并发)。默认[独立探索](使用说明.md#独立探索如何选前置和后置)，在表格按后置分配 2–120 条组合总预算。均衡探索仍可选 2–24 个前置搭配 5 个后置。默认按在监组合数分配 6、8 或 12 并发 |
 | 在 Clash Verge 或 FlClash 使用选好的线路 | 导出[普通代理](使用说明.md#普通代理导出)或[链式代理](使用说明.md#按后置导出)，按客户端分别[预览和发布](mihomo-kuma/DUAL-PUBLICATION.md) |
+| 在 FlClash 里切换自动策略和手选线路 | 安装 [FlClash 稳线助手](flclash/README.md)，链式组只在同一后置内切换前置 |
 | 确认常用网站能否正常访问 | 按[安装说明](PLATFORM.md)启用[系统网络监控](proxy-sync/README.md)，查看最近 15 天的记录 |

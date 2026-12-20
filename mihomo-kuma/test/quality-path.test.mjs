@@ -14,6 +14,7 @@ import {startInstance} from '../geo-instance.mjs';
 import {CONCORD_BINARY} from '../kernel-policy.mjs';
 import {digest} from '../core.mjs';
 import {preparePath,download} from '../quality-probe.mjs';
+import {routedReputation} from '../reputation.mjs';
 
 async function listen(t,server){
   const sockets=new Set();
@@ -40,13 +41,20 @@ for(const kernel of ['mihomo','concord'])test(kernel+' HTTPS download verifies e
   t.after(()=>rm(dir,{recursive:true,force:true}));
   const keyfile=path.join(dir,'key.pem'),certfile=path.join(dir,'cert.pem');
   await promisify(execFile)('C:/Program Files/Git/usr/bin/openssl.exe',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',keyfile,
-    '-out',certfile,'-days','1','-subj','/CN=speed.example.org','-addext','subjectAltName=DNS:speed.example.org'],{windowsHide:true});
+    '-out',certfile,'-days','1','-subj','/CN=speed.example.org','-addext','subjectAltName=DNS:speed.example.org,DNS:my.ippure.com'],{windowsHide:true});
   const cert=await readFile(certfile),key=await readFile(keyfile);
   const original=tls.connect;
   t.mock.method(tls,'connect',opts=>original({...opts,ca:cert}));
   const hits=[],frontHits=[],backHits=[];
+  let status=200;
   const port=await listen(t,https.createServer({key,cert},(req,res)=>{
     hits.push(req.url);
+    if(req.url==='/v1/info'){
+      assert.equal(req.headers.host,'my.ippure.com');
+      assert.equal(req.headers.authorization,undefined);
+      res.writeHead(status,{'Retry-After':'90'});
+      return res.end(JSON.stringify({ip:'192.0.2.1',fraudScore:0}));
+    }
     assert.equal(req.headers.range,'bytes=0-262143');
     if(req.url==='/redirect'){res.writeHead(302,{Location:'/'});res.end();}
     else if(req.url==='/slow')res.write(Buffer.alloc(1024));
@@ -79,6 +87,14 @@ for(const kernel of ['mihomo','concord'])test(kernel+' HTTPS download verifies e
       assert.equal((await run('empty')).reason,'EMPTY');
       assert.equal((await run('slow')).reason,'DURATION');
       assert.equal((await run('slow',AbortSignal.timeout(100))).reason,'CANCELLED');
+      const query=()=>routedReputation(core,route,()=>{},()=>true);
+      status=200;
+      assert.equal((await query()).fraudScore,0);
+      assert.equal(backHits.at(-1),'my.ippure.com:443');
+      status=429;
+      await assert.rejects(query(),e=>e.geoCode==='http_rate_limited'&&e.retryAfter==='90');
+      status=403;
+      await assert.rejects(query(),{geoCode:'http_unauthorized'});
     }finally{await core.close();}
   }
 });

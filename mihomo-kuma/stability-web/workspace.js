@@ -1,6 +1,6 @@
 import {initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
 import {ViewRefresh,loadOrdinary,WindowPreview} from './view-refresh.mjs';
-import {initializeAppearance,tableColumns} from './presentation.mjs';
+import {initializeAppearance,tableColumns,exitReputation} from './presentation.mjs';
 initializeAppearance();
 'use strict';
 import {fieldNames,valueNames,textValue,quotaRows,protectionRows,exchangeRows,admissionText,preparationText,preparationProgress,chainExchangeRows,chainMemberPlan,regionLabel,ordinaryRegion,ordinaryExitIP,finalRegion,finalRegionStatus,backRegionSummary,backRegionPathState,chainWindowText,matrixProgressText} from './presentation.mjs';
@@ -216,6 +216,10 @@ function build(){
   $('summary').textContent='';$('note').textContent='点击记录查看详情。冻结前置榜仅供查阅，不参与当前排序。';$('more-history').hidden=scope!=='rotation'||!state.cursor;
  }
  qualityColumns(state,scope,c);
+ if(state.reputation?.enabled&&(state.view==='ordinary'&&scope!=='queue'||state.view==='chain'&&['combinations','tree'].includes(scope))){
+  for(const row of state.rows)row.ipRisk=exitReputation(row,state.reputation)?.score??null;
+  state.columns.push(c('ipRisk','IP 风控分'));
+ }
  render();
 }
 function filterSummary(){
@@ -347,6 +351,16 @@ function details(n){
   summary.最终出口IP=n.exit?.ip?n.exit.ip+(n.exit.current?'':' · 历史结果，当前无效'):'—';
  }
  fields(root,summary);
+ if(state.reputation?.enabled&&(n.role==='active'||n.backKey&&n.exitStatus)){
+  const result=exitReputation(n,state.reputation),v=result?.record;
+  root.append(E('h3','出口 IP 信誉 · IPPure'));
+  fields(root,{'IP 风控分（越低越好）':result?.label??'不可用',
+   ...(v?.at?{...(result.score==null?{上次分数:v.score+'（已过期）'}:{}),
+     网络类型:v.residential==null?'未知':v.residential?'住宅':'非住宅',
+     地址属性:v.broadcast==null?'未知':v.broadcast?'广播':'原生',
+     ASN:v.asn?'AS'+v.asn:'未知',运营组织:v.organization||'未知',查询时间:date(v.at),有效期至:date(v.expires)}:{}),
+   ...(v?.retryAt?{最早重试:date(v.retryAt)}:{})});
+ }
  qualityDetails(root,n);
  if(ordinary&&n.role==='active'){
   const b=action(n.pinned?'取消固定监控':'固定监控',()=>write('/api/rotation/settings',{pin:{key:n.key,pinned:!n.pinned}}));root.append(b);
@@ -380,11 +394,13 @@ const snapshots=new Map(),viewPreferences=new Map();
 const snapshotKey=(view,period)=>['ordinary','chain'].includes(view)?view+'/'+period:view;
 async function loadView(key,signal,rotation){
  const [view,window]=key.split('/'),payload={},started=Date.now();
+ const reputation=['ordinary','chain'].includes(view)?json('/api/reputation',undefined,signal).catch(()=>null):null;
  if(view==='ordinary')Object.assign(payload,await loadOrdinary(url=>json(url,undefined,signal),window,rotation));
  if(view==='chain')payload.chain=await json('/api/chain?'+new URLSearchParams({window,view:'table'}),undefined,signal);
  if(payload.chain?.tree&&!treeUI){try{treeUI=await import('./tree-ui.mjs');}catch{treeUI=null;}}
  if(view==='subscriptions')payload.subscriptions=await json('/api/subscriptions',undefined,signal);
  if(view==='history')Object.assign(payload,await json('/api/history',undefined,signal));
+ payload.reputation=await reputation;
  return {view,window,payload,started,at:Date.now()};
 }
 const preview=new WindowPreview((key,signal)=>loadView(key,signal,state.rotation));
@@ -651,10 +667,32 @@ function probeSettings(root){
  }
  box.ontoggle=()=>{if(box.open&&!loaded)void load(false);};
 }
+function reputationSettings(root){
+ const s=state.reputation;
+ const box=section(root,'出口 IP 信誉 · '+(!s?'服务不可用':s.blocked?'已被拒绝，已停用':s.enabled?'已开启':'已关闭'));
+ if(!s){box.append(E('p','暂时无法读取设置，请刷新后重试。'));return;}
+ box.append(E('p','普通与链式监控共用。开启后，Web 服务会通过已核验的在线线路访问 IPPure，服务方可见出口 IPv4。每个 IP 缓存 24 小时，关闭后清除缓存。'),
+  E('p','IP 风控分越低越好，仅供参考，不影响线路评分、轮换或导出优选。普通节点需开启出口核验。'));
+ const link=E('a','IPPure 使用条款');
+ link.href='https://ippure.com/terms-privacy';link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+ if(s.blocked)box.append(E('p','IPPure 拒绝了访问。请确认权限后再重新开启。'));
+ if(s.enabled)box.append(E('p','近 24 小时尝试 '+s.used+' / '+s.budget+' 次'+(s.next>Date.now()?' · 最早下次查询 '+date(s.next):'')));
+ const toggle=field(box,'我已获准自动查询并在本机缓存结果，启用 IP 信誉检测',checkbox(s.enabled));
+ const save=action('保存 IP 信誉设置',async()=>{
+  save.disabled=true;
+  try{
+   const enabled=toggle.checked;
+   await write('/api/reputation',{enabled,authorized:enabled});
+   if(box.isConnected){settings();$('message').textContent=enabled?'已开启 IP 信誉检测。':'已关闭 IP 信誉检测并清除缓存。';}
+  }finally{save.disabled=false;}
+ });
+ box.append(save);
+}
 function settings(){
 
  const root=panel($('settings').textContent);
  qualitySettings(root);
+ reputationSettings(root);
  probeSettings(root);
  if(state.view==='chain'&&!state.chain?.batch){root.append(E('p','链式监控尚未启动。'));return;}
  const r=state.view==='chain'?state.chain:state.rotation;

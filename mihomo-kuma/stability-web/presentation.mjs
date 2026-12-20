@@ -108,6 +108,20 @@ export function medianSpeed(paths){
  const mid=Math.floor(values.length/2);
  return !values.length?null:values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
 }
+export function exitReputation(row,status,now=Date.now()){
+ if(!status?.enabled||row.exclusionActive)return null;
+ const e=row.exit,l=row.lookup;
+ const ip=e?.current&&!e.manualExcluded&&e.version===row.configVersion?e.ip:
+   row.role==='active'&&row.admissionVerified&&l?.verified&&l.configVersion===row.configVersion?l.ip:null;
+ if(!ip)return {label:'待核验出口'};
+ if(ip.includes(':'))return {label:'IPv6 暂无评分'};
+ const record=status.entries[ip];
+ if(!record)return {label:'待查询'};
+ const fresh=record.at<=now&&now<record.expires;
+ return {record,score:fresh?record.score:null,label:fresh?String(record.score):
+   record.error==='mismatch'?'出口不一致':record.error==='invalid'?'数据无效':record.error?'查询失败':'已过期'};
+}
+
 export function defaultColumns(view,scope,mode='weighted'){
  if(view==='ordinary'){
   if(scope==='queue')return ['name','position','admission','source','exitRegion','verification'];
@@ -140,7 +154,10 @@ export function tableColumns(keys,view,scope,mode,choices={},legacy){
   if(!choices.reset&&Array.isArray(legacy)&&oldHidden.includes(key)!==legacy.includes(key))return !legacy.includes(key);
   return defaults.includes(key);
  };
- return [...new Set([...defaults,...keys])].filter(key=>keys.includes(key)&&visible(key));
+ const order=[...new Set([...defaults,...keys])].filter(key=>keys.includes(key)&&visible(key));
+ if(keys.includes('ipRisk')&&choices.ipRisk!==false&&!order.includes('ipRisk'))
+   order.splice(order.indexOf('riskScore')+1,0,'ipRisk');
+ return order;
 }
 
 export function chainWindowText(report){

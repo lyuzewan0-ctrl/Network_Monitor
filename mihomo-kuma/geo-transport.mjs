@@ -16,10 +16,13 @@ export function routeMatches(connections,node,{port,host}){
   // an upstream dialer that merely happens to occur elsewhere in the chain.
   return matches.length===1&&matches[0].chains?.[0]===node.name;
 }
-export function createRoutedJSON(get,{kernel='mihomo',guard=async()=>{},authorization=null,nodeLookup=name=>get('/proxies/'+encodeURIComponent(name)),onEvidence=()=>{}}={}){
+export const IPPURE_URL='https://my.ippure.com/v1/info';
+export function createRoutedJSON(get,{kernel='mihomo',guard=async()=>{},authorization=null,nodeLookup=name=>get('/proxies/'+encodeURIComponent(name)),onEvidence=()=>{},reputationOnly=false}={}){
   return async(node,address,headers={},enabled=()=>true)=>{
     const url=new URL(address);
-    if(url.protocol!=='https:'||!['api.ipify.org','api.ipinfo.io'].includes(url.hostname)||url.port||url.username||url.password)throw geoError('query_failed');
+    if(reputationOnly){
+      if(address!==IPPURE_URL||Object.keys(headers).length)throw geoError('query_failed');
+    }else if(url.protocol!=='https:'||!['api.ipify.org','api.ipinfo.io'].includes(url.hostname)||url.port||url.username||url.password)throw geoError('query_failed');
     await guard();
     const version=await get('/version');if(!verifiedCore(version,kernel))throw new Error('route_unverified');
     const before=await nodeLookup(node.name);
@@ -55,6 +58,11 @@ export function createRoutedJSON(get,{kernel='mihomo',guard=async()=>{},authoriz
       phase='request';
       const data=await new Promise((resolve,reject)=>{
         request=https.get(url,{agent,headers:{Accept:'application/json',...headers}},res=>{
+          if(reputationOnly&&res.statusCode!==200){
+            const error=geoError([401,403].includes(res.statusCode)?'http_unauthorized':res.statusCode===429?'http_rate_limited':'http_error');
+            error.retryAfter=res.headers['retry-after'];
+            reject(error);res.destroy();return;
+          }
           let size=0,body='';res.on('data',chunk=>{size+=chunk.length;if(size>32768)request.destroy(geoError('response_too_large'));else body+=chunk;});
           res.on('error',reject);res.on('aborted',()=>reject(geoError('query_failed')));res.on('end',()=>{if(res.statusCode!==200)return reject(geoError([401,403].includes(res.statusCode)?'http_unauthorized':res.statusCode===429?'http_rate_limited':'http_error'));
             try{resolve(JSON.parse(body));}catch{reject(geoError('invalid_response'));}});

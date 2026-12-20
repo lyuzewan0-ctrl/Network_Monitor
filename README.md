@@ -15,6 +15,8 @@
 
 新安装默认开启出口核验。普通节点和链式组合通过已核对的目标路径向 [ipify](https://www.ipify.org/) 查询出口 IP，再使用本地 DB-IP 免费数据库显示国家或地区、州省和城市，无需注册或配置 Token。数据不全时仅显示可用层级，地点为估计值。普通核验开关在「监控设置 → 地区与出口核验」，升级保留已保存的开关。
 
+**出口 IP 信誉默认关闭。** 如已获 IPPure 授权，可在「监控设置 → 出口 IP 信誉」开启。普通和链式监控共享结果，IP 风控分越低越好，不参与线路评分或轮换。[查询方式与隐私说明](mihomo-kuma/REPUTATION.md)
+
 [IP Geolocation by DB-IP](https://db-ip.com/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [数据说明](THIRD_PARTY_NOTICES.md)
 
 ## 快速开始

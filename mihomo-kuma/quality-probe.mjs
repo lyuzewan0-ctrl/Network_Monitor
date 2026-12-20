@@ -39,8 +39,20 @@ export async function loadCandidates(reports,scope='all'){
   return rows;
 }
 
+export function onlineCheck(store,now){
+  const producer=store.meta('producer');
+  if(producer?.state!=='running'||!(now-producer.heartbeat<70000))return ()=>false;
+  const latest=store.db.prepare(`SELECT kind,admitted,config_version FROM records r
+    LEFT JOIN record_versions v ON r.id=v.id WHERE node_key=? AND detected_at>? AND detected_at<=?
+    AND (admitted=1 OR exclusion IS NOT NULL) ORDER BY detected_at DESC,r.id DESC LIMIT 1`);
+  return n=>{
+    const row=latest.get(n.key,now-90000,now);
+    return row?.admitted&&row.kind==='success'&&row.config_version===n.configVersion;
+  };
+}
+
 // Recheck membership and exclusions at dispatch and commit, even during long queues.
-function guard(n,since){
+export function guard(n,since,checkExit){
   const now=Date.now(),ordinary=new StabilityStore(undefined,{readOnly:true});
   let chain;
   try{
@@ -49,13 +61,8 @@ function guard(n,since){
       chain=new ChainStore(undefined,{readOnly:true});
       check(chain.meta('chain')?.batchId===n.batchId,'TARGET_CHANGED');
     }else check(ordinary.db.prepare('SELECT active FROM nodes WHERE key=?').get(n.key)?.active,'TARGET_CHANGED');
-    const store=chain??ordinary,producer=store.meta('producer');
-    check(producer?.state==='running'&&now-producer.heartbeat<70000,'STALE');
-    const row=store.db.prepare(`SELECT kind,admitted,config_version FROM records r
-      LEFT JOIN record_versions v ON r.id=v.id WHERE node_key=? AND detected_at>? AND detected_at<=?
-      AND (admitted=1 OR exclusion IS NOT NULL) ORDER BY detected_at DESC,r.id DESC LIMIT 1`)
-      .get(n.key,now-90000,now);
-    check(row?.admitted&&row.kind==='success'&&row.config_version===n.configVersion,'STALE');
+    check(onlineCheck(chain??ordinary,now)(n),'STALE');
+    checkExit?.(ordinary,chain,now);
   }finally{chain?.close();ordinary.close();}
 }
 

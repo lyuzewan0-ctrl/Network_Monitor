@@ -118,6 +118,25 @@ test('HTTP + DPAPI dual publication follows scheduled refresh, isolates failures
  await f.service.tick();
  assert.deepEqual([...f.requests].sort(),['back','front']);
  assert.equal((await control('')).sources.filter(s=>s.configured&&!s.error).length,2);
+ const ordinaryLinks=[];
+ for(const target of targets){
+  const path='/ordinary'+prefix[target];
+  const state=await control(path+'/export-state');
+  assert.equal(state.ordinary,true);
+  assert.equal(state.hasDraft,false);
+  const nodes=Object.values(f.service.manager.data.sources).filter(s=>s.kind==='front'&&s.enabled).flatMap(s=>s.nodes.map(n=>n.key));
+  await control(path+'/export-draft',{target,settings:{selectionMode:'manual',manualNodes:nodes}});
+  const p=await control(path+'/export-preview',{target});
+  assert.deepEqual(p.errors,[]);assert.equal(p.selected.length,2);
+  const raw=await control(path+'/export',{target,token:p.token});
+  const doc=yaml.parse(raw),group=doc['proxy-groups'][0];
+  assert.deepEqual(group.proxies.slice(-3),[...doc.proxies.map(n=>n.name),'DIRECT']);
+  const url=(await control(path+'/publication-state')).links.local;
+  assert.equal((await read(url)).raw,raw);
+  assert.equal(await fs.readFile(f.file('ordinary-'+target),'utf8'),raw);
+  assert.equal((await publication(target)).ready,false);
+  ordinaryLinks.push({url,raw});
+ }
  const links={},first={},etags={};
  for(const target of targets){
   const route=prefix[target],type=target==='concord'?'smart':'fallback';
@@ -203,6 +222,13 @@ test('HTTP + DPAPI dual publication follows scheduled refresh, isolates failures
   assert.equal((await publication(target)).links.local,links[target]);
   assert.equal((await read(links[target])).raw,second[target]);
   assert.equal((await state(target)).automation.enabled,true);
+ }
+ for(const {url,raw} of ordinaryLinks){
+  assert.equal((await read(url)).raw,raw);
+  for(const link of Object.values(links)){
+   await read(new URL(link).pathname+new URL(url).search,404);
+   await read(new URL(url).pathname+new URL(link).search,404);
+  }
  }
  const rolled=await control('/concord/export-rollback',{target:'concord'});
  assert.equal(rolled.automation.enabled,false);

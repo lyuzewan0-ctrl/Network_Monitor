@@ -8,7 +8,9 @@ import {chainReport} from './chain-api.mjs';
 import {parseDocument,safeName,yaml} from './subscription-model.mjs';
 import {configHash} from './source-catalog.mjs';
 import {digest} from './core.mjs';
-import {settings,selectExport,chainFrontIdentity} from './export-selection.mjs';
+import {settings,selectExport,chainFrontIdentity,monitoredPins} from './export-selection.mjs';
+import {ordinarySettings,readSpeeds,selectOrdinary} from './ordinary-export.mjs';
+import {pathEvidence} from './path-policy.mjs';
 import {buildExport} from './export-template.mjs';
 import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
@@ -19,18 +21,28 @@ export function exportTarget(value='mihomo'){
  if(!TARGETS.includes(value))throw Error('EXPORT_INVALID_TARGET');
  return value;
 }
-export function exportVault(root,target='mihomo'){
+export function exportVault(root,target='mihomo',ordinary=false){
+ if(ordinary)return new SourceVault(root,'export-ordinary-'+exportTarget(target));
  return new SourceVault(root,exportTarget(target)==='mihomo'?'export-settings':'export-concord');
 }
-export function readExportEvidence(root,window,asOf){
+export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
  const now=asOf??Date.now();
  const file=path.join(root,'runtime','stability.sqlite');
  const store=new StabilityStore(file,{readOnly:true});let report,exclusions;
- try{report=snapshot(store,{window,now});exclusions=activeRules(store);}finally{store.close();}
+ try{report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
  // Avoid sending thousands of per-minute timelines over worker IPC.
  const ordinary=['ranked','unstable','insufficient','paused'].flatMap(k=>report[k]??[]).map(
-  ({key,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible})=>
-   ({key,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible}));
+  n=>{
+   const {key,sourceId,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+    effectiveRegion,p95,failureRate}=n;
+   return {key,sourceId,active,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+    effectiveRegion,p95,failureRate};
+  });
+ if(onlyOrdinary){
+  try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
+  catch{return {ordinary,exclusions,healthy:report.collection.ok,speedError:true};}
+  return {ordinary,exclusions,healthy:report.collection.ok};
+ }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.
  const chainNow=asOf??Date.now();
@@ -60,11 +72,12 @@ function differences(last,config,current){
 const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOCKED','EXPORT_PREVIEW_CHANGED','EXPORT_PUBLICATION_FAILED','EXPORT_GEO_DATA_MISSING','EXPORT_EVIDENCE_UNAVAILABLE','EXPORT_SOURCE_UNAVAILABLE','EXPORT_EXIT_CHANGED']);
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
- constructor(root,{target='mihomo',vault=exportVault(root,target),library,evidence=w=>readExportEvidence(root,w),
+ constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
   validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates}={}){
   Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock});
   // Share the existing encrypted template library without copying its secrets
   // into a second settings file. Drafts, validation and commits stay independent.
+  this.ordinary=ordinary;this.publicationKey=ordinary?'ordinary-'+target:target;
   this.templates=templates??(()=>this.state.templates);
   this.queue=Promise.resolve();this.previews=new Map();this.running=false;
  }
@@ -72,10 +85,10 @@ export class ExportManager{
   this.state=await this.vault.read();this.state.templates??={};
   const last=this.state.last;
   if(last){
-   if(!last.config||(last.settings?.target??'mihomo')!==this.target)throw Error('EXPORT_INVALID_RECORD');
+   if(!last.config||(last.settings?.routingMode==='ordinary')!==this.ordinary||(last.settings?.target??'mihomo')!==this.target)throw Error('EXPORT_INVALID_RECORD');
    last.output??=yaml.stringify(last.config);last.configHash??=configHash(last.config);
    if(configHash(last.config)!==last.configHash)throw Error('EXPORT_INVALID_RECORD');
-   await this.publish(this.root,Buffer.from(last.output),this.target);
+   await this.publish(this.root,Buffer.from(last.output),this.publicationKey);
   }
   this.publishedLast=last??null;
   this.schedule={lastAt:null,result:null,error:null,...this.state.run};
@@ -84,10 +97,11 @@ export class ExportManager{
  serial(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
  normalize(value){
   if(value?.target!==undefined&&value.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
+  if(this.ordinary)return ordinarySettings(this.target,value);
   const defaults=this.target==='concord'?{routingMode:'per-back',policy:{type:'smart'}}:{};
   return settings({...defaults,...value,target:this.target});
  }
- current(){return this.normalize(this.state.draft??this.state.last?.settings);}
+ current(){return this.normalize(this.state.draft??this.state.last?.settings??{guided:true,routingMode:'per-back'});}
  async persist(next){await this.vault.write(next);this.state=next;}
  async capture(id,name,doc,updatedAt=this.clock()){return this.serial(async()=>{
   if(!doc.rules&&!doc['proxy-groups'])return;
@@ -109,23 +123,28 @@ export class ExportManager{
  }
  status(){
   const last=this.state.last;
-  return {target:this.target,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
+  return {target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
    previousAt:this.state.previous?.at??null,automation:this.automation(),
    lastSettings:last?publicSettings(this.normalize(last.settings)):null,
    templates:Object.values(this.templates()).map(({id,name,updatedAt,hash})=>({id,name,updatedAt,hash}))};
  }
  async prepare(input=this.current(),reviewed=null,{remember=true}={}){
   const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
-  const selection=selectExport(data,evidence,reviewed?{...s,mode:'fixed',fixedPairs:reviewed.ids}:s,this.clock());
+  const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,s,this.clock(),reviewed?.ids);
+  if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
   // A disappeared, degraded, excluded or expired member cannot veto its
   // replacement. Reuse the same evidence snapshot and all current gates.
   let viable=[];
   if(!reviewed&&s.independent&&s.confirmChanges&&s.routingMode==='per-back'&&this.state.last){
    const fixedPairs=this.state.last.selected.map(n=>n.id);
-   viable=selectExport(data,evidence,{...s,mode:'fixed',fixedPairs},this.clock()).selected;
+   viable=selectExport(data,evidence,s,this.clock(),fixedPairs).selected;
+  }
+  if(this.ordinary&&!reviewed&&s.confirmChanges&&s.mode==='follow'&&this.state.last){
+   const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
+   viable=this.state.last.selected.filter(n=>eligible.has(n.id));
   }
   const template=s.templateId?this.templates()[s.templateId]:null;
-  if(reviewed){
+  if(reviewed&&!this.ordinary){
    // Recheck exclusions, proofs, versions and quotas without replacing the
    // reviewed membership in response to a new measurement.
    const order=new Map(reviewed.ids.map((key,i)=>[key,i]));
@@ -138,18 +157,35 @@ export class ExportManager{
   const {config,notes}=adaptExport(built.config,this.target),current=selection.selected;
   selection.counts.nodeDefinitions=config.proxies.length;
   const changes=differences(last,config,current);
-  const token=configHash({base:last?.configHash,settings:s,config,selected:current.map(n=>({id:n.id,version:n.version,
+  const token=configHash({base:last?.configHash,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
    this.previews.delete(token);this.previews.set(token,{at:this.clock(),ids:current.map(n=>n.id)});
    while(this.previews.size>20)this.previews.delete(this.previews.keys().next().value);
   }
-  const ranked=new Set((evidence.chain?.ranking?.targets??[]).filter(t=>t.rankingEligible&&!t.exclusionActive&&(!t.currentVersion||t.currentVersion.state==='verified')).map(t=>t.key+'@'+t.configVersion));
+  // The editor also needs paths outside the current selection. Limit the
+  // response to public identifiers and measurements from this same snapshot.
+  const inventory=kind=>this.ordinary?[]:Object.values(data.sources??{}).filter(n=>n.kind===kind).flatMap(n=>n.nodes??[]);
+  const frontKeys=new Map(inventory('front').map(f=>[f.chainKey??f.key,f]));
+  const backs=new Map(inventory('back').map(b=>[b.key,b]));
+  const available=new Set(selection.members.filter(n=>n.available).map(n=>n.key));
+  const ranks=new Map((evidence.chain?.ranking?.targets??[]).map(t=>[t.key,t]));
+  const monitoredPaths=(evidence.chain?.batch?.targets??[]).flatMap(t=>{
+   const front=frontKeys.get(t.frontKey),back=backs.get(t.backKey);
+   if(!front||!back)return [];
+   const frontKey=front.key,f=chainFrontIdentity(front),version=digest([f.version,back.configVersion]);
+   const current=t.configVersion===version&&t.key===digest(['chain-link-v1',f.source,f.key,back.sourceId,back.key]);
+   const stats=ranks.get(t.key),r=current&&stats?.configVersion===version?stats:null;
+   const eligible=available.has(frontKey)&&available.has(back.key)&&pathEvidence(r,version,current,s.policy).policySource==='chain';
+   return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,
+    riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
+  });
   return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+   monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
    monitoredBacks:selection.members.filter(n=>n.kind==='back').map(n=>{
-    const rows=evidence.chain?.batch?.targets?.filter(t=>t.backKey===n.key)??[];
-    return {key:n.key,count:rows.length,ranked:rows.filter(t=>ranked.has(t.key+'@'+t.configVersion)).length};
+    const rows=monitoredPaths.filter(t=>t.backKey===n.key);
+    return {key:n.key,count:rows.length,ranked:rows.filter(t=>t.eligible).length};
    }).filter(n=>n.count),
    priorPaths:(last?.selected??[]).map(({id,backKey,name})=>({id,backKey,name})),
    selected:current.map(n=>({...n,exportName:built.pathNames[n.id]})),naming:built.naming,
@@ -159,8 +195,9 @@ export class ExportManager{
  }
  async draft(input){return this.serial(async()=>{
   let s=this.current();
+  if(this.ordinary&&['pin-monitored','freeze'].includes(input.action))throw Error('EXPORT_INVALID_SETTINGS');
   if(input.action==='restore')s=this.normalize(this.state.last?.settings);
-  else if(input.action==='reset')s=this.normalize();
+  else if(input.action==='reset')s=this.normalize({guided:true,routingMode:'per-back'});
   else if(input.action==='pin-monitored'){
    if(input.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
    const {chain}=await this.evidence('6h');
@@ -180,12 +217,15 @@ export class ExportManager{
   }
   else {
    const value=input.settings??input;
+   // Older clients submit partial settings without a layout discriminator.
+   if(!this.ordinary&&!this.state.draft&&!this.state.last?.settings&&value.guided!==true)s=this.normalize();
    s=this.normalize({...s,...value,policy:{...s.policy,...value.policy},local:{...s.local,...value.local}});
   }
   if(input.action==='freeze'){
    const p=await this.prepare({...s,mode:'follow'},null,{remember:false});
    if(p.public.errors.length)throw Error('EXPORT_FREEZE_BLOCKED');
    s.mode='fixed';s.fixedPairs=p.selection.selected.map(n=>n.id);
+   if(s.guided)s=this.normalize({...s,routingMode:'fixed-paths'});
   }
   await this.persist({...this.state,draft:s,draftAt:this.clock()});return this.status();
  });}
@@ -196,11 +236,11 @@ export class ExportManager{
  async commit(next,changed){
   const old=this.publishedLast;
   try{
-   if(changed)await this.publish(this.root,Buffer.from(next.last.output),this.target);
+   if(changed)await this.publish(this.root,Buffer.from(next.last.output),this.publicationKey);
    await this.persist(next);
   }catch{
-   if(changed&&old)await this.publish(this.root,Buffer.from(old.output),this.target).catch(()=>{});
-   if(changed&&!old&&this.publish===publishExport)await fs.unlink(exportFile(this.root,this.target)).catch(()=>{});
+   if(changed&&old)await this.publish(this.root,Buffer.from(old.output),this.publicationKey).catch(()=>{});
+   if(changed&&!old&&this.publish===publishExport)await fs.unlink(exportFile(this.root,this.publicationKey)).catch(()=>{});
    throw Error('EXPORT_PUBLICATION_FAILED');
   }
   this.publishedLast=next.last;
@@ -264,7 +304,7 @@ export class ExportManager{
  checkSources(s){
   let cached=false;
   for(const source of Object.values(this.library().sources)){
-   if(!source.enabled)continue;
+   if(!source.enabled||(this.ordinary&&source.kind!=='front'))continue;
    if(source.pendingURL||source.refreshing||source.id===s.templateId&&source.templateError)throw Error('EXPORT_SOURCE_UNAVAILABLE');
    if(!source.error)continue;
    if(!this.state.automation?.verifiedSnapshot||!s.verifiedOnly||s.routingMode!=='per-back'||
@@ -327,7 +367,7 @@ export class ExportManager{
  rollback(){return this.serial(async()=>{
   const previous=this.state.previous;
   if(!previous?.output||!this.state.last)throw Error('EXPORT_NO_PREVIOUS');
-  if((previous.settings.target??'mihomo')!==this.target||configHash(previous.config)!==previous.configHash)throw Error('EXPORT_INVALID_RECORD');
+  if((previous.settings.routingMode==='ordinary')!==this.ordinary||(previous.settings.target??'mihomo')!==this.target||configHash(previous.config)!==previous.configHash)throw Error('EXPORT_INVALID_RECORD');
   await this.validateOutput(previous.config,previous.output);
   const at=this.clock();
   const next={...this.state,previous:this.state.last,last:{...previous,at},

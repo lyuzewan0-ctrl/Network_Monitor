@@ -1,5 +1,11 @@
 import {yaml} from './subscription-model.mjs';
 export function formatExport(config,settings,counts){
+ if(settings.routingMode==='ordinary'){
+  const header=['Network Monitor · 普通代理配置（UTF-8）',
+   counts.regions+' 个地区，'+counts.nodes+' 个节点。节点选择组可直接选择全部入选节点。',
+   '此文件含节点凭据，请妥善保管。'];
+  return header.map(line=>'# '+line).join('\n')+'\n\n'+yaml.stringify(config,{lineWidth:0});
+ }
  const free=settings.routingMode==='free',grouped=settings.routingMode==='per-back';
  const lines=['Network Monitor · 独立链式配置（UTF-8）',
   `前置 ${counts.fronts} 个 / 出口 ${counts.backs} 个 / 可选链式组合 ${counts.pairs} 个 / 实际节点定义 ${config.proxies.length} 个`,

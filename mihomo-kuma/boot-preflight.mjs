@@ -14,6 +14,8 @@ try{
  // Publication vaults are optional for collection. The subscription service
  // independently keeps an unreadable target offline until it is restored.
  for(const [target,files] of Object.entries({mihomo:['export-settings.dpapi','publication-token.dpapi'],
+  'ordinary-mihomo':['export-ordinary-mihomo.dpapi','publication-ordinary-mihomo-token.dpapi'],
+  'ordinary-concord':['export-ordinary-concord.dpapi','publication-ordinary-concord-token.dpapi'],
   concord:['export-concord.dpapi','publication-concord-token.dpapi']})){
   try{
    for(const name of files){

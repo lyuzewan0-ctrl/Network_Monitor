@@ -65,7 +65,7 @@ test('routing mode defaults/migration, draft restart, restore, reset and success
  const p=await m.prepare();assert.equal(p.public.counts.nodeDefinitions,7);assert.equal(p.public.possiblePairs,12);assert.ok(!JSON.stringify(p.public).includes('fixture-private'));
  const output=await m.generate(p.public.token);assert.ok(output.startsWith('# Network Monitor'));assert.deepEqual(yaml.parse(output),p.config);
  await m.draft({settings:{routingMode:'fixed-paths'}});m=await new ExportManager(root,opts).init();assert.equal(m.current().routingMode,'fixed-paths');assert.equal(await fs.readFile(path.join(root,'runtime/generated/selected/chain.yaml'),'utf8'),output);
- await m.draft({action:'restore'});assert.equal(m.current().routingMode,'free');await m.draft({action:'reset'});assert.equal(m.current().routingMode,'fixed-paths');assert.equal(m.state.last.output,output);
+ await m.draft({action:'restore'});assert.equal(m.current().routingMode,'free');await m.draft({action:'reset'});assert.equal(m.current().routingMode,'per-back');assert.equal(m.current().independent,true);assert.equal(m.state.last.output,output);
 });
 test('UTF-8 commented exports in both modes roundtrip and pass pinned kernel, including group-name collisions and special original names',async t=>{
  const {data,evidence}=fixture(),root=await fs.mkdtemp(path.join(os.tmpdir(),'export-readable-core-'));t.after(()=>fs.rm(root,{force:true,recursive:true}));data.sources.s.nodes[0].name='🇭🇰 香港, A #1';data.sources.b.nodes[0].name='美国 B: test';

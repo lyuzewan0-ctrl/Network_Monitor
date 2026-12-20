@@ -44,6 +44,7 @@ assets.set('/quality',['quality.html','text/html; charset=utf-8']);
 assets.set('/quality.js',['quality.js','text/javascript; charset=utf-8']);
 assets.set('/quality.css',['quality.css','text/css; charset=utf-8']);
 assets.set('/chain-export',['export.html','text/html; charset=utf-8']);
+assets.set('/ordinary-editor.mjs',['ordinary-editor.mjs','text/javascript; charset=utf-8']);
 assets.set('/export.js',['export.js','text/javascript; charset=utf-8']);
 assets.set('/export.css',['export.css','text/css; charset=utf-8']);
 for(const [url,file,type]of [['/exclusions','exclusions.html','text/html'],['/exclusions.js','exclusions.js','text/javascript'],['/exclusions.css','exclusions.css','text/css']])assets.set(url,[file,type+'; charset=utf-8']);
@@ -78,11 +79,12 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         if(!input||!['preview','create','end','revoke','events'].includes(input.action))throw Error('INVALID_EXCLUSION');
         const result=exclusionRequest(store,input);invalidate();return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
       }
-      const sub=url.pathname.match(/^\/api\/subscriptions(?:\/(concord))?(?:\/([a-z-]+))?$/);
+      const ordinary=url.pathname.startsWith('/api/subscriptions/ordinary/');
+      const sub=(ordinary?url.pathname.replace('/ordinary/','/'):url.pathname).match(/^\/api\/subscriptions(?:\/(concord))?(?:\/([a-z-]+))?$/);
       if(sub){
         const route=sub[2]??'status',post=req.method==='POST';
         const allowed=post?['settings','refresh','export','export-draft','export-preview','export-template','publication-reset','export-automation','export-run','export-rollback','probe-kernel']:['status','publication-state','export-state','export-download'];
-        if((!post&&req.method!=='GET')||!allowed.includes(route))return send(404,'NOT_FOUND');
+        if((!post&&req.method!=='GET')||!allowed.includes(route)||ordinary&&!/^(export|publication)/.test(route))return send(404,'NOT_FOUND');
         let input;
         if(post){
           if(req.headers['content-type']!=='application/json'||req.headers['x-rotation-control']!=='1')return send(403,'SAME_ORIGIN_JSON_REQUIRED');
@@ -92,10 +94,10 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         }
         const target=sub[1]??url.searchParams.get('target')??input?.target??'mihomo';
         if(!['mihomo','concord'].includes(target)||url.searchParams.getAll('target').some(v=>v!==target)||input?.target!==undefined&&input.target!==target)return send(400,'INVALID_TARGET');
-        const prefix=target==='concord'?'/concord':'';
+        const prefix=(ordinary?'/ordinary':'')+(target==='concord'?'/concord':'');
         const r=await subscriptionClient(prefix+'/'+route,input);
         if(post)invalidate();
-        const file=target==='concord'?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
+        const file=ordinary?'network-monitor-ordinary-'+target+'.yaml':target==='concord'?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
         return send(r.status,r.body,{'Content-Type':r.type,...(['export','export-download'].includes(route)?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});
       }
       if(req.method==='POST'&&url.pathname==='/api/sources/settings'&&store.meta('sources')?.version===2){

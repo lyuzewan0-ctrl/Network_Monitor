@@ -24,15 +24,16 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  }
  const manager=await new SubscriptionManager(root,{allowProxyFallback:true,...subscriptions,clock,
   onTemplate:(...args)=>templatesOwner().capture(...args)}).init();
- for(const target of TARGETS){
+ for(const ordinary of [false,true])for(const target of TARGETS){
+  const key=ordinary?'ordinary-'+target:target;
   try{
-   exporters[target]=await new ExportManager(root,{target,clock,library:()=>manager.data,
+   exporters[key]=await new ExportManager(root,{ordinary,target,clock,library:()=>manager.data,
     templates:()=>exporters.mihomo?.state.templates??{},
-    evidence:evidence??(window=>reports.get('export',{window}))}).init();
-   publications[target]=await new Publication(root,exporters[target],{network}).init();
+    evidence:evidence??(window=>reports.get('export',{window,ordinary}))}).init();
+   publications[key]=await new Publication(root,exporters[key],{network}).init();
   }catch{
    // Never replace an unreadable vault or serve another target's token.
-   console.error(JSON.stringify({event:'EXPORT_TARGET_UNAVAILABLE',target}));
+   console.error(JSON.stringify({event:'EXPORT_TARGET_UNAVAILABLE',target:key}));
   }
  }
  const [first,...others]=Object.values(publications);
@@ -46,7 +47,10 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
   if(req.headers.host!==SUBSCRIPTION_HOST||req.headers['x-subscription-control']!=='1'||req.headers.origin)return send(403,{error:'LOCAL_CONTROL_ONLY'});
   try{
    const url=new URL(req.url,'http://127.0.0.1');
-   const prefix=url.pathname.startsWith('/concord/'),route=prefix?url.pathname.slice('/concord'.length):url.pathname;
+   const ordinary=url.pathname.startsWith('/ordinary/');
+   const pathname=ordinary?url.pathname.slice('/ordinary'.length):url.pathname;
+   const prefix=pathname.startsWith('/concord/'),route=prefix?pathname.slice('/concord'.length):pathname;
+   if(ordinary&&!/^\/(export(?:-[a-z]+)?|publication-(state|reset))$/.test(route))return send(404,{error:'NOT_FOUND'});
    let input={};
    if(req.method==='POST'){
     req.setEncoding('utf8');let body='';
@@ -57,11 +61,12 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    const query=url.searchParams.get('target')??undefined;
    const target=exportTarget(prefix?'concord':query??input.target);
    if(query!==undefined&&query!==target||input.target!==undefined&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
-   const exporter=exporters[target],publication=publications[target];
+   const key=ordinary?'ordinary-'+target:target;
+   const exporter=exporters[key],publication=publications[key];
    if(!publication&&!['/status','/settings','/refresh','/probe-kernel'].includes(route))
     return send(503,{error:'EXPORT_TARGET_UNAVAILABLE'});
    const state=async()=>send(200,{...exporter.status(),probe:await probeStatus(root),
-    sourceIssues:manager.report().sources.filter(s=>s.enabled&&(s.error||s.pendingURL))
+    sourceIssues:manager.report().sources.filter(s=>(!ordinary||s.kind==='front')&&s.enabled&&(s.error||s.pendingURL))
      .map(({name,error,lastSuccessAt,pendingURL})=>({name,error:pendingURL?'等待新地址验证':error,lastSuccessAt}))});
    if(req.method==='GET'){
     if(route==='/status')return send(200,{...manager.report(),exportAt:exporter?.state.last?.at??null});
@@ -78,6 +83,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
     if(route==='/export-preview'){
      const preview=(await exporter.prepare()).public;
      for(const source of manager.report().sources){
+      if(ordinary&&source.kind!=='front')continue;
       if(source.templateError)preview.warnings.push(source.name+'：最新完整模板尚未保存，当前模板仍为旧快照。');
       if(source.enabled&&source.pendingURL)preview.warnings.push(source.name+'：新地址尚未验证，此前的节点仍来自旧快照。');
       else if(source.enabled&&source.error)preview.warnings.push(source.name+'：来源更新失败，本次使用上一次有效快照。');

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import {ordinaryEditor} from '../stability-web/ordinary-editor.mjs';
 import {ExportManager} from '../export-manager.mjs';
 import {fixture,now} from './export-fixture.mjs';
 
@@ -10,7 +11,7 @@ const html=await read('export.html'),script=await read('export.js');
 
 // Exercise the page's event handlers and real manager without a browser profile,
 // OS clipboard, listener, disk vault or a connection to a running service.
-async function openPage(target,{legacy=false,missingPins=false}={}){
+async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false}={}){
  const ids=new Map(),calls=[],listeners={},links=[],labels=[];
  class Element{
   constructor(){this.options=[];this.children=[];this.value='';this.textContent='';this.disabled=false;}
@@ -39,9 +40,16 @@ async function openPage(target,{legacy=false,missingPins=false}={}){
   querySelectorAll:q=>q==='input,select,button'?[...ids.values()]:q==='[data-policy]'?labels:[]};
  const {data,evidence}=fixture();
  const manager=await new ExportManager('.',{
-  target:legacy?'mihomo':target,library:()=>data,evidence:()=>evidence,clock:()=>now,
+  target:legacy?'mihomo':target,ordinary,library:()=>data,evidence:()=>evidence,clock:()=>now,
   vault:{read:async()=>({}),write:async()=>{}},validate:async()=>{},publish:async()=>{}
  }).init();
+ // Exercise existing saved settings separately from a first visit.
+ if(ordinary)evidence.ordinary=[{key:'f1',active:true,rankingEligible:true,samples:100,riskScore:1,configVersion:'v1',effectiveRegion:'US'}];
+ else if(!fresh)await manager.draft({settings:{guided:false,routingMode:target==='concord'?'per-back':'fixed-paths'}});
+ else {
+  evidence.chain.ranking.targets[0].rankingEligible=true;
+  evidence.chain.settings.preferences={enabled:true,groups:[{key:'b1',pinned:true,locked:[]}]};
+ }
  if(missingPins)await manager.draft({settings:{...manager.current(),pinFronts:['f1','missing-front'],pinBacks:['missing-back']}});
  const state=()=>{
   const s=manager.status();
@@ -56,7 +64,7 @@ async function openPage(target,{legacy=false,missingPins=false}={}){
   if(url.startsWith('/api/chain?'))return {ok:true,json:async()=>({settings:{preferences:{enabled:true,items:[{key:'b1'}]}},focus:{plan:[{key:'b2',kind:'client'},{key:'b3',kind:'explore'}]}})};
   switch(url.split('/').at(-1)){
    case 'export-state':result=state();break;
-   case 'publication-state':result={target,ready:!!manager.publishedLast,links:{local:target}};break;
+   case 'publication-state':result={target,ordinary,ready:!!manager.publishedLast,links:{local:target}};break;
    case 'export-preview':result=(await manager.prepare()).public;break;
    case 'export-draft':result=await manager.draft(body);break;
    case 'export':await manager.generate(body.token);break;
@@ -69,11 +77,11 @@ async function openPage(target,{legacy=false,missingPins=false}={}){
   return {ok:true,json:async()=>result,blob:async()=>new Blob()};
  };
  const context={document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
-  URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
+  ordinaryEditor,URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
   setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
-  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target,assign:url=>links.push(url)},
+  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':''),assign:url=>links.push(url)},
   navigator:{clipboard:{writeText:async text=>links.push(text)}},fetch};
- await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $='))+'})()',context);
+ await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $=')).replace("const {ordinaryEditor}=await import('./ordinary-editor.mjs');",'')+'})()',context);
  return {$,calls,listeners,links,manager};
 }
 
@@ -216,4 +224,70 @@ test('group preview shows removed paths and edits only the selected export limit
  assert.equal(manager.current().pathRules.b1.limit,limit+1);
  assert.equal(manager.current().pathRules.b2,undefined);
  assert.equal(manager.publishedLast,before);
+});
+
+test('new grouped editor uses live pins and switches modes without publishing or showing unrelated limits',async()=>{
+ const {$,manager}=await openPage('mihomo',{fresh:true});
+ const walk=n=>[n,...(n.children??[]).flatMap(walk)];
+ assert.equal($('error').textContent,'');
+ assert.equal($('chooseGrouped')['aria-pressed'],'true');
+ assert.equal($('legacyLimits').hidden,true);
+ assert.equal($('guide').hidden,false);
+ assert.equal(manager.state.draft,undefined);
+ assert.match($('recipeCount').textContent,/1 条组合/);
+ $('groupScope').value='pinned';$('groupScope').onchange();
+ const plus=walk($('exitEditor')).find(n=>n['aria-label']==='后置 b1 增加导出名额');
+ await plus.onclick();await $('preview').onclick();
+ assert.equal(manager.current().pathRules.b1.limit,6);
+ assert.equal(manager.current().groupScope,'pinned');
+ assert.deepEqual([...manager.current().pinBacks],[]);
+ $('chooseFree').onclick();$('freeFront').value='3';$('freeFront').oninput();
+ $('freeBack').value='2';$('freeBack').oninput();
+ assert.match($('recipeCount').textContent,/6 条组合/);
+ await $('preview').onclick();
+ assert.equal($('error').textContent,'');
+ assert.equal(manager.current().routingMode,'free');
+ assert.equal($('groupDefault').hidden,true);
+ $('choosePairs').onclick();
+ const box=walk($('exitEditor')).find(n=>n['aria-label']==='指定 前置 f1 → 后置 b1');
+ box.checked=true;box.onchange();await $('preview').onclick();
+ assert.equal($('error').textContent,'');
+ assert.deepEqual([...manager.current().fixedPairs],['f1::b1']);
+ assert.equal($('generate').disabled,false);
+ assert.equal(manager.publishedLast,null);
+});
+test('existing settings are retained until switching explicitly',async()=>{
+ const {$,manager}=await openPage('concord');
+ assert.equal($('legacyRecipe').hidden,false);
+ assert.equal(manager.current().guided,false);
+ $('chooseGrouped').onclick();
+ await $('preview').onclick();
+ assert.equal(manager.current().guided,true);
+ assert.equal(manager.current().independent,true);
+ assert.equal($('generate').disabled,true);
+ assert.equal(manager.publishedLast,null);
+});
+
+test('ordinary editor scopes target changes, node checkboxes, limits and optional groups to its own API',async()=>{
+ const {$,calls,links,manager}=await openPage('mihomo',{ordinary:true});
+ const walk=n=>[n,...(n.children??[]).flatMap(walk)];
+ assert.equal($('error').textContent,'');
+ assert.match($('recipeCount').textContent,/1 个节点/);
+ assert.equal($('pins').hidden,true);
+ $('ordinaryLimit').value='2';$('ordinaryLimit').oninput();
+ $('globalGroup').checked=false;$('globalGroup').onchange();
+ await $('preview').onclick();
+ assert.equal(manager.current().regionLimit,2);assert.equal(manager.current().globalGroup,false);
+ $('chooseFree').onclick();$('ordinarySort').value='speed';$('ordinarySort').onchange();
+ await $('preview').onclick();
+ assert.equal(manager.current().selectionMode,'global');assert.equal(manager.current().by,'speed');
+ $('choosePairs').onclick();$('ordinarySearch').value='f1';$('ordinarySearch').oninput();
+ const box=walk($('exitEditor')).find(n=>n['aria-label']==='指定 前置 f1');
+ box.checked=true;box.onchange();await $('preview').onclick();
+ assert.deepEqual([...manager.current().manualNodes],['f1']);
+ assert.equal($('generate').disabled,false);
+ assert.equal(manager.publishedLast,null);
+ $('target').value='concord';await $('target').onchange();
+ assert.equal(links.at(-1),'/chain-export?target=concord&kind=ordinary');
+ assert.ok(calls.every(c=>c.url.startsWith('/api/subscriptions/ordinary/')));
 });

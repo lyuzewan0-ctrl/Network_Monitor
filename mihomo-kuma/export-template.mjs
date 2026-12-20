@@ -1,3 +1,4 @@
+import {ordinaryCompare} from './ordinary-export.mjs';
 import {region} from './core.mjs';
 import {configHash} from './source-catalog.mjs';
 import {policyNames,readableNames} from './export-names.mjs';
@@ -22,28 +23,55 @@ export function buildExport(data,selection,template,previousAliases={}){
  audit(out.sniffer?.sniff,['HTTP','TLS','QUIC'],'sniffer.sniff');
  for(const [key,value]of Object.entries(out.sniffer?.sniff??{}))audit(value,['ports','override-destination'],'sniffer.sniff.'+key);
  audit(out['geox-url'],['geoip','geosite','mmdb','asn'],'geox-url');
- if(doc['proxy-groups'])note(s.inherit.rules?'已调整':'未采用','proxy-groups',s.inherit.rules?'保留业务策略组，重建节点引用与地区匹配':'规则继承已关闭，使用简洁链式出口组');
+ if(doc['proxy-groups'])note(s.inherit.rules?'已调整':'未采用','proxy-groups',s.inherit.rules?'保留业务策略组，重建节点引用与地区匹配':'规则继承已关闭，使用简洁策略组');
  for(const k of localKeys)if(doc[k]!==undefined)note('未采用',k,'使用本次本机设置，来源监听器与密钥不复制');
  if(doc.profile)note('未采用','profile','来源运行状态与选择缓存不复制');
- const nodes=Object.values(data.sources).flatMap(src=>(src.nodes??[]).map(n=>({...n,sourceName:src.name}))),byKey=new Map(nodes.map(n=>[n.key,n]));
+ const ordinary=s.routingMode==='ordinary';
+ // Keep imported rule references to 节点选择 pointing to the actual node picker.
+ const selector=ordinary?groups.findIndex(g=>g.name==='节点选择'):-1;
+ if(selector>=0){
+  groups.splice(selector,1);
+  if(groups.some(g=>g.name==='节点选择'))errors.push('模板中有多个同名的节点选择组');
+  note('已调整','节点选择','用本次入选名单重建模板中的同名策略组，保留引用它的规则。');
+ }
+ const nodes=Object.values(data.sources).filter(src=>!ordinary||src.kind==='front').flatMap(src=>(src.nodes??[]).map(n=>({...n,sourceName:src.name}))),byKey=new Map(nodes.map(n=>[n.key,n]));
  const occupied=new Set([...builtin,...groups.map(g=>g.name)]);
  function unique(base){let name=base,index=2;while(occupied.has(name))name=base+'（'+index+++'）';occupied.add(name);return name;}
- const free=s.routingMode==='free',master=unique(free?'出口选择':'链式出口'),frontGroup=free?unique('前置选择'):null;
+ const free=s.routingMode==='free',master=unique(ordinary?'节点选择':free?'出口选择':'链式出口'),frontGroup=free?unique('前置选择'):null;
  const perBack=s.routingMode==='per-back';
  // The scores only affect membership and the order inside each policy.
  // A score change must never reorder exits or rewrite unrelated definitions.
  const rows=perBack?[...selection.selected].sort((a,b)=>a.id.localeCompare(b.id)):selection.selected;
- const frontKeys=[...new Set(rows.map(p=>p.frontKey))],backKeys=[...new Set(rows.map(p=>p.backKey))];
+ const frontKeys=ordinary?[]:[...new Set(rows.map(p=>p.frontKey))],backKeys=ordinary?[]:[...new Set(rows.map(p=>p.backKey))];
  if(perBack){frontKeys.sort();backKeys.sort();}
  const combinations=frontKeys.length*backKeys.length;
  if(free&&combinations!==selection.selected.length)errors.push(`自由搭配会允许 ${combinations} 个交叉组合，但当前仅入选 ${selection.selected.length} 个。为保留数量上限、固定／排除、范围和核验筛选，请改用固定组合模式，或调整选择使交叉组合全部入选。`);
- const entries=frontKeys.map(key=>{const f=byKey.get(key);return {id:'front:'+key,base:free?f.name:'前置｜'+f.name,source:f.sourceName};});
+ const entries=ordinary?rows.map(n=>({id:'pair:'+n.id,base:n.name,source:n.source})):frontKeys.map(key=>{const f=byKey.get(key);return {id:'front:'+key,base:free?f.name:'前置｜'+f.name,source:f.sourceName};});
  if(free)for(const key of backKeys){const b=byKey.get(key);entries.push({id:'back:'+key,base:b.name,source:b.sourceName});}
- else for(const p of rows){const f=byKey.get(p.frontKey),b=byKey.get(p.backKey);entries.push({id:'pair:'+p.id,base:f.name+' → '+b.name,source:f.sourceName+' → '+b.sourceName});}
+ else if(!ordinary)for(const p of rows){const f=byKey.get(p.frontKey),b=byKey.get(p.backKey);entries.push({id:'pair:'+p.id,base:f.name+' → '+b.name,source:f.sourceName+' → '+b.sourceName});}
  if(perBack)for(const key of backKeys)entries.push({id:'exit:'+key,base:'出口｜'+byKey.get(key).name});
- const names=perBack?policyNames(entries,occupied,previousAliases):readableNames(entries,occupied);
+ const stable=perBack||ordinary&&(s.policy.type==='smart'||Object.values(s.policy.overrides).includes('smart'));
+ const names=stable?policyNames(entries,occupied,previousAliases):readableNames(entries,occupied);
  const fNames=new Map(),pairNames=new Map(),proxies=[],naming=[],exitGroups=[],policies=[];
- for(const key of frontKeys){
+ if(ordinary){
+  for(const row of rows){
+   const name=names.get('pair:'+row.id);
+   pairNames.set(row.id,name);
+   proxies.push({...structuredClone(byKey.get(row.id).config),name});
+   naming.push({kind:'普通节点',name,source:row.source,dialer:'—'});
+  }
+  const addGroup=(label,key,list)=>{
+   const {group,preview}=buildPolicyGroup(unique(label),key,list,pairNames,s);
+   exitGroups.push(group);policies.push(preview);
+  };
+  if(rows.length&&s.globalGroup)addGroup('全局优选','all',[...rows].sort(ordinaryCompare(s.by)));
+  if(s.regionGroups){
+   const labels=new Intl.DisplayNames('zh-CN',{type:'region'});
+   for(const code of new Set(rows.map(n=>n.region))){
+    addGroup((code==='OTHER'?'其他地区':labels.of(code))+'优选',code,rows.filter(n=>n.region===code));
+   }
+  }
+ }else for(const key of frontKeys){
   const f=byKey.get(key),name=names.get('front:'+key);
   if(perBack&&f.config['dialer-proxy'])errors.push('前置不能依赖其他拨号节点：'+name);
   fNames.set(key,name);
@@ -51,7 +79,7 @@ export function buildExport(data,selection,template,previousAliases={}){
   naming.push({kind:'前置',name,source:f.sourceName,dialer:'—'});
  }
  const emitted=new Set();
- for(const p of rows){
+ if(!ordinary)for(const p of rows){
   const f=byKey.get(p.frontKey),b=byKey.get(p.backKey),name=names.get((free?'back:'+p.backKey:'pair:'+p.id)),dialer=free?frontGroup:fNames.get(p.frontKey);
   pairNames.set(p.id,name);
   if(emitted.has(name))continue;
@@ -69,17 +97,18 @@ export function buildExport(data,selection,template,previousAliases={}){
   }
  }
  const paths=perBack?exitGroups.map(g=>g.name):[...new Set(pairNames.values())],sourceNodes=new Set([...(doc.proxies??doc.payload??[]).map(n=>n.name),...Object.values(doc['proxy-providers']??{}).flatMap(p=>(p.payload??[]).map(n=>n.name)),...Object.values(data.sources).filter(src=>src.id===template?.id).flatMap(src=>(src.nodes??[]).map(n=>n.name))]);
- note('已调整','节点名称',perBack?'原名附稳定短标识。沿用上次发布的同一成员别名，以保留客户端选择和调度历史。':'保留原名；重名时添加来源，再使用短编号区分。内部身份不作为显示名称');
- note('已调整','链式结构',perBack?'按后置分组，每个成员都是经独立前置拨号的完整路径。组内切换保持相同后置，实际 IP 由提供商决定。':free?'自由搭配：先选前置，再选出口；切换前置会改变路径。下方监测、核验和地区证据仅属于具体组合，不代表切换后的实时状态':'固定组合：每个“前置 → 出口”保持具体拨号关系；前置定义不加入业务策略组');
+ note('已调整','节点名称',stable?'原名附稳定短标识。沿用上次发布的同一成员别名，以保留客户端选择和调度历史。':'保留原名；重名时添加来源，再使用短编号区分。内部身份不作为显示名称');
+ if(ordinary)note('已调整','节点选择','全部入选节点可直接选择，优选组复用同一份节点定义。');
+ else note('已调整','链式结构',perBack?'按后置分组，每个成员都是经独立前置拨号的完整路径。组内切换保持相同后置，实际 IP 由提供商决定。':free?'自由搭配：先选前置，再选出口；切换前置会改变路径。下方监测、核验和地区证据仅属于具体组合，不代表切换后的实时状态':'固定组合：每个“前置 → 出口”保持具体拨号关系；前置定义不加入业务策略组');
  const groupNames=new Set(groups.map(g=>g.name));if(groupNames.size!==groups.length||groups.some(g=>typeof g.name!=='string'||builtin.has(g.name)))errors.push('模板策略组名称重复或与内置出站冲突');
- const target=(name,where)=>{if(name==='GLOBAL'){note('已调整',where,'GLOBAL 收敛至链式出口总组，避免直接使用前置');return master;}if(builtin.has(name)||groupNames.has(name))return name;if(sourceNodes.has(name))return master;errors.push(where+' 含失效策略引用：'+String(name).replace(/https?:\/\/\S+/g,'[地址]'));return 'REJECT';};
+ const target=(name,where)=>{if(ordinary&&name===master)return master;if(name==='GLOBAL'){note('已调整',where,ordinary?'GLOBAL 使用节点选择组':'GLOBAL 收敛至链式出口总组，避免直接使用前置');return master;}if(builtin.has(name)||groupNames.has(name))return name;if(sourceNodes.has(name))return master;errors.push(where+' 含失效策略引用：'+String(name).replace(/https?:\/\/\S+/g,'[地址]'));return 'REJECT';};
  for(const g of groups){
   const country=region(g.name),isRegion=country!=='OTHER',filtered=perBack?
    policies.filter(group=>exitRegions.get(group.backKey)===country).map(group=>group.name):
    [...new Set(rows.filter(p=>(free?exitRegions.get(p.backKey):p.region)===country).map(p=>pairNames.get(p.id)))];
   const expansion=g.use?.length||g['include-all']||g['include-all-proxies']||g['include-all-providers'];
-  if(isRegion){g.proxies=filtered.length?filtered:[s.regionFallback==='chain'?master:'REJECT'];note('已调整',g.name,filtered.length?'按链式最终出口地区 '+country+' 匹配 '+filtered.length+' 条':'最终出口地区 '+country+' 无有效匹配；回退到'+(s.regionFallback==='chain'?'链式出口总组':'拒绝连接'));}
-  else {g.proxies=[...new Set([...(g.proxies??[]).flatMap(n=>sourceNodes.has(n)?paths:[target(n,'策略组 '+g.name)]),...(expansion?paths:[])])];if(!g.proxies.length){g.proxies=[master];note('已调整',g.name,'空组回退到链式出口总组');}}
+  if(isRegion){g.proxies=filtered.length?filtered:[s.regionFallback==='chain'?master:'REJECT'];note('已调整',g.name,filtered.length?'按出口地区 '+country+' 匹配 '+filtered.length+' 条':'最终出口地区 '+country+' 无有效匹配；回退到'+(s.regionFallback==='chain'?master:'拒绝连接'));}
+  else {g.proxies=[...new Set([...(g.proxies??[]).flatMap(n=>sourceNodes.has(n)?paths:[target(n,'策略组 '+g.name)]),...(expansion?paths:[])])];if(!g.proxies.length){g.proxies=[master];note('已调整',g.name,'空组回退到'+master);}}
   if(isRegion&&(free||perBack))note('已调整',g.name+'.地区依据','仅当该出口经所有入选前置的有效最终地区一致时归入地区组；证据不足或不一致时采用地区缺口回退');
   for(const key of ['use','include-all','include-all-proxies','include-all-providers','filter','exclude-filter','exclude-type'])if(g[key]!==undefined){delete g[key];note('已调整',g.name+'.'+key,'已按所选具体链路展开，防止重新引入全部节点');}
   if(g['dialer-proxy']){delete g['dialer-proxy'];note('未采用',g.name+'.dialer-proxy','拨号关系由具体链式节点定义');}
@@ -116,11 +145,11 @@ export function buildExport(data,selection,template,previousAliases={}){
  const graph=new Map(groups.map(g=>[g.name,g.proxies.filter(n=>groupNames.has(n))]));
  function cycle(edges,label){const done=new Set(),active=new Set();function walk(n){if(active.has(n)){errors.push(label+'存在循环引用：'+n);return;}if(done.has(n))return;active.add(n);for(const k of edges.get(n)??[])walk(k);active.delete(n);done.add(n);}for(const n of edges.keys())walk(n);}
  cycle(graph,'策略组');cycle(subEdges,'子规则');
- out.proxies=proxies;out['proxy-providers']={};out['proxy-groups']=[...(free?[{name:frontGroup,type:'select',proxies:[...fNames.values()]}]:[]),{name:master,type:'select',proxies:paths.length?paths:['REJECT']},...exitGroups,...groups];
+ out.proxies=proxies;out['proxy-providers']={};out['proxy-groups']=[...(free?[{name:frontGroup,type:'select',proxies:[...fNames.values()]}]:[]),{name:master,type:'select',proxies:ordinary?[...exitGroups.map(g=>g.name),...paths,'DIRECT']:paths.length?paths:['REJECT']},...exitGroups,...groups];
  note('已调整','proxies / proxy-providers','按所选节点重建；provider 展开为具体定义，移除远程节点依赖及自动健康检查');
- out['mixed-port']=s.local.port;out['allow-lan']=s.local.allowLan;out['bind-address']=s.local.allowLan?'*':'127.0.0.1';out['external-controller']=s.local.controller;out.secret=s.local.secret;out.tun={enable:s.local.tun};out.profile={'store-selected':perBack,'store-fake-ip':false};
+ out['mixed-port']=s.local.port;out['allow-lan']=s.local.allowLan;out['bind-address']=s.local.allowLan?'*':'127.0.0.1';out['external-controller']=s.local.controller;out.secret=s.local.secret;out.tun={enable:s.local.tun};out.profile={'store-selected':perBack||ordinary,'store-fake-ip':false};
  if(s.local.tun)note('已调整','tun','独立启用 TUN；使用该文件时可能需要管理员权限与系统路由授权');
  if(out['geox-url']||out['geo-auto-update'])dependencies.push('GEO 数据下载／自动更新');
  const deps=[...new Set(dependencies)];if(deps.length&&!s.allowExternal)errors.push('模板含外部依赖；请检查依赖清单并启用“保留外部依赖”，或调整模板／继承选项');
- return {config:out,notes,naming,policies,aliases:perBack?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
+ return {config:out,notes,naming,policies,aliases:stable?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
 }

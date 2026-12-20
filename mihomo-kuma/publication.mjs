@@ -9,11 +9,13 @@ import {yaml} from './subscription-model.mjs';
 export const PUBLICATION_PORT=config.ports.publication;
 export const freshToken=()=>randomBytes(32).toString('base64url');
 const loopback=ip=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
-const route=target=>target==='concord'?'/concord.yaml':'/chain.yaml';
+const routes=new Map([['mihomo','/chain.yaml'],['concord','/concord.yaml'],
+ ['ordinary-mihomo','/ordinary-mihomo.yaml'],['ordinary-concord','/ordinary-concord.yaml']]);
+const route=target=>routes.get(target);
 const fingerprint=raw=>createHash('sha256').update(raw).digest('hex');
 const valid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 export function authorized(req,token,hosts,target='mihomo'){
- if(!loopback(req.socket.remoteAddress)||!hosts.includes(req.headers.host)||req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return false;
+ if(!routes.has(target)||!loopback(req.socket.remoteAddress)||!hosts.includes(req.headers.host)||req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return false;
  const prefix=route(target)+'?token=';
  if(!valid(token)||!req.url?.startsWith(prefix))return false;
  const supplied=req.url.slice(prefix.length);
@@ -23,7 +25,8 @@ export function createPublicationServer({snapshot,token,hosts,onDownload=()=>{},
  // No control routes, filesystem routing, proxying, request or credential logs.
  const server=http.createServer((req,res)=>{
   const send=(code,body,extra={})=>{res.writeHead(code,{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra});res.end(req.method==='HEAD'?undefined:body);};
-  const target=req.url?.startsWith('/concord.yaml?')?'concord':'mihomo';
+  const target=[...routes].find(([,path])=>req.url?.startsWith(path+'?'))?.[0];
+  if(!target)return send(404,'NOT_FOUND');
   if(!authorized(req,token(target),hosts,target))return send(404,'NOT_FOUND');
   if(!['GET','HEAD'].includes(req.method))return send(405,'READ_ONLY',{Allow:'GET, HEAD'});
   const last=snapshot(target);if(!last?.output)return send(503,'NO_PUBLISHED_CONFIGURATION',{'Retry-After':'60'});
@@ -31,7 +34,7 @@ export function createPublicationServer({snapshot,token,hosts,onDownload=()=>{},
   const headers={ETag:etag,'profile-update-interval':String(intervalHours(target))};
   if(req.headers['if-none-match']?.split(',').some(v=>v.trim()===etag))return send(304,undefined,headers);
   res.once('finish',()=>{if(req.method==='GET')onDownload(target);});
-  const file=target==='concord'?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
+  const file='network-monitor-'+route(target).slice(1);
   send(200,raw,{...headers,'Content-Type':'application/yaml; charset=utf-8','Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
  });
  server.requestTimeout=15000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
@@ -42,8 +45,9 @@ export class Publication{
  constructor(root,exporter,{vault,network={},target=exporter.target??'mihomo'}={}){
   if(!['mihomo','concord'].includes(target)||exporter.target&&exporter.target!==target)throw Error('EXPORT_INVALID_TARGET');
   Object.assign(this,{root,exporter,network,target});
+  this.key=exporter.ordinary?'ordinary-'+target:target;
   this.queue=Promise.resolve();this.downloads=0;this.lastDownloadAt=null;
-  this.vault=vault??new SourceVault(root,target==='mihomo'?'publication-token':'publication-concord-token');
+  this.vault=vault??new SourceVault(root,this.key==='mihomo'?'publication-token':'publication-'+this.key+'-token');
  }
  async init(){
   this.state=await this.vault.read();
@@ -59,12 +63,12 @@ export class Publication{
   this.queue=task.catch(()=>{});return task;
  }
  links(){
-  const suffix=route(this.target)+'?token='+this.state.token;
+  const suffix=route(this.key)+'?token='+this.state.token;
   return {local:'http://127.0.0.1:'+PUBLICATION_PORT+suffix,tailscale:this.network.baseUrl?this.network.baseUrl+suffix:null};
  }
  async status(){
   const links=this.links(),last=this.exporter.publishedLast;
-  return {target:this.target,ready:!!last?.output,publishedAt:last?.at??null,revision:last?.output?fingerprint(last.output).slice(0,16):null,
+  return {target:this.target,ordinary:!!this.exporter.ordinary,ready:!!last?.output,publishedAt:last?.at??null,revision:last?.output?fingerprint(last.output).slice(0,16):null,
    links,network:this.network,downloads:this.downloads,lastDownloadAt:this.lastDownloadAt,client:await this.clientStatus(links)};
  }
  async clientStatus(links){
@@ -77,7 +81,7 @@ export class Publication{
   }catch{return unavailable;}
  }
  server(...others){
-  const all=new Map([this,...others].map(item=>[item.target,item]));
+  const all=new Map([this,...others].map(item=>[item.key,item]));
   return createPublicationServer({
    hosts:['127.0.0.1:'+PUBLICATION_PORT,...(this.network.hosts??[])],
    snapshot:target=>all.get(target)?.exporter.publishedLast,

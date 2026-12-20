@@ -5,13 +5,24 @@ import path from 'node:path';
 import {createServer} from '../stability-server.mjs';
 import {StabilityStore} from '../stability-store.mjs';
 import {ExportManager,TARGETS} from '../export-manager.mjs';
+import {digest} from '../core.mjs';
 import {fixture,template,now} from './export-fixture.mjs';
 const root=await fs.mkdtemp(path.join(os.tmpdir(),'export-ui-')),store=new StabilityStore(':memory:'),{data,evidence}=fixture();
-const managers={},revisions={mihomo:1,concord:1};
+const samples=data.sources.b.nodes.flatMap((b,i)=>data.sources.s.nodes.slice(0,4-i).map((f,j)=>({
+ key:digest(['chain-link-v1','s',f.key,'b',b.key]),frontKey:f.key,backKey:b.key,configVersion:digest(['v1','v1']),
+ samples:150,rankingEligible:true,riskScore:j+i/10,p95:80+j*60,failureRate:j/100
+})));
+evidence.chain.batch.targets=samples;
+evidence.chain.ranking.targets=samples;
+evidence.chain.settings.preferences={enabled:true,groups:[{key:'b1',pinned:true,locked:[]}]};
+evidence.ordinary=data.sources.s.nodes.map((f,i)=>({key:f.key,active:true,configVersion:'v1',
+ effectiveRegion:['US','JP','US','HK'][i],rankingEligible:true,samples:150,riskScore:i/5,p95:110+i*32,failureRate:i/100,mbps:i===2?null:80-i*10}));
+const managers={},revisions={};
 let at=now;
-for(const target of TARGETS){
+for(const ordinary of [false,true])for(const target of TARGETS){
+ const key=ordinary?'ordinary-'+target:target;revisions[key]=1;
  const vault={value:{},async read(){return structuredClone(this.value);},async write(v){this.value=structuredClone(v);}};
- managers[target]=await new ExportManager(root,{vault,target,library:()=>data,evidence:()=>evidence,clock:()=>++at,
+ managers[key]=await new ExportManager(root,{vault,target,ordinary,library:()=>data,evidence:()=>evidence,clock:()=>++at,
   templates:()=>managers.mihomo.state.templates}).init();
 }
 await managers.mihomo.capture('s','完整示例模板',template().doc);
@@ -19,15 +30,17 @@ const probe={kernel:'mihomo',defaultKernel:'mihomo',override:null,ordinary:{kern
 let generateAttempts=0;
 const client=async(route,input)=>{
  try{
-  const target=route.startsWith('/concord/')?'concord':'mihomo',exporter=managers[target];
+  const ordinary=route.startsWith('/ordinary/');
+  if(ordinary)route=route.slice('/ordinary'.length);
+  const target=route.startsWith('/concord/')?'concord':'mihomo',key=ordinary?'ordinary-'+target:target,exporter=managers[key];
   route=route.replace(/^\/concord\//,'/');
   if(input?.target&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
   let result;
   if(route==='/publication-state'||route==='/publication-reset'){
-   if(route==='/publication-reset')revisions[target]++;
+   if(route==='/publication-reset')revisions[key]++;
    const last=exporter.publishedLast;
-   result={target,ready:!!last,publishedAt:last?.at??null,revision:last?.configHash.slice(0,16),
-    links:{local:'https://example.invalid/'+target+'.yaml?fixture='+revisions[target]},client:{hasCurrent:false,imported:{}}};
+   result={target,ordinary,ready:!!last,publishedAt:last?.at??null,revision:last?.configHash.slice(0,16),
+    links:{local:'https://example.invalid/'+key+'.yaml?fixture='+revisions[key]},client:{hasCurrent:false,imported:{}}};
   }else if(route==='/export-download')return {status:exporter.publishedLast?200:404,body:exporter.publishedLast?.output??'',type:'application/yaml'};
   else if(route==='/export-state')result={...exporter.status(),probe};
   else if(route==='/export-preview')result=(await exporter.prepare()).public;

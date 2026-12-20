@@ -89,6 +89,7 @@ test('generate the reviewed trimmed matrix after a score change; freeze the newl
     vault:{read:async () => ({}), write:async () => {}}, library:() => data,
     evidence:() => evidence, clock:() => now, validate:async () => {}, publish:async () => {}
   }).init();
+  await manager.draft({settings:{guided:false,routingMode:'fixed-paths'}});
   const preview = (await manager.prepare()).public;
   assert.equal(preview.errors.length, 0);
   assert.equal(preview.counts.pairs, 4);

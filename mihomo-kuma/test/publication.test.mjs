@@ -12,6 +12,8 @@ const memory=()=>({value:{},async read(){return structuredClone(this.value);},as
 async function setup(t){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'publication-test-')),{data,evidence}=fixture(),vault=memory(),access=memory();let validations=0,reads=0,reject=false,writeFail=false,gate;
  const options={vault,library:()=>data,evidence:()=>{reads++;return evidence;},clock:()=>now,validate:async()=>{validations++;if(gate)await gate;if(reject)throw Error('SECRET_CREDENTIAL');},publish:async()=>{if(writeFail)throw Error('disk full');}};
+ // This suite exercises changes to the global pair limit in a saved legacy recipe.
+ vault.value.draft={routingMode:'fixed-paths',mode:'follow'};
  const exporter=await new ExportManager(root,options).init(),publication=await new Publication(root,exporter,{vault:access}).init();
  const server=publication.server();await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{await new Promise(r=>server.close(r));await fs.rm(root,{recursive:true,force:true});});

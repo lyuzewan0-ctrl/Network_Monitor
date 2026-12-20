@@ -5,22 +5,28 @@ import {poolTrimPlans} from './export-pool-trim.mjs';
 import {RANKING_POLICY} from './stability-analysis.mjs';
 import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
 import {DEFAULT_POLICY,normalizePolicy,pathEvidence,comparePolicy} from './path-policy.mjs';
-export const DEFAULT_EXPORT={independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
+export const DEFAULT_EXPORT={guided:false,groupScope:'all',selectedBacks:[],independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
 export const pairId=(f,b)=>f+'::'+b;
 export function settings(value={}){
  const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
  const bad=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
+ if(typeof s.guided!=='boolean'||!['all','pinned','custom'].includes(s.groupScope))bad();
+ if(s.guided){
+  s.independent=s.routingMode==='per-back';
+  s.mode=s.routingMode==='fixed-paths'?'fixed':'follow';
+  if(s.independent)s.scope='pool';
+ }
  if(!['pool','pool-first','manual'].includes(s.scope)||!['follow','fixed'].includes(s.mode)||!['fixed-paths','free','per-back'].includes(s.routingMode)||!['6h','24h','1week'].includes(s.window)||!['chain','reject'].includes(s.regionFallback))bad();
  if(['independent','diverse','confirmChanges'].some(k=>typeof s[k]!=='boolean')||
     !Number.isInteger(s.perBackLimit)||s.perBackLimit<1||s.perBackLimit>100||
     !s.pathRules||typeof s.pathRules!=='object'||Array.isArray(s.pathRules)||Object.keys(s.pathRules).length>2000)bad();
  for(const [key,rule] of Object.entries(s.pathRules)){
   if(!key||key.length>200||!rule||!['risk','latency'].includes(rule.by)||
-     !Number.isInteger(rule.limit)||rule.limit<1||rule.limit>100||Object.keys(rule).some(k=>!['limit','by'].includes(k)))bad();
+     (rule.limit!==undefined&&(!Number.isInteger(rule.limit)||rule.limit<1||rule.limit>100))||Object.keys(rule).some(k=>!['limit','by'].includes(k)))bad();
  }
  s.policy=normalizePolicy(s.target,s.policy);
  for(const [k,max] of [['frontLimit',100],['backLimit',100],['pairLimit',1000]])if(!Number.isInteger(s[k])||s[k]<1||s[k]>max)bad();
- for(const k of ['pinFronts','pinBacks','pinPairs','excludeFronts','excludeBacks','excludePairs','fixedPairs']){if(!Array.isArray(s[k])||s[k].length>2000||s[k].some(x=>typeof x!=='string'||x.length>200))bad();s[k]=[...new Set(s[k])];}
+ for(const k of ['pinFronts','pinBacks','pinPairs','excludeFronts','excludeBacks','excludePairs','fixedPairs','selectedBacks']){if(!Array.isArray(s[k])||s[k].length>2000||s[k].some(x=>typeof x!=='string'||x.length>200))bad();s[k]=[...new Set(s[k])];}
  for(const v of [s.verifiedOnly,s.allowExternal,...Object.values(s.inherit),s.local.allowLan,s.local.tun])if(typeof v!=='boolean')bad();
  if(typeof s.templateId!=='string'||s.templateId.length>100||!Number.isInteger(s.local.port)||s.local.port<0||s.local.port>65535||typeof s.local.secret!=='string'||s.local.secret.length>512||typeof s.local.controller!=='string'||s.local.controller&&!/^127\.0\.0\.1:\d{1,5}$/.test(s.local.controller))bad();
  if(s.local.controller&&(!s.local.secret||Number(s.local.controller.split(':')[1])>65535||Number(s.local.controller.split(':')[1])<1))bad();
@@ -30,9 +36,42 @@ export function chainFrontIdentity(f){
  return {key:f.chainKey??f.key,source:f.chainSourceId??f.sourceId,
    version:f.chainConfig&&signature(f.chainConfig)!==signature(f.config)?f.configVersion:f.chainVersion??f.configVersion};
 }
-export function selectExport(data,evidence={},input={},now=Date.now()){
- const s=settings(input),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
+// Resolve monitor membership on every preview and unattended run. Never
+// store the resulting list as manual pins in the draft or published recipe.
+export function monitoredPins(chain){
+ const p=chain.settings?.preferences;
+ if(!p?.enabled)return [];
+ const groups=chain.tree?.groups??p.groups??[];
+ return [...new Set([...groups.filter(g=>g.pinned||g.locked?.length).map(g=>g.key),
+  ...(!p.groups?p.items??[]:[]).map(n=>n.key)])];
+}
+export function selectExport(data,evidence={},input={},now=Date.now(),reviewedIds){
+ const recipe=settings(input),s=structuredClone(recipe),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
  const ordinary=new Map((evidence.ordinary??[]).map(n=>[n.key,n])),chain=evidence.chain??{},targets=chain.batch?.targets??[],rank=new Map((chain.ranking?.targets??[]).map(n=>[n.key,n])),exits=new Map((chain.exits??[]).map(n=>[n.key+'@'+n.version,n]));
+ const grouped=s.guided&&s.routingMode==='per-back';
+ const monitored=new Set(targets.map(t=>t.backKey)),monitorPins=monitoredPins(chain);
+ const scopeKeys=grouped?new Set(s.groupScope==='pinned'?monitorPins:s.groupScope==='custom'?s.selectedBacks:monitored):null;
+ if(s.guided){
+  if(s.routingMode==='free'){
+   const total=s.frontLimit*s.backLimit;
+   if(total>1000)errors.push('自由搭配最多支持 1000 条组合，请减少前置或后置数量。');
+   s.pairLimit=Math.min(1000,total);
+  }else{
+   // Group quotas or the explicit list determine actual counts. Old global
+   // limits remain available for a later switch back to free selection.
+   s.frontLimit=s.backLimit=s.pairLimit=1000;
+   if(grouped){
+    for(const k of s.pinBacks)scopeKeys.add(k);
+    for(const id of s.pinPairs)scopeKeys.add(id.split('::')[1]);
+    for(const k of s.excludeBacks)scopeKeys.delete(k);
+    if(!scopeKeys.size)errors.push(s.groupScope==='pinned'?'没有固定后置，请先在链式监控中固定后置或组合。':'请选择至少一个在监后置。');
+   }else{
+    s.pinFronts=[];s.pinBacks=[];s.pinPairs=[];
+    if(!s.fixedPairs.length)errors.push('请勾选至少一条要导出的组合。');
+   }
+  }
+ }
+ if(reviewedIds){s.mode='fixed';s.fixedPairs=reviewedIds;}
  const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
  const independent=perBack&&s.independent;
  const currentTargets=new Map(targets.map(t=>[t.key,t.configVersion]));
@@ -57,7 +96,7 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
    const subject={key,frontKey:ck,backKey:b.key,ordinaryKey:f.key,sourceIds:[fs,f.sourceId,b.sourceId]};
    const verified=!!(!proof?.manualExcluded&&proof?.verified&&proof.ip&&now>=proof.at&&now-proof.at<freshMs&&proofAllowed(rules,subject,proof.at,now));
    const pinned=pinnedPairs.has(id)||pinnedFronts.has(f.key)||pinnedBacks.has(b.key),fixed=fixedPairs.has(id);
-   const inScope=s.mode==='fixed'?fixed:pinned||s.scope==='pool-first'||s.scope==='pool'&&current;
+   const inScope=(!scopeKeys||scopeKeys.has(b.key))&&(s.mode==='fixed'?fixed:pinned||s.scope==='pool-first'||s.scope==='pool'&&current);
    let exclusion;
    if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
    else if(excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
@@ -96,7 +135,7 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
  // A per-exit group needs redundancy. Applying the legacy "drop worst axis"
  // rule to a two-front pool would remove its only standby. Keep both axes and
  // use the configured quotas plus quantized scores for these groups instead.
- const plans=perBack?[{cuts:[],frontLimit:s.frontLimit,backLimit:s.backLimit}]:poolTrimPlans(candidates,chain.batch,s,poolEvidence);
+ const plans=perBack||s.guided?[{cuts:[],frontLimit:s.frontLimit,backLimit:s.backLimit}]:poolTrimPlans(candidates,chain.batch,s,poolEvidence);
  for(const plan of plans){
   eligible=plan.cuts.length?candidates.filter(path=>plan.cuts.every(cut=>path[cut.axis]!==cut.key)):candidates;
   allocation=allocate(eligible,{...s,frontLimit:plan.frontLimit,backLimit:plan.backLimit},all);
@@ -121,13 +160,18 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
   if(pending)warnings.push(pending+' 个后置存在未核验路径，仅能固定后置节点。需要相同出口 IP 时，请启用有效核验筛选。');
  }
  const pairLimit=Math.min(s.pairLimit,applied.frontLimit*applied.backLimit);
- const shortfall={fronts:Math.max(0,applied.frontLimit-fs.size),backs:Math.max(0,applied.backLimit-bs.size),pairs:Math.max(0,pairLimit-chosen.length)};
- if(Object.values(shortfall).some(Boolean))warnings.push('数量为上限；范围、固定／排除、有效核验或组合上限导致未填满，请查看数量缺口。');
+ const derived=s.guided&&s.routingMode!=='free';
+ const shortfall=derived?{fronts:0,backs:0,pairs:0}:{fronts:Math.max(0,applied.frontLimit-fs.size),backs:Math.max(0,applied.backLimit-bs.size),pairs:Math.max(0,pairLimit-chosen.length)};
+ if(Object.values(shortfall).some(Boolean))warnings.push(s.guided?'部分名额未填满，已按可完整搭配的前置和后置计算组合数。':'数量为上限；范围、固定／排除、有效核验或组合上限导致未填满，请查看数量缺口。');
  for(const n of chosen)n.scoreBasis=n.pairMonitored?'组合成绩':n.samples?'前置成绩，不代表组合已监测':'暂无有效成绩';
- return {settings:s,selected:chosen,members,excluded,trimmed,limits:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
+ if(grouped&&s.mode==='follow'){
+  const empty=[...scopeKeys].filter(key=>!bs.has(key));
+  if(empty.length)warnings.push('未选入 '+empty.length+' 个后置，暂无符合条件的组合。');
+ }
+ return {settings:recipe,scopeKeys:scopeKeys?[...scopeKeys].sort():null,selected:chosen,members,excluded,trimmed,limits:derived?null:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
 }
 
-const groupLimit=(s,key)=>Object.hasOwn(s.pathRules,key)?s.pathRules[key].limit:s.perBackLimit;
+const groupLimit=(s,key)=>Object.hasOwn(s.pathRules,key)?(s.pathRules[key].limit??s.perBackLimit):s.perBackLimit;
 export function comparePath(a,b,s){
  const by=Object.hasOwn(s.pathRules,a.backKey)?s.pathRules[a.backKey].by:'risk';
  const latency=(a.p95??Infinity)-(b.p95??Infinity);
@@ -144,15 +188,40 @@ function allocate(candidates,s,all){
  const fronts=new Set(s.pinFronts),backs=new Set(s.pinBacks),used=new Set();
  const fits=n=>(!independent||(counts.get(n.backKey)??0)<groupLimit(s,n.backKey))&&chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
  const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);counts.set(n.backKey,(counts.get(n.backKey)??0)+1);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};
+ const groupedLimitError=n=>s.guided&&independent?'固定组合超过该后置的导出上限，请增加名额或解除固定：'+n.name:s.guided?'所选组合超过可导出数量，请减少选择或调整数量。':'固定组合超过前置、后置或组合上限';
  const pinPairs=new Set(s.pinPairs);
- for(const n of candidates.filter(n=>n.fixed||pinPairs.has(n.id)).sort(cmp))if(!add(n))errors.push('固定组合超过前置、后置或组合上限');
+ for(const n of candidates.filter(n=>n.fixed||pinPairs.has(n.id)).sort(cmp))if(!add(n))errors.push(groupedLimitError(n));
  // Reserve pinned axes before filling the remaining quota; pins consume normal slots.
  const matching=new Map(),missingFronts=s.pinFronts.filter(k=>!fs.has(k)),missingBacks=new Set(s.pinBacks.filter(k=>!bs.has(k)));
  function match(f,seen=new Set()){for(const n of candidates.filter(n=>n.frontKey===f&&missingBacks.has(n.backKey)).sort(cmp)){if(seen.has(n.backKey))continue;seen.add(n.backKey);const prior=matching.get(n.backKey);if(!prior||match(prior.frontKey,seen)){matching.set(n.backKey,n);return true;}}return false;}
  for(const f of missingFronts)match(f);
  for(const n of matching.values())if(!add(n))errors.push('固定成员所需组合超过额度');
  for(const [keys,axis,set] of [[s.pinFronts,'frontKey',fs],[s.pinBacks,'backKey',bs]])for(const key of keys)if(!set.has(key)){const n=candidates.filter(n=>n[axis]===key&&fits(n)).sort(cmp)[0];if(n)add(n);else errors.push('固定成员无法在当前额度、排除或核验条件下组成路径：'+(all.find(n=>n.key===key)?.name??key));}
- if(s.mode==='follow'&&independent){
+ if(s.mode==='follow'&&s.guided&&s.routingMode==='free'){
+  // Every enabled cross must pass the filters. Expand a complete rectangle
+  // without synthesizing any missing or excluded edge.
+  const byId=new Map(candidates.map(n=>[n.id,n]));
+  const sorted=[...candidates].sort(cmp);
+  const connect=(fk,bk)=>byId.get(pairId(fk,bk));
+  const expand=(fk,bk)=>{
+   const fNew=!fronts.has(fk),bNew=!backs.has(bk);
+   if(!fNew&&!bNew||fronts.size+Number(fNew)>s.frontLimit||backs.size+Number(bNew)>s.backLimit)return;
+   if((fronts.size+Number(fNew))*(backs.size+Number(bNew))>s.pairLimit)return;
+   const extra=[connect(fk,bk)];
+   if(fNew)for(const b of backs)extra.push(connect(fk,b));
+   if(bNew)for(const f of fronts)extra.push(connect(f,bk));
+   if(extra.every(Boolean))for(const n of extra)add(n);
+  };
+  for(const f of fronts)for(const b of backs){
+   const n=connect(f,b);
+   if(!n)errors.push('固定成员之间存在不可用的交叉组合，请调整固定或排除条件。');
+   else add(n);
+  }
+  for(const n of sorted){
+   if(fronts.size===s.frontLimit&&backs.size===s.backLimit)break;
+   expand(n.frontKey,n.backKey);
+  }
+ }else if(s.mode==='follow'&&independent){
   // The evidence gate bounds this list by the number of sampled paths.
   // Recompute diversity after each addition, including pinned members.
   while(chosen.length<s.pairLimit){

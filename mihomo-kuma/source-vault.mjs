@@ -5,6 +5,7 @@ import {platform} from '../platform/index.mjs';
 // Preserve the historical paths, including the separate publication tokens.
 // Only the storage adapter interprets the encrypted bytes.
 const names = new Set(['sources', 'chain-sources', 'subscriptions', 'export-settings',
+  'export-ordinary-mihomo','export-ordinary-concord','publication-ordinary-mihomo-token','publication-ordinary-concord-token',
   'export-concord', 'publication-token', 'publication-concord-token','webshare-api']);
 export function vaultName(name) {
   if (!names.has(name)) throw Error('VAULT_NAME_INVALID');

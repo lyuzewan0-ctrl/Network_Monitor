@@ -8,7 +8,9 @@ export async function secureDirectory(dir){
  await platform.protectExports(dir);
 }
 export function exportFile(root,target='mihomo'){
- return path.join(root,'runtime','generated','selected',target==='concord'?'concord.yaml':'chain.yaml');
+ const name={mihomo:'chain',concord:'concord','ordinary-mihomo':'ordinary-mihomo','ordinary-concord':'ordinary-concord'}[target];
+ if(typeof name!=='string')throw Error('EXPORT_INVALID_TARGET');
+ return path.join(root,'runtime','generated','selected',name+'.yaml');
 }
 export async function publishExport(root,raw,target='mihomo'){
  const dir=path.join(root,'runtime','generated','selected');await secureDirectory(dir);

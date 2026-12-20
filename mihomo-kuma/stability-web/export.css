@@ -112,3 +112,61 @@ main summary:hover { color:var(--accent-hover); }
  main summary small { display:block; margin-left:17px; }
  #review .metric { flex:1 0 42%; justify-content:space-between; padding:6px 10px; }
 }
+
+/* The same exit rows drive both ranked groups and explicit path selection. */
+#modePicker:not([hidden]) { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:14px 0; }
+#modePicker button { display:flex; flex-direction:column; align-items:start; gap:4px; padding:12px 16px; text-align:left; background:var(--surface); }
+#modePicker button[aria-pressed=true] { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+#modePicker small,#recipeHint,#legacyRecipe { font-size:13px; color:var(--muted); line-height:1.6; }
+#legacyRecipe { padding:10px 14px; border-left:3px solid var(--accent); background:var(--accent-soft); }
+.recipe-bar { display:flex; align-items:end; flex-wrap:wrap; gap:16px; margin-top:18px; }
+.recipe-bar input { width:110px; }
+#recipeCount { margin-left:auto; color:var(--accent); line-height:36px; }
+.exit-editor { overflow:auto; border:1px solid var(--border); border-radius:var(--radius); margin-bottom:12px; }
+.recipe-row { display:grid; grid-template-columns:34px minmax(160px,1fr) 84px 112px 130px 184px 44px; gap:12px; padding:10px 14px; align-items:center; min-width:865px; border-top:1px solid var(--border); }
+.recipe-row.exact { grid-template-columns:minmax(140px,1fr) 65px 65px; min-width:320px; }
+.recipe-row select { max-width:100%; width:100%; font-size:13px; }
+.recipe-row input[type=checkbox] { margin:0; width:17px; height:17px; }
+.recipe-row b { color:var(--accent); }
+.recipe-row.recipe-head { border-top:none; background:var(--accent-soft); color:var(--muted); font-size:12px; }
+.recipe-step,.recipe-actions { display:flex; gap:6px; align-items:center; }
+.recipe-step strong { width:24px; text-align:center; }
+.recipe-step button,.recipe-actions button { padding:4px 8px; min-height:30px; height:auto; font-size:13px; }
+.recipe-row .recipe-name { text-align:left; border:none; padding:0; font-weight:600; color:var(--accent); background:transparent; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.recipe-name::before { content:'▸'; margin-right:8px; }
+.recipe-name[aria-expanded=true]::before { content:'▾'; }
+.recipe-paths { margin:0 16px 12px; }
+.recipe-paths table { min-width:580px; }
+.recipe-paths > button { margin-bottom:8px; }
+.exit-editor > p { padding:0 14px; }
+#manualTools { margin-bottom:10px; }
+@media(max-width:760px){
+ #modePicker:not([hidden]) { gap:4px; }
+ #modePicker button { padding:10px 4px; align-items:center; font-size:13px; }
+ #modePicker small { display:none; }
+ #recipeCount { width:100%; line-height:1.5; margin:0; }
+ .recipe-row:not(.exact) { min-width:0; grid-template-columns:24px 1fr 1fr; gap:8px; padding:10px; }
+ .recipe-row.recipe-head:not(.exact) { display:none; }
+ .recipe-row:not(.exact) .recipe-name { grid-column:2 / 4; }
+ .recipe-row:not(.exact) > span { grid-column:2; font-size:12px; }
+ .recipe-row:not(.exact) > span::before { content:'在监 / 达标 '; }
+ .recipe-row:not(.exact) > select:first-of-type { grid-column:2; }
+ .recipe-row:not(.exact) > b { grid-column:2; font-size:12px; }
+ .recipe-row:not(.exact) > b::before { content:'入选 '; }
+ .recipe-paths { margin:0 8px 10px; }
+}
+
+.export-tabs { display:flex; gap:4px; border-bottom:1px solid var(--border); margin-top:12px; }
+.export-tabs button { background:transparent; padding:10px 20px; border:0; border-bottom:3px solid transparent; border-radius:0; color:var(--muted); }
+.export-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); font-weight:650; }
+#ordinarySearch { width:min(220px,70vw); }
+#ordinaryOptions { margin:0 0 12px; }
+.recipe-step:has(.reset-region) { gap:3px; }
+.recipe-step button.reset-region { border:none; padding:1px; min-width:16px; color:var(--accent); }
+.region-table { max-height:410px; overflow:auto; }
+.region-table th { position:sticky; top:0; background:var(--surface); z-index:1; }
+.region-table td small { display:block; color:var(--muted); margin-top:4px; }
+.region-table th:first-child { width:30%; }
+.region-table .recipe-actions { flex-wrap:wrap; }
+.region-table input[type=checkbox] { width:18px; height:18px; }
+.region-table .recipe-actions button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }

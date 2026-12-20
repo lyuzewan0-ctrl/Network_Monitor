@@ -1,3 +1,4 @@
+import {explorationView} from './chain-exploration.mjs';
 import {chainFronts,targetFronts} from './pool-capacity.mjs';
 // Read-only projections. Never draw random members, enqueue probes or commit a batch.
 export function chainPreview({state:s,batch:b,evaluation:e,exits,now,eligibleFronts,backSelection,projectedBacks,collectorAvailable=true}){
@@ -25,6 +26,29 @@ export function chainPreview({state:s,batch:b,evaluation:e,exits,now,eligibleFro
   r.verifiedAt=current&&check.up?check.at:null;r.retryAt=current&&!check.up?check.at+s.settings.recheckFreshMs:null;
   r.tentative=!p||!eligible.has(key);return r;
  };
+ if(b.focus||s.focus){
+  view.kind='focus';view.waitingReason=s.reason;view.tentative=true;
+  view.fronts.note='后置独立选择前置，同一前置可以为多个后置服务。';
+  view.backs.note='偏好后置保留，探索名额按周期轮换。';
+  const outgoing=b.targets.find(t=>t.key===p?.outgoing);
+  const name=s.backs.find(n=>n.key===p?.backs[0])?.name;
+  view.fronts.retained=b.fronts.filter(k=>k!==outgoing?.frontKey).map(k=>row('fronts',k,'继续采样'));
+  view.backs.retained=b.backs.map(k=>row('backs',k,'按后置独立分配名额'));
+  const x=explorationView(s,s.focus?.plan??[],eligibleFronts,now,e);
+  if(x){
+   view.backs.note='每个后置独立探索。固定、跟随和保护中的组保留，成熟组按综合分复评。';
+   view.backs.candidates=x.pending.map(n=>row('backs',n.key,n.coolingUntil?'冷却中':n.seen?'历史已测':'尚未测试'));
+   if(x.out&&x.in){
+    view.backs.retained=view.backs.retained.filter(n=>n.key!==x.out);
+    view.backs.outgoing=[{...row('backs',x.out,'成熟组中综合分最低，期满复评'),notBefore:x.due}];
+    view.backs.incoming=[{...row('backs',x.in,'优先未测后置，按原组名额逐条复核前置'),notBefore:x.due}];
+    view.backs.candidates=view.backs.candidates.filter(n=>n.key!==x.in);
+   }
+  }
+  if(outgoing)view.fronts.outgoing=[row('fronts',outgoing.frontKey,'仅替换通往 '+name+' 的路径')];
+  if(p?.kind==='focus'&&p.candidates.length)view.fronts.incoming=[row('fronts',p.candidates[0],'等待前置复核，仅加入 '+name)];
+  return view;
+ }
  const chooseFronts=(needed,retained=[],pendingCandidates=null)=>{
   view.fronts.needed=Math.max(0,needed);
   const allowed=k=>!retained.includes(k)&&(s.cooldown.front[k]??0)<=now&&s.fronts.some(n=>n.key===k);

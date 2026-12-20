@@ -10,7 +10,7 @@ import {chainPlan,finishChainPlan} from '../chain-concurrency.mjs';
 function fixture(t,n=18){
  let now=1800000000000;
  const store=new ChainStore(':memory:');store.start(now);t.after(()=>store.close());
- const campaign=new ChainCampaign(store,{clock:()=>now,settings:{frontCount:n}});
+ const campaign=new ChainCampaign(store,{clock:()=>now,settings:{frontCount:n,preferences:{enabled:false}}});
  const nodes=(type,count)=>Array.from({length:count},(_,i)=>({key:type+i,name:type+i,sourceId:type,configVersion:'v1',config:{type:'http',server:'127.0.0.1',port:1234}}));
  const fronts=nodes('f',24),backs=nodes('b',5);
  const metadata={unified:true,selected:[],fronts,backs,frontQueue:fronts.map(({key})=>({key})),qualified:fronts.map(({key,configVersion})=>({key,configVersion,at:now}))};

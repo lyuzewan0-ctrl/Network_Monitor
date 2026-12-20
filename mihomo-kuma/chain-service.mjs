@@ -1,3 +1,4 @@
+import {readClientChoice} from './chain-preferences.mjs';
 import {chainCapacity} from './pool-capacity.mjs';
 import {chainPlan} from './chain-concurrency.mjs';
 import {acquireServiceLock} from '../platform/lock.mjs';
@@ -46,12 +47,12 @@ export async function main(){
     }});
     const previous=store.meta('chainRoundStart')??store.meta('chainRound');if(previous)await sleep(Math.max(0,Math.min(60000,previous.startedAt+campaign.state().settings.periodMs-Date.now())),undefined,{signal:abort.signal}).catch(()=>{});
     const rawRun=pool.runRound.bind(pool);pool.runRound=async()=>{
-      try{await sources.refresh();campaign.updateMetadata(sources.metadata());const s=campaign.state();s.sourceError=null;s.sourceRefreshedAt=sources.data.refreshedAt;campaign.save(s);}
+      try{await sources.refresh();const metadata=sources.metadata();metadata.clientChoice=await readClientChoice(campaign.state(),metadata.backs);campaign.updateMetadata(metadata);const s=campaign.state();s.sourceError=null;s.sourceRefreshedAt=sources.data.refreshedAt;campaign.save(s);}
       catch{const s=campaign.state();s.sourceError='SOURCE_REFRESH_UNAVAILABLE_USING_ENCRYPTED_SNAPSHOT';campaign.save(s);}
       progress();campaign.undoExclusions();try{return await rawRun();}finally{clearTimeout(watchdog);}
     };
     const state=campaign.state(),plan=chainPlan(state.settings,campaign.batch(),null,store.session,Date.now());
-    log({event:'chain_started',phase:state.phase,capacity:chainCapacity(state),concurrency:plan.limit,adaptive:plan.adaptive});
+    log({event:'chain_started',phase:state.phase,capacity:state.settings.preferences?.enabled?state.settings.preferences.budget:chainCapacity(state),concurrency:plan.limit,adaptive:plan.adaptive});
     if(!abort.signal.aborted)await runPool(pool,{signal:abort.signal,once:process.argv.includes('--once'),onRound:r=>log({event:'chain_round',...r})});
   }finally{clearInterval(heartbeat);clearTimeout(watchdog);await transport?.close();if(store){store.stop();store.close();}lock.close();}
 }

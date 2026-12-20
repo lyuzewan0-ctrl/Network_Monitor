@@ -7,7 +7,8 @@ import {activeRules} from './manual-exclusions.mjs';
 import {chainReport} from './chain-api.mjs';
 import {parseDocument,safeName,yaml} from './subscription-model.mjs';
 import {configHash} from './source-catalog.mjs';
-import {settings,selectExport} from './export-selection.mjs';
+import {digest} from './core.mjs';
+import {settings,selectExport,chainFrontIdentity} from './export-selection.mjs';
 import {buildExport} from './export-template.mjs';
 import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
@@ -116,6 +117,13 @@ export class ExportManager{
  async prepare(input=this.current(),reviewed=null,{remember=true}={}){
   const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
   const selection=selectExport(data,evidence,reviewed?{...s,mode:'fixed',fixedPairs:reviewed.ids}:s,this.clock());
+  // A disappeared, degraded, excluded or expired member cannot veto its
+  // replacement. Reuse the same evidence snapshot and all current gates.
+  let viable=[];
+  if(!reviewed&&s.independent&&s.confirmChanges&&s.routingMode==='per-back'&&this.state.last){
+   const fixedPairs=this.state.last.selected.map(n=>n.id);
+   viable=selectExport(data,evidence,{...s,mode:'fixed',fixedPairs},this.clock()).selected;
+  }
   const template=s.templateId?this.templates()[s.templateId]:null;
   if(reviewed){
    // Recheck exclusions, proofs, versions and quotas without replacing the
@@ -137,7 +145,13 @@ export class ExportManager{
    this.previews.delete(token);this.previews.set(token,{at:this.clock(),ids:current.map(n=>n.id)});
    while(this.previews.size>20)this.previews.delete(this.previews.keys().next().value);
   }
-  return {config,selection,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+  const ranked=new Set((evidence.chain?.ranking?.targets??[]).filter(t=>t.rankingEligible&&!t.exclusionActive&&(!t.currentVersion||t.currentVersion.state==='verified')).map(t=>t.key+'@'+t.configVersion));
+  return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+   monitoredBacks:selection.members.filter(n=>n.kind==='back').map(n=>{
+    const rows=evidence.chain?.batch?.targets?.filter(t=>t.backKey===n.key)??[];
+    return {key:n.key,count:rows.length,ranked:rows.filter(t=>ranked.has(t.key+'@'+t.configVersion)).length};
+   }).filter(n=>n.count),
+   priorPaths:(last?.selected??[]).map(({id,backKey,name})=>({id,backKey,name})),
    selected:current.map(n=>({...n,exportName:built.pathNames[n.id]})),naming:built.naming,
    policies:built.policies??[],possiblePairs:built.possiblePairs,settings:publicSettings(s),
    errors:[...selection.errors,...built.errors],notes:[...built.notes,...notes],dependencies:built.dependencies,
@@ -147,6 +161,23 @@ export class ExportManager{
   let s=this.current();
   if(input.action==='restore')s=this.normalize(this.state.last?.settings);
   else if(input.action==='reset')s=this.normalize();
+  else if(input.action==='pin-monitored'){
+   if(input.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
+   const {chain}=await this.evidence('6h');
+   const nodes=Object.values(this.library().sources).filter(n=>n.enabled);
+   const front=nodes.filter(n=>n.kind==='front').flatMap(n=>n.nodes).find(n=>(n.chainKey??n.key)===input.frontKey);
+   const back=nodes.filter(n=>n.kind==='back').flatMap(n=>n.nodes).find(n=>n.key===input.backKey);
+   if([front,back].some(n=>!n||n.present===false||n.migrationOnly))throw Error('EXPORT_INVALID_SETTINGS');
+   const f=chainFrontIdentity(front);
+   const key=digest(['chain-link-v1',f.source,f.key,back.sourceId,back.key]);
+   const version=digest([f.version,back.configVersion]);
+   if(input.version!==version||!chain?.batch?.targets?.some(t=>t.key===key&&t.configVersion===version)||
+      chain.ranking?.targets?.some(t=>t.key===key&&t.exclusionActive))throw Error('EXPORT_INVALID_SETTINGS');
+   const id=front.key+'::'+back.key;
+   if(s.excludeFronts.includes(front.key)||s.excludeBacks.includes(back.key)||s.excludePairs.includes(id))throw Error('EXPORT_INVALID_SETTINGS');
+   const k=s.mode==='fixed'?'fixedPairs':'pinPairs';
+   s=this.normalize({...s,[k]:[...s[k],id]});
+  }
   else {
    const value=input.settings??input;
    s=this.normalize({...s,...value,policy:{...s.policy,...value.policy},local:{...s.local,...value.local}});
@@ -266,8 +297,21 @@ export class ExportManager{
    try{
     const s=this.normalize(this.state.last.settings);this.checkSources(s);
     const p=await this.prepare(s,null,{remember:false});
+    const ids=new Set(p.selection.selected.map(n=>n.id));
+    if(p.healthy!==false&&!p.public.errors.length&&s.mode==='follow'&&p.viable.some(n=>!ids.has(n.id))){
+      this.checkExits(s,p.selection.selected);
+      const candidate=configHash(p.selection.selected.map(n=>[n.id,n.version]).sort());
+      if(this.confirmation?.candidate!==candidate||this.confirmation.base!==this.state.last.configHash||
+         this.clock()-this.confirmation.at<60000){
+        if(this.confirmation?.candidate!==candidate||this.confirmation.base!==this.state.last.configHash)
+          this.confirmation={candidate,base:this.state.last.configHash,at:this.clock()};
+        this.schedule={lastAt:this.clock(),result:'confirming',error:null};return;
+      }
+    }
+    this.confirmation=null;
     await this.issue(p,s,{ids:p.selection.selected.map(n=>n.id)},true);
    }catch(e){
+    this.confirmation=null;
     const error=automaticErrors.has(e.message)?e.message:'EXPORT_EVIDENCE_UNAVAILABLE';
     this.schedule={lastAt:this.clock(),result:'failed',error};
     throw Error(error);

@@ -2,7 +2,6 @@
 /* Controls shared by ordinary and chain monitoring. */
 #quality-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:white;color:var(--muted);font-size:12px;padding:7px 12px;border:1px solid var(--border);border-bottom:0}
 #quality-strip button{min-height:24px;padding:2px 8px;font-size:12px}
-#quality-runs{margin-left:auto}
 #meter{height:9px;accent-color:var(--accent);width:90px}
 #quality-filter{position:relative}
 #quality-filter summary{color:var(--accent);padding:5px}

@@ -33,15 +33,16 @@ export function partnerEvidence(batch,paths,rounds){
   for(const [round,row] of rounds){
     if(!row.includes(-1))continue;
     for(const [axis,peer] of [['front','back'],['back','front']]){
-      const total=batch[peer+'s'].length,controls=batch[axis+'s'].length-1;
-      if(total<policy.minPeers||controls<1)continue;
-      const quorum=Math.ceil(total*policy.quorum);
       for(const group of axes[axis].values()){
+        const total=group.indices.length;
+        if(total<policy.minPeers)continue;
+        const quorum=Math.ceil(total*policy.quorum);
         const failed=group.indices.filter(i=>row[i]===-1);
         if(failed.length<quorum)continue;
         const supported=failed.filter(i=>{
           const other=axes[peer].get(paths[i].target[peer+'Key']);
-          return other.indices.filter(j=>row[j]===1).length>=controls*policy.controlRate;
+          const controls=other.indices.length-1;
+          return controls>0&&other.indices.filter(j=>row[j]===1).length>=controls*policy.controlRate;
         });
         if(supported.length<quorum)continue;
         group.commonRounds++;

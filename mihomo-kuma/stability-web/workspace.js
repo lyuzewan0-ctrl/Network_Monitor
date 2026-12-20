@@ -46,9 +46,13 @@ function chooseColumns(view,scope){
  $('reset-columns').onclick=()=>saveColumns(key,{reset:true});
  return visible.map(k=>cols.find(col=>col.key===k));
 }
-for(const menu of [$('columns'),$('tools'),$('quality-filter')]){
+const help=$('explanation');
+function closeHelp(){help.open=false;help.querySelector('summary').focus();}
+$('close-help').onclick=closeHelp;
+help.ontoggle=()=>{help.querySelector('summary').textContent=help.open?'收起说明':'查看说明';};
+for(const menu of [$('columns'),$('tools'),$('quality-filter'),help]){
  document.addEventListener('click',event=>{if(!menu.contains(event.target)||event.target.closest('#tools button'))menu.open=false;});
- menu.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});
+ menu.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){event.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}});
 }
 async function request(url,input,signal){const r=await fetch(url,input===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1'},body:JSON.stringify(input)});if(!r.ok){const v=await r.json().catch(()=>({}));throw Error(v.error??'服务暂不可用');}return r;}
 const json=async(url,input,signal)=>(await request(url,input,signal)).json();
@@ -62,7 +66,18 @@ function compactTable(root,rows){
  if(!rows?.length){root.append(E('p','暂无记录'));return;}
  const wrap=E('div'),table=E('table'),head=E('thead'),body=E('tbody'),keys=[...new Set(rows.flatMap(Object.keys))];wrap.className='compact-table';
  const tr=E('tr');keys.forEach(k=>tr.append(E('th',k)));head.append(tr);
- for(const row of rows){const tr=E('tr');for(const k of keys){const td=E('td'),value=row[k];td.append(value instanceof Node?value:document.createTextNode(value??'—'));tr.append(td);}body.append(tr);}
+ for(const row of rows){const tr=E('tr');for(const k of keys){const td=E('td'),value=row[k];td.append(value instanceof Node?value:document.createTextNode(value??'—'));tr.append(td);}
+  if(state.view==='subscriptions'){
+   const actions=E('td');
+   const update=action('立即更新',async()=>{
+    update.disabled=true;
+    try{await write('/api/subscriptions/refresh',{id:row.id});}
+    finally{update.disabled=false;}
+   });
+   update.setAttribute('aria-label','立即更新 '+row.name);
+   actions.append(update,action('设置',()=>details(row)));tr.append(actions);
+  }
+  body.append(tr);}
  table.append(head,body);wrap.append(table);root.append(wrap);
 }
 function dataView(root,data){
@@ -107,20 +122,30 @@ function chainPlanning(root,r){
  }
 }
 function badge(text){const e=E('span',text);e.className='badge '+(/失败|异常|超时|已停|缺测|状态不符/.test(text)?'bad':/待|观察|冷却|不足|不合格|过期|排除中|轮出/.test(text)?'wait':/已核验|合格|成功|可.*复核|可选/.test(text)?'good':'');return e;}
+let treeUI,manageTree;
 function setup(){
+ manageTree=null;
+ $('tree-help').hidden=$('quality-runs').hidden=true;
+ if(state.view==='subscriptions')$('stop').hidden=true;
+ $('tree-board').hidden=true;$('table-wrap').hidden=false;$('columns').hidden=false;
  $('quality-strip').hidden=$('quality-filter').hidden=$('quality-window').hidden=true;
  $('settings').disabled=true;$('diagnostics').disabled=true;
  for(const a of document.querySelectorAll('nav a')){a.removeAttribute('aria-current');if(a.dataset.view===state.view)a.setAttribute('aria-current','page');}
  $('settings').textContent='监控设置';$('window').disabled=false;$('chain-rank-label').hidden=true;$('chain-window-note').hidden=true;$('more-history').hidden=true;
  $('title').textContent=labels[state.view];const ordinary=state.view==='ordinary',chain=state.view==='chain',history=state.view==='history';
+ $('focus-settings').hidden=!chain;$('back-filter').hidden=true;
  $('risk-help').hidden=!ordinary&&!chain;
  $('search').placeholder=history?'事件、批次':state.view==='subscriptions'?'来源名称':'节点、出口 IP、地区';
  $('ordinary-command').hidden=!ordinary;$('window-label').hidden=!ordinary&&!chain;$('score-label').hidden=!ordinary;$('settings').hidden=!ordinary&&!chain;
  $('batch-label').hidden=!history;$('diagnostics').hidden=false;
  if(ordinary)options('scope',[['active','当前监控'],['queue','候选队列'],['all','监控与候选'],['ranked','正式榜'],['observing','观察榜'],['unstable','连续失败 ≥ 2 次']]);
- if(chain)options('scope',[['combinations','组合'],['fronts','前置汇总'],['backs','后置汇总'],['plan','预计轮换'],['fifo','前置候选队列']]);
+ if(chain)options('scope',[['tree','按后置分组'],['combinations','全部组合'],['fronts','前置汇总'],['backs','后置汇总'],['plan','预计轮换'],['fifo','前置候选队列']]);
+ if(chain){
+  const group=E('optgroup');group.label='轮换管理';
+  group.append(...Array.from($('scope').options).slice(4));$('scope').append(group);
+ }
  if(history)options('scope',[['rotation','普通轮换历史'],['batches','链式历史批次'],['frozen','冻结前置历史'],['events','链式轮换记录'],['runs','测速任务执行记录'],['archive','测速历史 · 已轮出和旧版本']]);
- if(state.view==='subscriptions'){options('scope',[['all','全部来源'],['enabled','启用'],['disabled','停用']]);$('settings').hidden=false;$('settings').textContent='生成链式配置';}
+ if(state.view==='subscriptions'){options('scope',[['all','全部来源'],['enabled','启用'],['disabled','停用']]);}
 }
 function column(key,title,value=key,format=v=>v??'—'){return {key,title,value:typeof value==='function'?value:r=>r[value],format};}
 const c=column;
@@ -141,20 +166,22 @@ function build(){
   options('region',[['all','全部地区'],...[...new Set([...r.active,...r.queue].map(n=>n.effectiveRegion))].sort().map(v=>[v,v])]);
   state.columns=[c('name','节点名称'),c('admission','监控 / 入场状态',r=>r.admission,badge),c('source','来源'),c('position','排队顺序'),c('preparation','自动核验',r=>r.preparation?preparationText(r):r.geolocation.enabled?'入池后后台核验':'核验已关闭',badge),c('ip','核验出口 IP',ordinaryExitIP),c('exitRegion','核验出口地区',ordinaryRegion),c('effectiveRegion','名额归属地区',r=>regionLabel(r.effectiveRegion)),c('basis','地区依据'),c('verification','核验状态',r=>r.lookup?.error?'最近失败 · '+(r.verified?'有效历史':'待核验'):r.verified?'已核验':r.lookup?.queued?'待核验 · 排队中':'待核验',badge),c('rank','评分资格',r=>r.role==='queue'?'历史见详情':r.rankingEligible?'正式榜':'观察榜',badge),c('riskScore','风险分',r=>r.role==='queue'?null:r.riskScore,num),c('failureRate','失败率','failureRate',pct),c('timeoutRate','超时率','timeoutRate',pct),c('manualExcluded','手动排除样本'),c('exclusionActive','持续排除',r=>r.exclusionActive?'排除中':'—'),c('samples','有效样本'),c('coverage','窗口覆盖',r=>r.coverage?.ratio,pct),c('currentState','最近检测',r=>r.role==='queue'?'—':statusNames[r.currentState]??'未采集',badge),c('p95','成功 P95 ms','p95',num),c('verifiedAt','核验时间',r=>r.lookup?.verifiedAt,date),c('enteredAt','本次入场','enteredAt',date)];
   const order=scope==='queue'?['name','admission','position','preparation','ip','exitRegion','effectiveRegion','basis','verification']:['name','rank','riskScore','failureRate','p95','samples','coverage','ip','exitRegion','verification','effectiveRegion','basis'];state.columns.sort((a,b)=>(order.indexOf(a.key)<0?99:order.indexOf(a.key))-(order.indexOf(b.key)<0?99:order.indexOf(b.key)));
-  $('summary').textContent=`监控 ${r.active.length}/${r.capacity} · 候选 ${r.queue.length}${r.concurrency?" · "+(r.adaptiveConcurrency?"自适应":"固定")+"并发 "+r.concurrency.nextLimit:""} · ${r.enabled?'下次轮换 '+date(r.nextDue):'轮换已暂停'}`;
+  $('summary').textContent=`监控 ${r.active.length}/${r.capacity} · 候选 ${r.queue.length} · ${r.enabled?'下次轮换 '+date(r.nextDue):'轮换已暂停'}`;
   if(a.collection?.ok===false)notice('采集异常，请查看采集诊断');
   $('note').textContent=preparationProgress(r)+' · 空位按标注地区和 FIFO 一次补齐 · 地区上限 '+(Object.entries(r.regionRules).filter(([,v])=>v.enabled).map(([k,v])=>k+' '+v.limit).join(' / ')||'未设置');
  }else if(state.view==='chain'&&ch?.batch){
+  if(scope==='tree'&&!treeUI){$('scope').value='combinations';return build();}
+  showBackChoices(ch,scope);
   const targets=ch.batch.targets,ev=ch.ranking??ch.evaluation;
-  $('chain-rank-label').hidden=!['combinations','fronts','backs'].includes(scope);$('window').disabled=['plan','fifo'].includes(scope);
+  $('chain-rank-label').hidden=!['tree','combinations','fronts','backs'].includes(scope);$('window').disabled=['plan','fifo'].includes(scope);
   if(scope==='plan'){
    state.rows=['fronts','backs'].flatMap(axis=>['incoming','outgoing','retained','candidates'].flatMap(side=>(ch.preview?.[axis]?.[side]??[]).map(n=>({...n,axis:axis==='fronts'?'前置':'后置',plan:chainMemberPlan(ch.preview,axis,n.key)}))));
    state.columns=[c('name','节点'),c('axis','类型'),c('plan','轮换预期',n=>n.plan.planLabel,badge),c('decision','原因'),c('verification','核验状态'),c('notBefore','预计不早于','notBefore',date),c('waitingReason','等待条件'),c('verifiedAt','核验时间','verifiedAt',date),c('retryAt','复核重试不早于','retryAt',date)];
   }else if(scope==='fifo'){
    state.rows=(ch.frontQueue??[]).map(n=>({...n,plan:chainMemberPlan(ch.preview,'fronts',n.key),status:statusNames[n.skipReason]??'等待按顺序复核'}));
    state.columns=[c('name','前置节点'),c('position','排队顺序'),c('plan','轮换预期',n=>n.plan?.planLabel??'后续候选',badge),c('status','选择状态','status',badge),c('verification','入场复核',n=>n.plan?.verification),c('enteredAt','本次普通池入场','enteredAt',date)];
-  }else if(scope==='combinations'){
-   state.rows=ev.targets.map(n=>{const t=targets.find(t=>t.key===n.key),exit=exitFor(t);return {...n,exit,version:t.configVersion,exitStatus:exit?.current?'路径已核验':exit?.verified?'核验已过期':exit?'路径核验失败':'路径待核验'};});
+  }else if(scope==='combinations'||scope==='tree'){
+   state.rows=ev.targets.filter(n=>scope==='tree'||!$('back-choice').value||n.backKey===$('back-choice').value).map(n=>{const t=targets.find(t=>t.key===n.key),exit=exitFor(t);return {...n,exit,version:t.configVersion,exitStatus:exit?.current?'路径已核验':exit?.verified?'核验已过期':exit?'路径核验失败':'路径待核验'};});
    state.columns=[c('name','组合路径'),c('rank','评分资格',r=>r.rankingEligible?'正式榜':'观察榜',badge),c('riskScore','风险分','riskScore',num),c('failureRate','失败率','failureRate',pct),c('manualExcluded','手动排除样本'),c('exclusionActive','持续排除',r=>r.exclusionActive?'排除中':'—'),c('samples','有效样本'),c('coverage','覆盖',r=>r.coverage?.ratio,pct),c('exitIP','最终出口 IP',r=>r.exit?.ip),c('exitRegion','最终出口地区',r=>finalRegion(r.exit)),c('regionStatus','地区核验状态',r=>finalRegionStatus(r.exit),badge),c('regionQueriedAt','地区查询时间',r=>r.exit?.regionQueriedAt,date),c('exitStatus','路径核验状态','exitStatus',badge),c('exitAt','路径核验时间',r=>r.exit?.at,date),c('p95','成功 P95 ms','p95',num)];
   }else{
    const axis=scope==='fronts'?'frontKey':'backKey';state.rows=ev[scope].map(n=>{
@@ -164,16 +191,16 @@ function build(){
    state.columns=[c('name',scope==='fronts'?'前置节点':'后置节点'),c('rank','评分资格',r=>r.rankingEligible?'正式榜':'观察榜',badge),c('plan','轮换预期',n=>n.plan?.planLabel??'继续观察',badge),c('adjustedRisk','搭档校正风险','adjustedRisk',adjusted),c('riskScore','等权搭档风险','riskScore',num),c('adjustedExcluded','受搭档影响次数'),c('commonRounds','自身共性异常轮次'),c('failureRate','搭档平均失败率','failureRate',pct),c('verifiedPaths','已核验组合数',r=>`${r.verifiedPaths} / ${r.partners}`),c('covered','达标搭档',r=>`${r.coveredPartners} / ${r.partners}`),c('samples','样本数'),c('coverage','最小窗口覆盖','coverage',pct),c('p95','组合成功 P95 ms','p95',num)];
    if(scope==='backs')state.columns.splice(1,0,c('exitRegion','核验出口地区',r=>r.regionSummary.label));
   }
-  if(['combinations','fronts','backs'].includes(scope)){
+  if(['tree','combinations','fronts','backs'].includes(scope)){
    const filter=$('chain-rank').value,all=state.rows;state.rows=all.filter(n=>filter==='all'||(filter==='ranked'?n.rankingEligible:!n.rankingEligible));
    for(const n of state.rows){n.windowStart=ev.windowStart;n.windowEnd=ev.windowEnd;}
    state.columns.push(c('windowStart','统计开始','windowStart',date),c('windowEnd','统计结束','windowEnd',date));
    $('chain-window-note').textContent=chainWindowText(ch)+` · 正式榜 ${all.filter(n=>n.rankingEligible).length} / 观察榜 ${all.filter(n=>!n.rankingEligible).length}`;
-   if(scope!=='combinations'&&ev.partnerPolicy)$('chain-window-note').textContent+=' · 同榜默认按校正风险升序。校正仅扣除同轮有健康对照的搭档共性失败，原始等权风险和覆盖保持不变。';
+   if(['fronts','backs'].includes(scope)&&ev.partnerPolicy)$('chain-window-note').textContent+=' · 同榜默认按校正风险升序。校正仅扣除同轮有健康对照的搭档共性失败，原始等权风险和覆盖保持不变。';
    if(scope==='backs')$('chain-window-note').textContent+=' · 出口地区汇总当前组合的最新有效核验，不代表整个统计窗口始终使用同一地区；已核验组合数仅统计路径核验。';
   }else $('chain-window-note').textContent='轮换计划遵守当前批次观察期，浏览窗口不改变成员、核验或轮换时间。';
   $('chain-window-note').hidden=false;
-  $('summary').textContent=`${ch.batch.fronts.length} 个前置 · ${ch.batch.backs.length} 个后置 · ${targets.length} 条组合${ch.concurrency?" · "+(ch.concurrency.adaptive?"自适应":"分档")+"并发 "+ch.concurrency.limit:""} · ${ch.reason??statusNames[ch.phase]??''}`;
+  $('summary').textContent=`${ch.batch.fronts.length} 个前置 · ${ch.batch.backs.length} 个后置 · ${targets.length} 条组合 · ${ch.reason??statusNames[ch.phase]??''}`;
   if(ch.state==='stopped')notice('链式采集已停止');
   else if(ch.round?.error||ch.sourceError)notice('采集或来源异常，请查看采集诊断');
   else if(scope==='plan')notice(ch.preview?.waitingReason);
@@ -189,7 +216,7 @@ function build(){
   if(failed)notice(`${failed} 个来源更新异常，点击名称查看原因`);
   $('summary').textContent=`${state.rows.length} 个来源 · 最近生成链式配置 ${date(state.subscriptions.exportAt)}`;$('note').textContent='选择来源打开右侧设置；刷新按钮只读取状态，订阅更新需在详情中操作';
  }else if(state.view==='history'&&r&&ch){
-  $('batch-label').hidden=['runs','archive'].includes(scope);
+  $('batch-label').hidden=!['batches','events','frozen'].includes(scope);
   if(scope==='rotation'){state.rows=[...new Map([...r.logs,...state.older].map(n=>[n.id,n])).values()].map(n=>({...n,key:n.id,name:valueNames[n.kind]??n.kind}));state.columns=[c('name','事件'),c('at','时间','at',date),c('status','状态',r=>textValue('status',r.status),badge),c('outgoing','轮出',r=>r.data.outgoing?.map(n=>n.name??n.key).join(' / ')),c('incoming','轮入',r=>r.data.incoming?.map(n=>n.name??n.key).join(' / ')),c('reason','原因',r=>textValue('reason',r.data.reason))];}
   if(scope==='batches'){state.rows=ch.batches.map(n=>({...n,key:n.id,name:date(n.started_at),phase:statusNames[n.phase]??n.phase}));state.columns=[c('name','开始时间','started_at',date),c('phase','阶段'),c('ended_at','结束时间','ended_at',n=>n?date(n):'进行中'),c('batchId','批次身份','id')];}
   if(scope==='frozen'){state.rows=(ch.frozen?.rows??[]).map(n=>({...n,name:n.name,at:ch.frozen.at}));state.columns=[c('name','冻结前置（仅历史）'),c('riskScore','原批次风险分','riskScore',num),c('samples','原批次样本'),c('at','冻结时间','at',date)];}
@@ -200,11 +227,47 @@ function build(){
  qualityColumns(state,scope,c);
  render();
 }
+function filterSummary(){
+ const tags=$('filter-tags');tags.replaceChildren();
+ const entries=[];
+ function add(id,label,initial=''){
+  const field=$(id);
+  if(field.closest('[hidden]'))return;
+  const checked=field.type==='checkbox';
+  if(checked?!field.checked:field.value===initial)return;
+  const value=field.selectedOptions?.[0]?.textContent??field.value;
+  const clear=()=>{if(checked)field.checked=false;else field.value=initial;};
+  entries.push(clear);
+  const b=action((label?label+' ':'')+(checked?'':value)+' ×',()=>{clear();state.sort=null;build();});
+  tags.append(b);
+ }
+ add('source','','all');add('region','','all');add('chain-rank','','all');add('back-choice','后置');
+ add('minSpeed','均速 ≥');add('maxCv','波动 ≤');add('maxDelay','延迟 ≤');add('online','仅在线');add('results','通过名单');
+ const reset=()=>{for(const clear of entries)clear();state.sort=null;build();};
+ $('reset-quality').onclick=reset;
+ $('reset-quality').hidden=!entries.length;
+ $('quality-filter').querySelector('summary').textContent=entries.length?'筛选 ('+entries.length+')':'筛选';
+ if(entries.length>1)tags.append(action('清除全部',reset));
+}
 function render(){
  const terms=$('search').value.toLowerCase().split(/\s+/).filter(Boolean),ordinary=state.view==='ordinary';
  state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.exit?.ip,r.exit?.region,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value)&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
  const sort=state.sort??(ordinary?{key:$('scope').value==='queue'?'position':$('score').value==='weighted'?'riskScore':$('score').value==='failure'?'failureRate':'timeoutRate',dir:1}:null);
  const sc=state.columns.find(c=>c.key===sort?.key);if(sc)state.filtered.sort((a,b)=>{const av=sc.value(a),bv=sc.value(b);return av==null?(bv==null?0:1):bv==null?-1:(typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv),'zh-CN'))*sort.dir;});
+ const useTree=state.view==='chain'&&$('scope').value==='tree'&&!!state.chain?.tree&&!!treeUI;
+ $('help-title').textContent=labels[state.view]+' · '+($('scope').selectedOptions?.[0]?.textContent??'当前视图');
+ $('tree-help').hidden=!useTree;
+ manageTree=null;
+ $('tree-board').hidden=!useTree;$('table-wrap').hidden=useTree;$('columns').hidden=useTree;
+ if(useTree){
+  $('clear-selection').hidden=true;
+  qualityControls('chain','tree');filterSummary();
+  const filtering=terms.length>0||$('chain-rank').value!=='all'||state.filtered.length!==state.rows.length;
+  $('selection').textContent=filtering?'筛选后 '+state.filtered.length+' 条组合 · 组内统计含全部路径':'共 '+state.filtered.length+' 条组合';
+  manageTree=treeUI.renderTree({state,report:state.chain,advanced:()=>preferencePanel(),names:backLabels(state.chain),details,write,json,
+    rebuild:()=>{if(state.view==='chain'&&state.chain?.batch)build();},exitFor,filtering});
+  return;
+ }
  const columns=chooseColumns(state.view,$('scope').value);
  const visible=state.filtered.filter(r=>state.selected.has(r.key)).length;
  const tr=E('tr'),selectCell=E('th'),all=checkbox(visible>0&&visible===state.filtered.length);
@@ -215,14 +278,16 @@ function render(){
   render();$('select-all').focus({preventScroll:true});
  };
  selectCell.append(all);tr.append(selectCell);
- for(const col of columns){const th=E('th',col.title+(sort?.key===col.key?(sort.dir===1?' ↑':' ↓'):''));th.tabIndex=0;th.setAttribute('aria-sort',sort?.key===col.key?(sort.dir===1?'ascending':'descending'):'none');const act=()=>{state.sort={key:col.key,dir:state.sort?.key===col.key?-state.sort.dir:['speed','medianSpeed','peak','lastSpeed','lastAt'].includes(col.key)?-1:1};render();};th.onclick=act;th.onkeydown=e=>{if(e.key==='Enter')act();};tr.append(th);}$('grid').tHead.replaceChildren(tr);
+ for(const col of columns){const th=E('th',col.title+(['speed','medianSpeed'].includes(col.key)?' · '+$('days').selectedOptions[0].textContent:'')+(sort?.key===col.key?(sort.dir===1?' ↑':' ↓'):''));th.tabIndex=0;th.setAttribute('aria-sort',sort?.key===col.key?(sort.dir===1?'ascending':'descending'):'none');const act=()=>{state.sort={key:col.key,dir:state.sort?.key===col.key?-state.sort.dir:['speed','medianSpeed','peak','lastSpeed','lastAt'].includes(col.key)?-1:1};render();};th.onclick=act;th.onkeydown=e=>{if(e.key==='Enter')act();};tr.append(th);}
+ if(state.view==='subscriptions')tr.append(E('th','操作'));
+ $('grid').tHead.replaceChildren(tr);
  const body=document.createDocumentFragment();for(const row of state.filtered){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label','选择 '+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);
-  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}body.append(tr);
- }if(!state.filtered.length){const tr=E('tr'),td=E('td','没有符合条件的记录。');td.colSpan=columns.length+1;tr.append(td);body.append(tr);}
+  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);if(ordinary&&row.role==='active'&&!columns.some(c=>c.key==='rank')&&!row.rankingEligible)td.append(badge('观察中'));if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}body.append(tr);
+ }if(!state.filtered.length){const tr=E('tr'),td=E('td','没有符合条件的记录。');td.colSpan=columns.length+(state.view==='subscriptions'?2:1);tr.append(td);body.append(tr);}
  $('grid').tBodies[0].replaceChildren(body);
  $('selection').textContent=`共 ${state.filtered.length} 条`+(state.selected.size?` · 已选 ${state.selected.size}`:'')+(state.selected.size>visible?`（筛选外 ${state.selected.size-visible}）`:'');
  $('clear-selection').hidden=!state.selected.size;
- qualityControls(state.view,$('scope').value);
+ qualityControls(state.view,$('scope').value);filterSummary();
  for(const b of document.querySelectorAll('[data-selection-action]'))b.disabled=!state.selected.size;
  const filterNames={pending:'待核验',verified:'已核验',failed:'最近失败'};
  if(ordinary&&state.verification!=='all')$('selection').textContent+=' · 诊断核验筛选：'+filterNames[state.verification];
@@ -240,6 +305,13 @@ function details(n){
  if(state.view==='subscriptions'){subscriptionPanel(root,n);return;}
  if(state.view==='history'){fields(root,{时间:date(n.at??n.started_at),...(n.status||n.phase?{状态:textValue('status',n.status??n.phase)}:{}),...(n.reason?{原因:textValue('reason',n.reason)}:{})});evidence(root,'历史记录与依据',n);return;}
  const ordinary=state.view==='ordinary';
+ if(state.view==='chain'&&$('scope').value==='backs'){
+  const paths=state.chain.ranking.targets.filter(t=>t.backKey===n.key);
+  const saved=state.chain.settings.preferences?.items.some(i=>i.key===n.key);
+  root.append(state.chain.settings.preferences?.groups?action('前往分组表格调整固定状态',()=>{closePanel();$('scope').value='tree';build();}):action(saved?'★ 调整后置偏好':'☆ 加入偏好后置',()=>preferencePanel(n.key)),
+   action('只看此后置的组合',()=>{closePanel();$('scope').value='combinations';$('back-choice').value=n.key;state.selected.clear();state.sort=null;build();}));
+  compactTable(root,paths.map(t=>({组合:t.name,风险分:num(t.riskScore),'P95 ms':t.p95,样本:t.samples,状态:t.rankingEligible?'正式榜':'观察中',核验:exitFor(t)?.current?'有效':'待核验'})));
+ }
  const summary={};
  if(n.adjustedPartners!=null||n.adjustedRisk!=null)summary.搭档校正风险=adjusted(n.adjustedRisk);
  else if(n.riskScore!=null)summary.风险分=num(n.riskScore);
@@ -279,7 +351,7 @@ function details(n){
   const scoring=section(root,'搭档校正明细');
   fields(scoring,{搭档平均失败率:pct(n.failureRate),等权搭档风险:num(n.riskScore),受搭档影响次数:n.adjustedExcluded,校正后有样本的搭档:n.adjustedPartners+'/'+n.partners,自身共性异常轮次:n.commonRounds,自身共性失败次数:n.commonFailures});
   scoring.append(E('p',`同轮至少 ${pct(p.quorum)} 的搭档连接该节点失败，且这些搭档连接其余节点的成功比例各达 ${pct(p.controlRate)}，记为该节点的共性异常。受影响的搭档扣除对应失败，按剩余样本比例加权。`));
-  scoring.append(E('p',`常态轮换按当前批次复评。共性异常至少 ${p.minRounds} 轮、占至少 ${pct(p.minRoundShare)} 的轮次且解释至少 ${pct(p.minFailureShare)} 的失败，仅一侧满足条件且该侧风险最高的节点达标时，才单侧轮换。`));
+  scoring.append(E('p',state.chain.batch.focus?'每个后置在组内按具体路径评分轮换。多条路径同时出现持续故障时暂缓换人。':`常态轮换按当前批次复评。共性异常至少 ${p.minRounds} 轮、占至少 ${pct(p.minRoundShare)} 的轮次且解释至少 ${pct(p.minFailureShare)} 的失败，仅一侧满足条件且该侧风险最高的节点达标时，才单侧轮换。`));
  }
  if(n.regionSummary){
   const regions=section(root,'后置出口地区');
@@ -299,6 +371,7 @@ async function loadView(key,signal,rotation){
  const [view,window]=key.split('/'),payload={},started=Date.now();
  if(view==='ordinary')Object.assign(payload,await loadOrdinary(url=>json(url,undefined,signal),window,rotation));
  if(view==='chain')payload.chain=await json('/api/chain?'+new URLSearchParams({window,view:'table'}),undefined,signal);
+ if(payload.chain?.tree&&!treeUI){try{treeUI=await import('./tree-ui.mjs');}catch{treeUI=null;}}
  if(view==='subscriptions')payload.subscriptions=await json('/api/subscriptions',undefined,signal);
  if(view==='history')Object.assign(payload,await json('/api/history',undefined,signal));
  return {view,window,payload,started,at:Date.now()};
@@ -366,7 +439,7 @@ function navigate(view,push=true){
  const ids=['scope','window','score','search','source','region','chain-rank'];
  viewPreferences.set(state.view,{fields:Object.fromEntries(ids.map(id=>[id,$(id).value])),sort:state.sort,selected:state.selected,older:state.older,cursor:state.cursor});
  state.view=view;state.rotation=null;state.analysis=null;state.chain=null;state.subscriptions=null;state.rows=[];state.filtered=[];state.columns=[];state.sort=null;state.selected=new Set();state.verification='all';state.older=[];state.cursor=null;
- for(const id of ['search','summary','note','notice','selection','message']){if(id==='search')$(id).value='';else $(id).textContent='';}
+ for(const id of ['search','summary','note','notice','selection','message','filter-tags']){if(id==='search')$(id).value='';else $(id).textContent='';}
  $('error').hidden=true;$('detail').hidden=true;$('columns').open=$('tools').open=$('explanation').open=false;$('notice').hidden=$('clear-selection').hidden=true;delete $('column-options').dataset.signature;$('column-options').replaceChildren();$('grid').tHead.replaceChildren();$('grid').tBodies[0].replaceChildren();
  $('window').value='24h';$('score').value='weighted';$('chain-rank').value='all';setup();
  const prior=viewPreferences.get(view);
@@ -385,6 +458,108 @@ function action(label,fn){const b=E('button',label);b.type='button';b.onclick=()
 function checkbox(value){const i=E('input');i.type='checkbox';i.checked=value;return i;}
 function input(value,type='text'){const i=E('input');i.type=type;i.value=value??'';return i;}
 function field(form,label,control){const l=E('label',label);l.append(control);form.append(l);return control;}
+function backLabels(r){
+ const entries=r.backOptions??r.ranking?.backs??[],seen=new Set(),duplicates=new Set();
+ for(const {name} of entries){if(seen.has(name))duplicates.add(name);seen.add(name);}
+ return new Map(entries.map(({key,name})=>[key,duplicates.has(name)?name+' · '+key.slice(-6):name]));
+}
+function showBackChoices(r,scope){
+ const picker=$('back-choice'),key=picker.value,pref=r.settings.preferences;
+ $('back-filter').hidden=scope!=='combinations';
+ $('focus-settings').textContent=r.tree&&scope==='tree'?'分组管理':r.tree?'高级分配设置':pref?.enabled?'★ 偏好后置':'☆ 偏好后置';
+ const plan=r.focus?.plan??[],names=backLabels(r);
+ const keys=[...new Set([...plan.map(n=>n.key),...r.batch.backs])];
+ picker.replaceChildren(new Option('全部后置',''));
+ for(const k of keys){
+  const quota=plan.find(n=>n.key===k),count=r.batch.targets.filter(t=>t.backKey===k).length;
+  const label=(quota&&quota.kind!=='explore'?'★ ':'')+(names.get(k)??k);
+  picker.add(new Option(label+' · '+count+(quota?' / '+quota.count:''),k));
+ }
+ if(keys.includes(key))picker.value=key;
+}
+$('back-choice').onchange=()=>{state.selected.clear();state.sort=null;build();};
+$('focus-settings').onclick=()=>manageTree?manageTree():preferencePanel();
+function preferencePanel(addKey){
+ const r=state.chain;
+ if(!r?.batch)return;
+ const root=panel('高级分配设置');
+ const p=r.settings.preferences??{enabled:false,budget:r.matrixPlan.combinations,explore:0,client:'manual',items:[]};
+ if(!r.backOptions){root.append(E('p','请在原后台会话重启 Web 与链式采集服务后刷新。'));return;}
+ if(p.groups){
+  root.append(E('p','当前采用独立探索。切换到均衡或权重分配会清除各组名额、固定组合和组合排除。'));
+  const ack=field(root,'确认切换分配方式并清除上述规则',checkbox(false));
+  ack.id='switch-allocation';
+ }
+ const choices=r.backOptions,plan=r.focus?.plan??[];
+ const names=backLabels(r);
+ const selected=new Map(p.items.map(n=>[n.key,{...n}]));
+ if(addKey&&!selected.has(addKey))selected.set(addKey,{key:addKey,min:2,weight:3});
+ const form=E('form');form.className='preference-form';form.onsubmit=e=>e.preventDefault();root.append(form);
+ const mode=field(form,'监控模式',E('select'));
+ mode.add(new Option('独立探索（默认）','independent'));mode.add(new Option('均衡探索','balanced'));mode.add(new Option('权重分配','focus'));
+ mode.value=p.groups?'independent':p.enabled||addKey?'focus':'balanced';
+ const client=field(form,'同时跟随',E('select'));
+ for(const [key,label] of [['manual','仅手动指定'],['verge','Clash Verge'],['flclash','FlClash']])client.add(new Option(label,key));
+ client.value=p.client;
+ const budget=field(form,'每轮组合预算（2–120）',input(p.budget,'number'));
+ const explore=field(form,'留给其他后置探索',input(p.explore,'number'));
+ budget.min=2;budget.max=120;explore.min=0;explore.max=119;
+ const hint=E('p'),summary=E('p'),list=E('div'),search=input('','search');list.className='preference-list';
+ search.placeholder='搜索后置节点';search.setAttribute('aria-label','搜索后置节点');
+ const status={observing:'选择未满 15 分钟',active:'正在跟随',offline:'客户端不可用，保留上次偏好',unmatched:'未匹配到唯一出口组，保留上次偏好'};
+ if(r.focus?.status)fields(root,{跟随状态:status[r.focus.status],上次稳定选择:names.get(r.focus.lastActive),读取时间:date(r.focus.at)});
+ const weights=E('div');
+ root.append(hint,weights);
+ weights.append(E('h3','常用后置'),E('p','勾选要保留的后置。每个后置先分配最低名额，剩余名额按权重分配。合格前置不足时保留空位。'),search,list,summary);
+ const rows=[...new Set([...selected.keys(),...choices.map(n=>n.key)])];
+ function refreshTotals(){
+  const min=[...selected.values()].reduce((n,item)=>n+item.min,0);
+  summary.textContent='已选 '+selected.size+' 个 · 最低 '+min+' 条 · 探索 '+explore.value+' 条 · 剩余 '+(Number(budget.value)-min-Number(explore.value))+' 条';
+  weights.hidden=mode.value!=='focus';
+  for(const el of [budget,explore,client])el.parentElement.hidden=weights.hidden;
+  if(p.groups)$('switch-allocation').parentElement.hidden=mode.value==='independent';
+  hint.textContent=mode.value==='independent'?(p.groups?'在按后置分组表格中调整名额、固定和客户端跟随。':'切换后沿用当前在监组和名额。各后置自行优选前置，保护期结束且证据充分后才参与淘汰。'):mode.value==='balanced'?'均衡模式沿用原矩阵容量。已选偏好可保留备用。':
+   client.value==='manual'?'只轮换同一后置的前置搭档。固定节点无法保证出口 IP 不变。':
+   '只读本机「链式出口」选择。连续选中 15 分钟后按近 7 天时长分配，手动最低名额优先。'+(client.value==='flclash'?'需先配置本机 FlClash 控制接口，详见使用说明。':'需已有 Verge 管道绑定。');
+ }
+ function draw(){
+  list.replaceChildren();
+  compactTable(list,rows.filter(k=>(names.get(k)??'已失效').toLowerCase().includes(search.value.trim().toLowerCase())).map(k=>{
+   const item=selected.get(k)??{key:k,min:2,weight:3},check=checkbox(selected.has(k));
+   const caption=E('label');caption.append(check,document.createTextNode(names.get(k)??'已失效 · '+k.slice(-6)));
+   const weight=E('select'),min=input(item.min,'number');
+   for(let i=1;i<=5;i++)weight.add(new Option(String(i),String(i)));
+   weight.value=String(item.weight);min.min=1;min.max=120;
+   weight.setAttribute('aria-label',caption.textContent+' 权重');min.setAttribute('aria-label',caption.textContent+' 最低名额');
+   weight.disabled=min.disabled=!check.checked;
+   check.onchange=()=>{if(check.checked){selected.set(k,item);mode.value='focus';}else selected.delete(k);weight.disabled=min.disabled=!check.checked;refreshTotals();};
+   weight.onchange=()=>{item.weight=Number(weight.value);};min.oninput=()=>{item.min=Number(min.value);refreshTotals();};
+   const q=plan.find(n=>n.key===k);
+   return {后置:caption,权重:weight,最低名额:min,'在监 / 目标':r.batch.targets.filter(t=>t.backKey===k).length+' / '+(q?.count??'—')};
+  }));
+ }
+ search.oninput=draw;form.oninput=refreshTotals;draw();refreshTotals();
+ const feedback=E('p');feedback.setAttribute('role','status');
+ const save=action('保存监控偏好',async()=>{
+  if(mode.value==='independent'&&p.groups){feedback.textContent='当前已启用独立探索。';return;}
+  if(p.groups&&!$('switch-allocation').checked){feedback.textContent='请先确认切换分配方式。';return;}
+  const value={basis:r.tree?.basis,enabled:mode.value==='focus',budget:Number(budget.value),explore:Number(explore.value),client:client.value,items:[...selected.values()]};
+  if(value.enabled&&!value.items.length&&value.client==='manual'){feedback.textContent='请至少选择一个后置或选择要跟随的客户端。';return;}
+  save.disabled=true;
+  try{
+   if(mode.value==='independent'){
+    const {startingPlan}=await import('./tree-plan.mjs');
+    const next=startingPlan(r);
+    await write('/api/chain/settings',{preferences:next.groups.length?next:{mode:'independent',basis:r.tree.basis}});
+   }else await write('/api/chain/settings',{preferences:value});
+   feedback.textContent='已保存。下一自然轮次应用，导出目标不会自动改变。';
+  }catch(e){feedback.textContent=e.message==='INVALID_CHAIN_SETTINGS'?'请核对组合预算、最低名额和探索名额。总和不能超过预算。':e.message;}
+  finally{save.disabled=false;}
+ });
+ save.className='primary';
+ const link=E('a','前往配置导出');link.href='/chain-export';
+ root.append(save,document.createTextNode('　'),link,feedback);
+}
 function capacitySettings(root,chain,r){
  const plan=r.capacityPlan,target=chain?r.matrixPlan.fronts:r.capacity;
  root.append(E('h3','监控池容量'));
@@ -421,7 +596,7 @@ function chainConcurrencySettings(root,r){
   E('p','当前计划并发 '+c.limit+(last?' · 上轮实际峰值 '+last.peakConcurrency+' · 耗时 '+(last.durationMs/1000).toFixed(1)+' 秒 · 有效 '+last.valid+'/'+last.targets:'')),
   E('p','每轮最多核验 '+c.exitBatch+' 条组合出口，前置入场复核另计。上轮待后续核验 '+(last?.exitDeferred??0)+' 条。'),
   action('保存链式并发设置',async()=>{await write('/api/chain/settings',{adaptiveConcurrency:adaptive.checked});settings();}),
-  E('h3','矩阵与轮换'));
+  E('h3','监控轮换'));
 }
 function concurrencySettings(root,r){
  const c=r.concurrency;
@@ -435,20 +610,67 @@ function concurrencySettings(root,r){
   E('p',(last?'上轮耗时 '+(last.durationMs/1000).toFixed(1)+' 秒，实际峰值 '+last.peak+' / '+last.limit+' · ':'')+'计划并发 '+c.nextLimit),
   action('保存并发设置',async()=>{await write('/api/rotation/settings',{adaptiveConcurrency:adaptive.checked});settings();}));
 }
+function probeSettings(root){
+ const box=section(root,'探测内核与最近采集');
+ const status=E('p'),rounds=E('div'),picker=E('select');
+ picker.append(new Option('跟随安装配置','default'),new Option('Concord','concord'),new Option('Mihomo','mihomo'));
+ box.append(E('p','普通和链式监控共用此设置，下一轮生效。'));
+ field(box,'探测内核',picker);
+ const apply=action('应用探测设置',()=>load(true));
+ box.append(apply,status,rounds);
+ let pending=false,loaded=false;
+ async function load(save){
+  if(pending)return;
+  pending=true;apply.disabled=picker.disabled=true;
+  status.textContent=save?'正在保存…':'正在读取…';
+  try{
+   const probe=save?await json('/api/subscriptions/probe-kernel',{kernel:picker.value,target:'mihomo'}):
+    (await json('/api/subscriptions/export-state')).probe;
+   if(!probe||probe.error)throw Error();
+   picker.value=probe.override??'default';
+   status.textContent=(save?'已保存 · ':'')+'当前内核 '+probe.kernel;
+   rounds.replaceChildren();
+   for(const [key,title] of [['ordinary','普通'],['chain','链式']]){
+    const r=probe[key];
+    rounds.append(E('p',[title,r?.kernel,r?.version,r?.at?date(r.at):'等待采集',r?.error?'采集异常':r?.stale?'已过期':r?.kernel!==probe.kernel?'待切换':''].filter(Boolean).join(' · ')));
+   }
+   loaded=true;
+  }catch{status.textContent='探测设置不可用，请检查订阅服务与内核后重试。';}
+  finally{pending=false;apply.disabled=picker.disabled=!loaded;}
+ }
+ box.ontoggle=()=>{if(box.open&&!loaded)void load(false);};
+}
 function settings(){
- if(state.view==='subscriptions'){location.href='/chain-export';return;}
+
  const root=panel($('settings').textContent);
  qualitySettings(root);
+ probeSettings(root);
  if(state.view==='chain'&&!state.chain?.batch){root.append(E('p','链式监控尚未启动。'));return;}
- const rotationGroup=section(root,'轮换与容量');
- rotationGroup.open=true;
+ const r=state.view==='chain'?state.chain:state.rotation;
+ const hint=state.view==='chain'?r.batch.targets.length+' 条组合':r.active.length+'/'+r.capacity+' 个 · '+(r.enabled?r.period:'已暂停');
+ const rotationGroup=section(root,'轮换与容量 · '+hint);
  rotationSettings(rotationGroup);
- if(state.view==='ordinary')regionSettings(section(root,'地区与出口核验'),state.rotation);
+ if(state.view==='ordinary')regionSettings(section(root,'地区与出口核验 · '+(r.geolocation.enabled?'已开启':'已关闭')),state.rotation);
 }
 function rotationSettings(root){
- if(state.view==='chain'){const r=state.chain;capacitySettings(root,true,r);chainConcurrencySettings(root,r);fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
+ if(state.view==='chain'){const r=state.chain;
+  root.append(action('高级分配设置',()=>preferencePanel()));
+  if(!r.settings.preferences?.enabled&&!r.batch.focus)capacitySettings(root,true,r);
+  chainConcurrencySettings(section(root,'高级并发设置'),r);
+  if(r.settings.preferences?.groups){
+   const protectionBox=section(root,'后置轮换与保护');
+   const interval=field(protectionBox,'后置轮换间隔（天）',input(r.settings.backRotationDays??7,'number'));
+   const protection=field(protectionBox,'新后置有效保护期（天）',input(r.settings.backProtectionDays??7,'number'));
+   for(const n of [interval,protection]){n.min=1;n.max=90;n.required=true;}
+   protectionBox.append(E('p','每次最多换一个成熟后置。停采、整体中断和排除时段不计入保护期。固定、锁定组合及跟随中的后置不会自动轮出。'),
+    action('保存后置周期',async()=>{
+     if(interval.reportValidity()&&protection.reportValidity())await write('/api/chain/settings',{backRotationDays:interval.valueAsNumber,backProtectionDays:protection.valueAsNumber});
+    }),E('p','前置在每组独立轮换。探索数量不足时尝试每半个周期替换一条已完成观察的路径。'));
+  }
+  if(r.settings.preferences?.enabled||r.batch.focus)root.append(E('p',matrixProgressText(r)));
+  else fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,r.settings.preferences?.groups?'前置正常轮换周期（小时）':'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
  const r=state.rotation;capacitySettings(root,false,r);root.append(E('p','固定节点、完整观察期及超额逐步收敛规则保持。设置不会主动进行测速。'));
- concurrencySettings(root,r);
+ concurrencySettings(section(root,'高级并发设置'),r);
  root.append(E('h3','普通节点轮换'));
  const f=E('form'),enabled=field(f,'启用轮换',checkbox(r.enabled)),period=E('select');period.append(...[['6h','6 小时'],['24h','24 小时'],['1week','1 周']].map(([v,l])=>new Option(l,v)));period.value=r.period;field(f,'轮换周期 / 评价窗口',period);f.append(action('保存轮换设置',()=>write('/api/rotation/settings',{enabled:enabled.checked,period:period.value})));root.append(f);
 }
@@ -457,7 +679,7 @@ function regionSettings(root,r){
  const geo=E('form'),ge=field(geo,'启用出口核验',checkbox(r.geolocation.enabled)),gl=field(geo,'约束优先使用有效查询地区',checkbox(r.geolocation.useLookup));geo.append(E('p','候选缺少可信出口时保留队列位置，不以名称或 OTHER 绕过入场配额。手动指定与历史核验校准单独标记。'),action('保存核验设置',()=>write('/api/geolocation/settings',{enabled:ge.checked,useLookup:gl.checked})));root.append(geo);planning(section(root,'查看轮换名单与地区名额'),r);
 }
 async function previewRegion(mode,regionValue=''){try{const keys=[...state.selected],calibration=mode==='calibration',payload={keys,...(calibration?{}:{region:mode==='clear'?null:regionValue.trim().toUpperCase()})};const v=await json(calibration?'/api/geolocation/calibration/preview':'/api/geolocation/preview',payload),root=panel(calibration?'核验地区校准预览':'手动地区操作预览');root.append(E('p',v.note));fields(root,{可应用:v.applied??v.rows.length,跳过:v.skipped??0});showData(root,'地区数量变化',v.regions);const list=E('div');for(const n of v.rows)list.append(E('p',`${n.name}：${n.before} → ${n.after}${n.reason?' · 跳过：'+textValue('reason',n.reason):''}`));root.append(list,action('应用此预览',async()=>{await write(calibration?'/api/geolocation/calibration/apply':'/api/geolocation/settings',calibration?{...payload,token:v.token}:{overrides:{...payload,token:v.token}});$('detail').hidden=true;}));if(v.pendingKeys?.length)root.append(E('p','待核验候选保留队列位置；预计名单在每轮采集结束后自动核验。手动重试位于采集诊断。'));}catch(e){fail(e);}}
-function subscriptionPanel(root,n){fields(root,{用途:n.kind==='front'?'普通 / 前置':'后置',状态:n.status,节点数:n.count,最近成功:date(n.lastSuccessAt),...(n.error?{最近错误:textValue('error',n.error)}:{}),链接:n.urlMasked});const f=E('form'),url=field(f,'新订阅链接（留空保留）',input('','password')),on=field(f,'启用来源',checkbox(n.enabled)),interval=field(f,'更新周期（分钟）',input(n.intervalMinutes,'number'));url.autocomplete='new-password';interval.min=1;interval.max=10080;f.append(action('保存订阅设置',async()=>{const value={id:n.id,enabled:on.checked,intervalMinutes:Number(interval.value)};if(url.value.trim())value.url=url.value.trim();await write('/api/subscriptions/settings',value);url.value='';}),action('立即更新此订阅',()=>write('/api/subscriptions/refresh',{id:n.id})));root.append(f);evidence(root,'最近变更',n.stats);}
+function subscriptionPanel(root,n){fields(root,{用途:n.kind==='front'?'普通 / 前置':'后置',状态:n.status,节点数:n.count,最近成功:date(n.lastSuccessAt),下次更新:date(n.nextAt),...(n.error?{最近错误:textValue('error',n.error)}:{}),链接:n.urlMasked});const f=E('form'),url=field(f,'新订阅链接（留空保留）',input('','password')),on=field(f,'启用来源',checkbox(n.enabled)),interval=field(f,'更新周期（分钟）',input(n.intervalMinutes,'number'));url.autocomplete='new-password';interval.min=1;interval.max=10080;f.append(action('保存订阅设置',async()=>{const value={id:n.id,enabled:on.checked,intervalMinutes:Number(interval.value)};if(url.value.trim())value.url=url.value.trim();await write('/api/subscriptions/settings',value);url.value='';}),action('立即更新此订阅',()=>write('/api/subscriptions/refresh',{id:n.id})));root.append(f);evidence(root,'最近变更',n.stats);}
 async function downloadConfig(){try{const r=await request('/api/subscriptions/export',{});download(await r.blob(),'network-monitor-chain.yaml');}catch(e){fail(e);}}
 function download(blob,name){const url=URL.createObjectURL(blob),a=E('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function exportCSV(){const rows=state.filtered.filter(r=>!state.selected.size||state.selected.has(r.key)),quote=v=>'"'+String(v??'').replaceAll('"','""').replace(/^[=+@-]/,"'$&")+'"';const cols=state.columns;download(new Blob(['\ufeff'+[cols.map(c=>quote(c.title)).join(','),...rows.map(r=>cols.map(c=>{const v=c.format(c.value(r));return quote(v instanceof Node?v.textContent:v);}).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'network-monitor-'+state.view+'.csv');}
@@ -473,7 +695,7 @@ initQuality({
    if(state.analysis||state.chain)build();
  }
 });
-setup();$('close-detail').onclick=closePanel;document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel();});$('refresh').onclick=()=>{void refresh();void syncQuality(true);};$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused){stopPreview();refreshLoop.pause();}else void refresh();};$('search').oninput=render;
+setup();$('close-detail').onclick=closePanel;document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;if(help.open)closeHelp();else closePanel();});$('refresh').onclick=()=>{void refresh();void syncQuality(true);};$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused){stopPreview();refreshLoop.pause();}else void refresh();};$('search').oninput=render;
 $('chain-rank').onchange=()=>{state.sort=null;build();};$('scope').onchange=()=>{state.sort=null;closePanel();build();};for(const id of ['source','region'])$(id).onchange=render;
 $('window').onchange=switchWindow;
 $('window').onpointerenter=$('window').onfocus=prepareWindows;

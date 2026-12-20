@@ -54,7 +54,7 @@ function status(data){
     button.title='打开下载测速设置，调整监控池自动测速';
   }
   $('meter').value=Math.min(1,state.used/(state.config.dailyMiB*1048576));
-  $('stop').hidden=!current;
+  $('stop').hidden=!current||ui.view()==='subscriptions';
   $('quality-status').textContent=state.error?explain(state.error):current?
     current.name+' · '+labels[current.stage]+(current.total?' '+current.completed+'/'+current.total:''):
     due.length?'下次执行 '+(Math.min(...due)>state.now?date(Math.min(...due)):'等待调度'):'定时任务已关闭';
@@ -135,10 +135,9 @@ export function initQuality(callbacks){
   $('reset-quality').onclick=()=>{resetFilters();ui.render();};
   $('quality-runs').onclick=()=>ui.history();
   $('stop').onclick=()=>current&&act('cancel',{run:current.id});
-  document.addEventListener('click',e=>{if(!$('quality-filter').contains(e.target))$('quality-filter').open=false;});
   setInterval(()=>{if(current)void syncQuality();},4000);
 }
-const directScope=(view,scope)=>view==='ordinary'&&scope!=='queue'||view==='chain'&&scope==='combinations';
+const directScope=(view,scope)=>view==='ordinary'&&scope!=='queue'||view==='chain'&&['tree','combinations'].includes(scope);
 export function qualityMatch(row){
   if(!directScope(ui.view(),$('scope').value))return true;
   const q=lookup(ui.view(),row);
@@ -152,16 +151,14 @@ export function qualityControls(view,scope){
   const direct=directScope(view,scope);
   const summary=view==='chain'&&['fronts','backs'].includes(scope);
   const history=view==='history'&&['runs','archive'].includes(scope);
-  $('quality-filter').hidden=!direct;
-  $('quality-strip').hidden=!(direct||summary||history);
+  $('quality-filter').hidden=!['ordinary','chain'].includes(view)||view==='chain'&&!direct&&!summary&&$('back-filter').hidden&&$('chain-rank-label').hidden;
+  $('quality-fields').hidden=!direct;
+  $('quality-strip').hidden=!history;
+  $('quality-runs').hidden=!['ordinary','chain'].includes(view);
   $('quality-window').hidden=!(direct||summary||history&&scope==='archive');
-  if(!direct)$('quality-filter').open=false;
-  const count=filterIds.filter(id=>$(id).type==='checkbox'?$(id).checked:$(id).value!=='').length;
-  $('quality-filter').querySelector('summary').textContent='质量筛选'+(count?' ('+count+')':'');
-  if(!state)return;
-  const nodes=state.nodes.filter(n=>n.kind===view&&!n.archived);
-  const summaryText=history?'':`已测速 ${nodes.filter(n=>n.count).length}/${nodes.length} · ${state.days} 天　`;
-  $('quality-summary').textContent=summaryText+`近 24 小时 ${mib(state.used)} / ${state.config.dailyMiB} MiB（含预留）`;
+  if($('quality-filter').hidden)$('quality-filter').open=false;
+  if(!state||!history)return;
+  $('quality-summary').textContent=`近 24 小时 ${mib(state.used)} / ${state.config.dailyMiB} MiB（含预留）`;
 }
 
 export function qualityColumns(s,scope,c){
@@ -214,6 +211,10 @@ export function qualitySettings(root){
   root.append(group);
   for(const [name,open] of [['下载测速',settingsForm],['自定义检测任务',taskList]]){
     const b=document.createElement('button');b.textContent=name;
+    if(name==='下载测速'&&state?.config?.pool){
+      const pool=state.config.pool;
+      b.textContent+=' · '+(pool.enabled?'每 '+pool.minutes+' 分钟':'已关闭');
+    }
     b.onclick=async()=>{
       if(!state)await syncQuality(true);
       if(!state)return error(Error('QUALITY_UNAVAILABLE'));
@@ -264,18 +265,18 @@ function settingsForm(){
   ${num('poolPerRun','自动测速每轮最多（项）',c.pool.perRun,1,40)}
   <p class="hint" id="pool-estimate" role="status"></p>
   ${nextPool!=null?'<div class="hint">当前计划 · '+(nextPool>state.now?'下次 '+date(nextPool):'等待调度')+'</div>':''}
-  <h3>共享下载设置</h3>
+  ${num('dailyMiB','滚动 24 小时预算（MiB）',c.dailyMiB,0.25,4096,'any')}
+  <details><summary>高级下载设置与晚高峰时段</summary>
   <label class="stack">公开 HTTPS 下载地址<input name="url" type="url" required maxlength="1024" value="${esc(c.url)}"></label>
   <div class="hint">使用公开二进制文件或测速端点。地址保存在本机，请勿填写凭据。默认端口 443，不跟随重定向。</div>
   ${num('seconds','下载时长上限（1–30 秒）',c.seconds,1,30)}
   ${num('sampleMiB','单次上限（0.25–128 MiB）',c.sampleMiB,0.25,128,'any')}
-  ${num('dailyMiB','滚动 24 小时预算（MiB）',c.dailyMiB,0.25,4096,'any')}
   ${num('concurrency','同时下载（1–4）',c.concurrency,1,4)}
   ${num('perRun','自定义任务每轮最多（项）',c.perRun,1,40)}
   <div class="hint">所有测速共用滚动预算，按响应正文计量，协议和缓冲开销另计。同一版本至少间隔 15 分钟。自定义任务的周期在各任务内设置。</div>
   <h3>晚高峰 · 服务器本地时间</h3>
   <div class="fields">${num('peakStart','起始小时',c.peakStart,0,23)}${num('peakEnd','结束小时（不含）',c.peakEnd,1,24)}</div>
-  <div class="actions sticky"><button type="button" id="back">监控设置</button><button class="primary">保存设置</button></div></form>`,'settings');
+  </details><div class="actions sticky"><button type="button" id="back">监控设置</button><button class="primary">保存设置</button></div></form>`,'settings');
   $('back').onclick=ui.settings;
   const form=$('form'),fields=form.elements;
   const estimate=()=>{

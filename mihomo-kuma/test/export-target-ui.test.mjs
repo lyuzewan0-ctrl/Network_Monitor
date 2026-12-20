@@ -53,6 +53,7 @@ async function openPage(target,{legacy=false,missingPins=false}={}){
   const body=options?.body&&JSON.parse(options.body);
   calls.push({url,body,keepalive:options?.keepalive});
   let result;
+  if(url.startsWith('/api/chain?'))return {ok:true,json:async()=>({settings:{preferences:{enabled:true,items:[{key:'b1'}]}},focus:{plan:[{key:'b2',kind:'client'},{key:'b3',kind:'explore'}]}})};
   switch(url.split('/').at(-1)){
    case 'export-state':result=state();break;
    case 'publication-state':result={target,ready:!!manager.publishedLast,links:{local:target}};break;
@@ -156,4 +157,39 @@ test('Concord Smart UI can publish, schedule, rerun and roll back without changi
  assert.equal(calls.at(-1).keepalive,true);
  assert.equal(calls.at(-1).body.settings.policy.minWeight,0.4);
  assert.ok(calls.every(c=>c.url.startsWith('/api/subscriptions/concord/')&&(!c.body||c.body.target==='concord')));
+});
+
+test('import copies manual and followed exits, excluding discovery seats, and persists per-exit rules only to draft',async()=>{
+ const {$,manager}=await openPage('concord');
+ await $('usePreferences').onclick();
+ assert.equal($('independent').checked,true);
+ assert.equal($('pathOptions').hidden,false);
+ function descendants(node){return [node,...(node.children??[]).flatMap(descendants)];}
+ const options=descendants($('policyOverrides'));
+ const limit=options.find(el=>el['aria-label']==='后置 b1 的前置上限');
+ const by=options.find(el=>el['aria-label']==='后置 b1 的优选依据');
+ limit.value='3';by.value='latency';by.onchange();
+ await $('preview').onclick();
+ const settings=manager.current();
+ assert.equal(settings.independent,true);assert.equal(settings.backLimit,2);
+ assert.deepEqual([...settings.pinBacks],['b1','b2']);
+ assert.equal(settings.pathRules.b1.limit,3);assert.equal(settings.pathRules.b1.by,'latency');
+ assert.equal(manager.publishedLast,null);
+ assert.equal($('generate').disabled,true);
+});
+
+test('group preview shows removed paths and edits only the selected export limit',async()=>{
+ const {$,manager}=await openPage('concord');
+ const walk=n=>[n,...(n.children??[]).flatMap(walk)];
+ await $('generate').onclick();
+ const before=manager.publishedLast;
+ await $('usePreferences').onclick();await $('preview').onclick();
+ const rows=walk($('previewBody'));
+ assert.ok(rows.includes('预计移除'));
+ const plus=rows.find(n=>n['aria-label']==='后置 b1 增加导出名额');
+ const limit=manager.current().perBackLimit;
+ await plus.onclick();await $('preview').onclick();
+ assert.equal(manager.current().pathRules.b1.limit,limit+1);
+ assert.equal(manager.current().pathRules.b2,undefined);
+ assert.equal(manager.publishedLast,before);
 });

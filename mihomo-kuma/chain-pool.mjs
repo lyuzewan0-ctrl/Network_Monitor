@@ -1,3 +1,5 @@
+import {recordChainFailures} from './chain-early.mjs';
+import {recordExploration} from './chain-exploration.mjs';
 import {chainCapacity,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {chainPlan,finishChainPlan,MAX_CHAIN_CONCURRENCY,EXIT_BATCH} from './chain-concurrency.mjs';
 import {randomUUID} from 'node:crypto';
@@ -70,10 +72,11 @@ export class ChainPool{
   }
   async runRound(){
     if(this.running)throw Error('CHAIN_ROUND_OVERLAP');this.running=true;
-    const started=this.clock(),wall=performance.now(),id=randomUUID(),s=this.campaign.state(),batch=this.campaign.batch(),growing=s.pending?.kind==='grow',purpose=growing?'sample_and_recheck':s.pending?'recheck':'sample';
+    const started=this.clock(),wall=performance.now(),id=randomUUID(),s=this.campaign.state(),batch=this.campaign.batch(),focused=s.pending?.kind==='focus',growing=focused||s.pending?.kind==='grow',purpose=growing?'sample_and_recheck':s.pending?'recheck':'sample';
     // Expansion keeps every admitted path sampling. One free slot is used for
     // a direct front recheck, never exceeding the effective matrix budget.
-    const targets=growing?[...batch.targets,...this.campaign.recheckTargets().slice(0,Math.max(0,chainCapacity(s)-batch.targets.length))]:purpose==='recheck'?this.campaign.recheckTargets():batch.targets;
+    const checksForFocus=focused?this.campaign.recheckTargets():[];
+    const targets=focused?[...batch.targets.filter(t=>!checksForFocus.length||t.key!==s.pending.outgoing),...checksForFocus]:growing?[...batch.targets,...this.campaign.recheckTargets().slice(0,Math.max(0,chainCapacity(s)-batch.targets.length))]:purpose==='recheck'?this.campaign.recheckTargets():batch.targets;
     const last=this.store.meta('chainRound'),previous=this.store.meta('chainRoundStart')??last;
     let plan=chainPlan(s.settings,batch,last,this.store.session,started);
     let peak=0,exitChecks=0,exitDeferred=0,exitErrors=0,regionChecks=0,regionQueries=0,regionCacheHits=0,regionErrors=0,regionSupplement=false,results=[],error=null;
@@ -139,10 +142,21 @@ export class ChainPool{
       status.concurrency=finishChainPlan(plan,status,batch.fronts?.length??0);
       this.store.transaction(()=>{
         this.store.db.prepare('INSERT INTO chain_rounds VALUES (?,?,?,?,?)').run(id,batch.id,started,ended,JSON.stringify(status));this.store.meta('chainRound',status);
-        const next=this.campaign.state();next.roundNumber++;this.campaign.save(next);this.store.touch(ended);
+        const next=this.campaign.state();next.roundNumber++;
+        if(error&&next.focus)delete next.focus.early;
+        if(!error&&next.focus)this.campaign.withPolicySnapshot(c=>{
+          recordChainFailures(c,next,batch,results,started);
+          recordExploration(c,next,batch,results,started);
+        });
+        this.campaign.save(next);this.store.touch(ended);
       });this.running=false;
     }
-    if(!error){if(purpose==='recheck'||growing){await this.beforeRecheckCommit();this.campaign.finishRechecks(growing?results.filter(t=>!t.backKey):results);}else this.campaign.advance();}
+    if(!error){if(purpose==='recheck'||growing){await this.beforeRecheckCommit();const pending=this.campaign.state().pending;
+      if(focused||pending?.kind==='focus'){
+        if(!focused||pending?.kind!=='focus'||pending.fromBatch!==batch.id||pending.backs[0]!==s.pending.backs[0]||
+          pending.revision!==s.pending.revision||pending.outgoing!==s.pending.outgoing||pending.exclusionRevision!==s.pending.exclusionRevision)return this.store.meta('chainRound');
+      }
+      this.campaign.finishRechecks(growing?results.filter(t=>!t.backKey):results);}else this.campaign.advance();}
     return this.store.meta('chainRound');
   }
 }

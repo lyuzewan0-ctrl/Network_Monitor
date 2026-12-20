@@ -146,8 +146,8 @@ test('chain selection follows ordinary FIFO rather than score, skips members/coo
  const batch=campaign.batch();campaign.updateMetadata({...meta,frontQueue:meta.frontQueue.filter(n=>n.key!=='a'),qualified:qualified.filter(n=>n.key!=='a')});assert.equal(campaign.batch().id,batch.id);assert.deepEqual(campaign.batch().fronts,['a']);assert.deepEqual(campaign.candidateFronts(),['b','c']);
  campaign.updateMetadata({...meta,fronts:fronts.filter(n=>n.key!=='a')});assert.ok(!campaign.batch().fronts.includes('a'));assert.ok(campaign.state().repair);
 });
-test('fresh unified startup waits for ordinary FIFO verification with no independent front screening targets',t=>{
- const store=new ChainStore(':memory:');t.after(()=>store.close());store.start(now);const c=new ChainCampaign(store,{clock:()=>now});
+test('fresh balanced unified startup waits for ordinary FIFO verification with no independent front screening targets',t=>{
+ const store=new ChainStore(':memory:');t.after(()=>store.close());store.start(now);const c=new ChainCampaign(store,{clock:()=>now,settings:{preferences:{enabled:false}}});
  const fronts=Array.from({length:10},(_,i)=>node('f'+i)),backs=Array.from({length:9},(_,i)=>node('b'+i));
  const metadata={unified:true,fronts,backs,selected:fronts.map(n=>n.key),frontQueue:fronts.map(n=>({key:n.key})),qualified:fronts.map(n=>({key:n.key,at:now,configVersion:'v'}))};
  c.init(metadata);assert.equal(c.state().phase,'steady');assert.equal(c.batch().targets.length,0);c.updateMetadata(metadata);assert.equal(c.recheckTargets().length,9);

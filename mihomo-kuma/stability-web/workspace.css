@@ -99,10 +99,14 @@ input[type="search"] { width: 220px; }
 .selectionbar select, .selectionbar button { min-height: 28px; padding-block: 3px; }
 #ordinary-command select { max-width: min(240px, 65vw); }
 #notice { color: #835b00; }
-#explanation { margin-left: auto; }
-#explanation[open] { flex: 1 0 100%; }
-#explanation summary { color: var(--accent); }
-#explanation p { margin: 6px 0 0; }
+#explanation { position:relative; margin-left:auto; }
+#explanation summary { color:var(--accent); padding:5px; }
+.view-help { width:min(400px,calc(100vw - 48px)); padding:14px 16px; font-size:13px; color:var(--muted); }
+.help-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; color:#242424; }
+.help-heading #close-help { width:28px; height:28px; padding:0; text-align:center; font-size:18px; }
+.view-help p { margin:8px 0 0; overflow-wrap:anywhere; }
+#tree-help:not([hidden]) { margin-top:12px; border-top:1px solid var(--border); }
+#tree-help strong { display:block; margin-top:12px; }
 #grid .excluded { margin-left: 8px; }
 aside .more-info { border-top: 1px solid var(--border); margin-block: 6px; }
 aside .more-info > summary { padding: 4px 0; }
@@ -192,3 +196,75 @@ aside h3 { margin: 20px 0 8px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+#back-choice { max-width: min(260px, 55vw); text-overflow: ellipsis; }
+.preference-list .compact-table td:first-child { min-width: 170px; }
+.preference-list .compact-table label { display: flex; align-items: start; gap: 8px; white-space: normal; }
+.preference-list input[type=number] { width: 74px; }
+.preference-list .compact-table :is(th,td) { vertical-align: middle; }
+.preference-list .compact-table tr:has(input:checked) { background: var(--accent-soft); }
+.preference-form label { align-items: center; gap: 8px; }
+
+/* Exit groups remain in page flow. Only the detailed path columns scroll. */
+#tree-board { background:var(--surface); border:1px solid var(--border); border-radius:0 0 var(--radius) var(--radius); font-variant-numeric:tabular-nums; }
+.tree-panel { padding:14px 16px; }
+.tree-bar,.tree-step,.tree-title { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.tree-bar { justify-content:space-between; }
+.tree-changes { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 14px; background:var(--accent-soft); font-size:13px; }
+.tree-changes span { margin-right:auto; }
+.tree-changes button { min-height:30px; padding:4px 10px; }
+.tree-manage { display:grid; gap:12px; width:min(380px,77vw); }
+.tree-manage label { display:flex; justify-content:space-between; gap:12px; }
+.tree-manage select { width:65%; }
+.tree-manage .tree-bar { justify-content:flex-start; gap:4px; }
+.tree-manage p { margin:0; color:var(--muted); font-size:13px; }
+.tree-manage .tree-bar:last-child { border-top:1px solid var(--border); padding-top:8px; }
+#tree-board > .tree-label:first-child { border-top:0; }
+.tree-main { display:grid; grid-template-columns:minmax(185px,1fr) 110px 68px 68px 138px 96px 56px; padding:var(--cell-space) 14px; align-items:center; gap:10px; text-align:center; border-top:1px solid var(--border); }
+.tree-label { font-size:12px; color:var(--muted); background:#f8f9fb; }
+.tree-label span:first-child { text-align:left; padding-left:8px; }
+.tree-title { min-width:0; text-align:left; }
+.tree-link,.tree-name { background:transparent; color:var(--accent); border:0; min-height:28px; padding:4px 7px; }
+.tree-name { text-align:left; font-weight:600; overflow-wrap:anywhere; white-space:normal; }
+.tree-name:hover,.tree-link:hover { text-decoration:underline; }
+.tree-main.is-open { background:var(--accent-soft); }
+.tree-pin[aria-pressed=true] { color:var(--accent); border-color:var(--accent); }
+.tree-step { justify-content:center; flex-wrap:nowrap; gap:6px; }
+.tree-step strong { min-width:28px; }
+.tree-step button { width:33px; padding:0; font-size:17px; }
+.tree-paths { overflow-x:auto; }
+.tree-paths table { min-width:900px; }
+.tree-paths th,.tree-paths td { text-align:right; padding:5px 10px; min-width:72px; height:36px; }
+.tree-paths th { position:static; background:#f8fafc; }
+.tree-paths :is(td,th):first-child { padding-left:38px; width:27%; text-align:left; position:relative; white-space:normal; overflow-wrap:anywhere; }
+.tree-paths td:first-child:before { content:"";position:absolute;left:23px;top:-1px;height:52%;border-left:1px solid #a5b9cd;border-bottom:1px solid #a5b9cd;width:13px;border-bottom-left-radius:6px; }
+.tree-paths tbody tr:not(:last-child) td:first-child:after { content:"";position:absolute;left:23px;top:50%;height:55%;border-left:1px solid #a5b9cd; }
+.tree-paths th button { color:var(--muted); font-size:12px; padding:0; }
+.tree-paths td:first-child button { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+.tree-paths td:last-child { min-width:185px; }
+.tree-gap td { background:#fafbfd; border-top:1px dashed #bbc9d9; color:var(--muted); }
+.tree-gap td:nth-child(2) { text-align:left; }
+.tree-out { color:#ad3428; }
+.tree-good { color:#187247; }
+.tree-wait { color:#936007; }
+.tree-small { display:none; }
+.tree-dialog { max-width:min(520px,94vw); width:fit-content; max-height:85vh; overflow:auto; border:1px solid var(--border); border-radius:12px; padding:20px; color:inherit; background:var(--surface); box-shadow:0 10px 50px #152a4540; }
+.tree-dialog::backdrop { background:#152a4545; }
+.tree-dialog h2 { font-size:17px; margin:0 14px 0 0; }
+.tree-dialog button,.tree-dialog select,.tree-dialog input { margin:5px 4px 5px 0; max-width:100%; white-space:normal; }
+.tree-dialog p,.tree-dialog li { overflow-wrap:anywhere; line-height:1.7; }
+.tree-dialog [role=alert] { color:#ad3428; }
+.tree-bar select { max-width:min(260px,75vw); }
+@media(max-width:860px){
+ .tree-label { display:none; }
+ .tree-group .tree-main { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:10px; }
+ .tree-title { grid-column:1/4; }
+ .tree-small { display:inline; color:var(--muted); }
+ .tree-step { gap:2px; }
+ .tree-step button { width:28px; }
+ .tree-paths :is(td,th):first-child { position:sticky;left:0;z-index:1;min-width:138px;max-width:165px;width:150px;background:var(--surface);padding-left:28px; }
+ .tree-paths td:first-child:before,.tree-paths tbody tr:not(:last-child) td:first-child:after { left:12px; }
+}
+
+.explore-stats { flex-basis:100%; padding-left:7px; line-height:1.55; }
+.explore-option { justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--border); }

@@ -1,28 +1,23 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>生成链式配置 · Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/export.css"><script type="module" src="/export.js"></script></head><body class="page-form">
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配置导出 · Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/export.css"><script type="module" src="/export.js"></script></head><body class="page-form">
 <a class="skip-link" href="#main">跳转到内容</a>
 <header class="app-header"><a class="app-brand" href="/" aria-label="Network Monitor 首页"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a><div class="header-tools"><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label></div></header>
-<nav class="app-nav" aria-label="应用导航"><a href="/">普通监控</a><a href="/chain">链式监控</a><a href="/subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history">历史记录</a><a href="/exclusions">手动排除时段</a><a href="/chain-export" aria-current="page">生成链式配置</a></nav>
-<main id="main" tabindex="-1"><h1>生成链式配置</h1>
-<p class="intro">两个客户端共用监控历史，分别保存草稿、计划和订阅链接。生成配置不会切换客户端。</p>
-<section class="target-bar" aria-label="导出与探测">
-<div>
-  <label>导出目标<select id="target" disabled><option value="mihomo">Clash Verge · Mihomo</option><option value="concord">FlClash · Concord</option></select></label>
-  <p id="targetSummary">正在读取发布记录…</p>
-  <div class="jump-list"><a href="#paths">链式策略</a><a href="#review">发布预览</a><a href="#automation">自动发布</a><a href="#publication">固定订阅</a></div>
-</div>
-<div>
-  <p id="probeSummary">正在读取采集状态…</p>
-  <details><summary>探测设置与最近采集</summary><p>普通和链式监控共用此设置，修改后从下一轮生效。</p>
-  <div class="controls"><label>探测内核（两个目标共用）<select id="probeKernel" disabled><option value="default">跟随安装配置</option><option value="concord">Concord</option><option value="mihomo">Mihomo</option></select></label><button id="probeApply" disabled>应用探测设置</button></div>
-  <div id="probeRounds" aria-label="最近采集轮次"></div>
-  </details>
-  <p id="probeFeedback" role="status"></p><p id="probeError" role="alert"></p>
-</div>
-</section>
+<nav class="app-nav" aria-label="应用导航"><a href="/">普通监控</a><a href="/chain">链式监控</a><a href="/subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history">历史记录</a><a href="/exclusions">手动排除时段</a><a href="/chain-export" aria-current="page">配置导出</a></nav>
+<main id="main" tabindex="-1"><h1>配置导出</h1>
+
 <p id="status" role="status">正在恢复选择…</p><p id="error" role="alert"></p>
-<section><h2>1. 范围与数量</h2><div class="controls"><label>选择范围<select id="scope"><option value="pool">当前链式监控池</option><option value="pool-first">监控池优先、不足从候选补齐</option><option value="manual">手动选择</option></select></label><label>更新方式<select id="mode"><option value="follow">跟随范围自动更新</option><option value="fixed">固定具体名单</option></select></label><label>排序窗口<select id="window"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label><label>前置上限<input id="frontLimit" type="number" min="1" max="100"></label><label>后置上限<input id="backLimit" type="number" min="1" max="100"></label><label>组合上限<input id="pairLimit" type="number" min="1" max="1000"></label></div>
-<label class="check"><input id="verifiedOnly" type="checkbox">仅有效路径核验组合（身份、版本及有效期匹配）</label><p>优先当前链式池已有组合，其次普通池前置补充，最后其他候选；同级按有效覆盖、稳定性及出口多样性选择。固定成员占用额度，缺失或失效会阻止生成。</p><div class="buttons"><button id="restore">恢复上次生成</button><button id="reset">重置推荐范围</button></div></section>
-<section><h2>2. 手动固定与排除</h2><p>固定成员占用名额。只想使用一个前置时，固定该节点并把前置上限设为 1。</p>
+<section id="paths">
+<div class="export-main">
+<label>导出目标<select id="target" disabled><option value="mihomo">Clash Verge · Mihomo</option><option value="concord">FlClash · Concord</option></select></label>
+<label>配置模板<select id="templateId"><option value="">简洁模式</option></select></label>
+<label>节点范围<select id="scope"><option value="pool">当前链式监控池</option><option value="pool-first">监控池优先</option><option value="manual">手动选择</option></select></label>
+<label>链式结构<select id="routingMode"><option value="per-back">按后置分组</option><option value="fixed-paths">固定组合</option><option value="free">自由搭配</option></select></label>
+<label id="policyChoice" hidden>默认策略<select id="policy-type"></select></label>
+</div>
+<div class="export-meta"><span id="targetSummary"></span><button id="importTemplate">导入模板</button><input id="templateFile" type="file" accept=".yaml,.yml,.json" hidden></div>
+<details id="limits"><summary>节点筛选与数量 <small id="limitsSummary"></small></summary><div class="controls"><label>更新方式<select id="mode"><option value="follow">跟随范围自动更新</option><option value="fixed">固定具体名单</option></select></label><label>排序窗口<select id="window"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label><label>前置上限<input id="frontLimit" type="number" min="1" max="100"></label><label>后置上限<input id="backLimit" type="number" min="1" max="100"></label><label>组合上限<input id="pairLimit" type="number" min="1" max="1000"></label></div>
+<label class="check"><input id="verifiedOnly" type="checkbox">仅选择核验有效的路径</label><p>优先当前链式池已有组合，其次普通池前置补充，最后其他候选；同级按有效覆盖、稳定性及出口多样性选择。固定成员占用额度，缺失或失效会阻止生成。</p><div class="buttons"><button id="restore">恢复上次生成</button><button id="reset">重置推荐范围</button></div></details>
+<details id="pins"><summary>手动固定与排除 <small id="pinSummary"></small></summary>
+<p>固定成员占用名额。只想使用一个前置时，固定该节点并把前置上限设为 1。</p>
 <p id="pinModeNote" class="warnings" hidden>当前为“固定具体名单”，搭档不会自动补换；固定成员须能在现有名单中组成路径。若希望固定前置、后置继续自动选择，请将更新方式改为“跟随范围自动更新”。</p>
 <details><summary>固定前置、后置或指定组合</summary>
 <div class="pin-controls">
@@ -30,13 +25,28 @@
 <div class="pin-card"><h3>固定后置</h3><p>保留此后置，前置自动搭配。</p><label for="pinBackSearch">搜索后置</label><input id="pinBackSearch" type="search" placeholder="节点名或来源，空格分隔多个关键词" autocomplete="off" aria-controls="pinBack"><p id="pinBackMatches" class="match-count" role="status"></p><label for="pinBack">要固定的后置</label><select id="pinBack" size="4" aria-describedby="pinBackMatches"><option value="">正在加载后置…</option></select><button id="addBack" disabled>固定此后置</button></div>
 <div class="pin-card"><h3>固定组合</h3><p>同时锁定前置与后置的具体路径。</p><label for="pairFrontSearch">搜索组合前置</label><input id="pairFrontSearch" type="search" placeholder="节点名或来源，空格分隔多个关键词" autocomplete="off" aria-controls="pairFront"><p id="pairFrontMatches" class="match-count" role="status"></p><label for="pairFront">组合前置</label><select id="pairFront" size="4" aria-describedby="pairFrontMatches"><option value="">正在加载前置…</option></select><label for="pairBackSearch">搜索组合后置</label><input id="pairBackSearch" type="search" placeholder="节点名或来源，空格分隔多个关键词" autocomplete="off" aria-controls="pairBack"><p id="pairBackMatches" class="match-count" role="status"></p><label for="pairBack">组合后置</label><select id="pairBack" size="4" aria-describedby="pairBackMatches"><option value="">正在加载后置…</option></select><button id="addPair" disabled>固定此组合</button></div>
 </div></details><p id="pinStatus" role="status" aria-live="polite"></p><div id="overrides"></div>
-<details><summary>逐个选择或排除成员</summary><label>查找成员<input id="memberSearch" type="search" placeholder="名称、来源"></label><div id="members" class="scroll"></div></details></section>
-<section id="paths"><h2>3. 链式策略与模板</h2>
-<label>链式结构<select id="routingMode"><option value="per-back">按后置分组（推荐，固定出口并调度前置）</option><option value="fixed-paths">固定组合（前置原名 → 出口原名）</option><option value="free">自由搭配（前置选择 + 出口选择）</option></select></label>
+<details><summary>逐个选择或排除成员</summary><label>查找成员<input id="memberSearch" type="search" placeholder="名称、来源"></label><div id="members" class="scroll"></div></details></details>
+<details id="advanced"><summary>高级设置 <small id="advancedSummary"></small></summary>
 <p id="routingNote"></p>
 <div id="policyPanel" hidden>
+  <p id="preferenceNotice" hidden>订阅服务尚未加载独立优选，请在原后台会话重启服务后刷新。</p>
+  <div id="preferenceControls" hidden>
+  <h3>前置优选</h3>
   <div class="controls">
-    <label>默认策略<select id="policy-type"></select></label>
+    <label class="check"><input type="checkbox" id="independent">按后置独立优选</label>
+    <button type="button" id="usePreferences">导入监控偏好</button>
+  </div>
+  <div id="pathOptions" hidden>
+    <div class="controls">
+      <label>每个后置的前置上限<input type="number" id="perBackLimit" min="1" max="100"></label>
+      <label class="check"><input type="checkbox" id="diverse">优先不同前置来源</label>
+      <label class="check"><input type="checkbox" id="confirmChanges">自动替换前连续确认两次</label>
+    </div>
+    <p>仅选择当前监控池中已有正式组合成绩的路径。可在下方单独设置各后置的上限和排序。总额度仍然有效。自动确认至少间隔 1 分钟，失效路径不受保护。</p>
+  </div>
+  </div>
+  <div class="controls">
+
     <label class="check-url" data-policy="checks">健康检查地址<input id="policy-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false" required></label>
     <label data-policy="checks">检查间隔（秒）<input id="policy-interval" type="number" min="1" max="86400" required></label>
     <label data-policy="checks">超时（毫秒）<input id="policy-timeout" type="number" min="100" max="60000" required></label>
@@ -51,15 +61,39 @@
     <label>权重步长<input id="policy-weightStep" type="number" min="0.01" max="9.99" step="0.001" required></label>
   </div>
   <p>风险越低，权重越高。样本不足时取最低权重。增大步长可以减少小幅波动引起的变化。权重用于筛选与排序，只有 Smart 会将其写入 policy-priority。</p></details>
-  <details><summary id="overrideTitle">单独设置后置策略</summary>
+  <details><summary id="overrideTitle">单独设置后置策略与前置优选</summary>
     <p>各组默认跟随上方策略。仅对最终入选的后置生效。</p>
     <div id="policyOverrides" class="compact-table"></div>
   </details>
 </div>
-<h3>模板与本机设置</h3><div class="controls"><label>完整来源模板<select id="templateId"><option value="">简洁模式</option></select></label><label>导入完整 YAML / JSON<input id="templateFile" type="file" accept=".yaml,.yml,.json"></label><label>地区缺口回退<select id="regionFallback"><option value="chain">链式出口总组</option><option value="reject">拒绝连接</option></select></label></div><p>模板快照独立加密保存。订阅下一次自然更新会保存完整配置；也可导入本地完整订阅。节点可跨来源选择，地区组只匹配链式最终出口。</p><div id="inherit" class="controls"></div><label class="check"><input id="allowExternal" type="checkbox">保留外部依赖（请查看预览清单，使用导出配置时可能下载规则集或 GEO 数据）</label>
-<details><summary>本机端口、局域网、控制接口与 TUN（不照搬来源）</summary><div class="controls"><label>混合代理端口（0 关闭）<input id="port" type="number" min="0" max="65535"></label><label class="check"><input id="allowLan" type="checkbox">允许局域网访问</label><label>控制接口（仅回环）<input id="controller" placeholder="127.0.0.1:9090"></label><label>控制密钥<input id="secret" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label><label class="check"><input id="tun" type="checkbox">启用 TUN</label></div><button id="clearSecret">清除控制接口及密钥</button></details></section>
-<section id="review"><h2>4. 发布预览 · <span data-client></span></h2><div class="buttons"><button id="preview" class="primary">保存草稿并预览</button><button id="generate" class="primary" disabled>生成并发布</button></div><p id="actionStatus" role="status" aria-live="polite"></p><p id="actionError" role="alert"></p><a id="download" hidden download="network-monitor-chain.yaml">下载已生成的配置</a><div id="previewBody"><p>调整后先预览，确认数量与依赖再生成。</p></div></section>
-<section id="automation"><h2>5. 自动发布 · <span data-client></span></h2>
+
+<details id="templateOptions" hidden><summary>模板继承 <small id="inheritSummary"></small></summary>
+<div id="inherit" class="controls"></div>
+<button id="resetInherit">恢复全部继承</button>
+<div class="controls"><label>地区缺口回退<select id="regionFallback"><option value="chain">链式出口总组</option><option value="reject">拒绝连接</option></select></label></div>
+<label class="check"><input id="allowExternal" type="checkbox">保留外部依赖（请查看预览清单，使用导出配置时可能下载规则集或 GEO 数据）</label>
+<p>地区组只匹配最终出口。模板独立加密保存，可从订阅更新或导入本地 YAML / JSON。</p></details>
+<details><summary>本机端口、局域网、控制接口与 TUN（不照搬来源）</summary><div class="controls"><label>混合代理端口（0 关闭）<input id="port" type="number" min="0" max="65535"></label><label class="check"><input id="allowLan" type="checkbox">允许局域网访问</label><label>控制接口（仅回环）<input id="controller" placeholder="127.0.0.1:9090"></label><label>控制密钥<input id="secret" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label><label class="check"><input id="tun" type="checkbox">启用 TUN</label></div><button id="clearSecret">清除控制接口及密钥</button></details>
+</details>
+</section>
+<section id="review"><h2>发布预览 · <span data-client></span></h2><div class="buttons"><button id="preview">保存草稿并预览</button><button id="generate" class="primary" disabled>生成并发布</button></div><p id="actionStatus" role="status" aria-live="polite"></p><p id="actionError" role="alert"></p><a id="download" hidden download="network-monitor-chain.yaml">下载已生成的配置</a><div id="previewBody"><p>调整后先预览，确认数量与依赖再生成。</p></div></section>
+
+<section id="publication"><h2>当前发布 · <span data-client></span></h2>
+<p id="publicationStatus" role="status" aria-live="polite">正在读取发布状态…</p>
+<div class="buttons"><button id="copyLocal" disabled>复制本机订阅链接</button><button id="copyTail" disabled>复制 Tailscale 订阅链接</button><a id="publishedDownload" href="/api/subscriptions/export-download" hidden download="network-monitor-chain.yaml">下载上次发布的配置</a></div>
+<p class="subtle">链接包含访问令牌，请勿分享。发布后请在客户端刷新订阅。</p>
+<details id="publishMore"><summary>客户端导入与订阅设置</summary><div class="controls" id="vergeImport"><label>导入地址<select id="importTarget"><option value="local">本机回环地址</option><option value="tailscale">Tailscale HTTPS（跨设备可用）</option></select></label><button id="importClash" disabled>一键导入 Clash</button><button id="checkImport">检查导入结果</button></div>
+<p id="importStatus" role="status" aria-live="polite"></p><p id="publicationError" role="alert"></p>
+<p id="flclashHelp" hidden>复制订阅链接，在 FlClash 的配置页添加 URL 订阅，使用支持对应策略的 Concord 内核。请在客户端确认导入结果。</p>
+
+<p>本机链接仅供这台电脑使用。其他设备连接同一 Tailscale 后使用 HTTPS 链接；管理页面仍仅本机可用。HTTPS 地址需发布电脑开机且 Tailscale 在线。</p>
+<p id="vergeHelp">Clash Verge 2.5.8 已核验支持 clash://install-config。导入已有配置的客户端不会切换当前配置；空客户端可能激活首份配置。页面只在本机订阅记录中确认导入后显示成功，其他设备需在其客户端确认。</p>
+<details><summary>订阅直连设置与令牌重置</summary><p><span id="vergeDirect">Clash Verge 订阅卡片 → 编辑：关闭“使用系统代理”和“使用 Clash 代理”（with_proxy=false、self_proxy=false）。初次协议导入默认直连。</span>TUN 模式下，为 127.0.0.0/8、100.64.0.0/10 和 fd7a:115c:a1e0::/48 配置路由排除，避免 Tailscale 请求绕入代理。必要时在客户端规则顶部添加该 HTTPS 域名的 DIRECT 规则。本站不会更改正在使用的配置。</p><p>链接包含访问令牌，可读取节点凭据，请勿贴入公共聊天或日志。重置后当前目标的所有旧链接立即失效，各设备需要更新订阅地址。</p><button id="resetToken">重置订阅访问令牌</button></details></details>
+</section>
+
+<section id="automation"><div class="run-summary"><h2>自动发布</h2><span id="autoResult" class="badge"></span><span id="autoTime"></span></div>
+<p id="sourceHealth" role="status"></p>
+<details id="autoOptions"><summary>自动发布设置</summary>
 <p>先手动发布一次。之后按上次发布的设置重新筛选和校验，配置变化才更新固定链接的内容。未发布的草稿不参与。原始订阅的更新时间在<a href="/subscriptions">订阅管理</a>中设置。</p>
 <div class="controls">
   <label class="check"><input id="autoEnabled" type="checkbox" disabled>启用自动发布</label>
@@ -67,21 +101,20 @@
   <button id="autoApply" disabled>保存计划</button><button id="autoRun" disabled>立即执行一次</button>
   <button id="refreshState">刷新状态</button>
 </div>
-<label class="check"><input id="verifiedSnapshot" type="checkbox" disabled>后置下载失败时，允许沿用已核验的后置快照</label>
-<p>默认任何来源更新失败都会暂停本次发布。上面的例外只适用于已发布的“按后置分组”且开启“仅有效路径核验组合”的配置。所有后置及其核验 IP 必须保持不变，前置可调整。服务商变更出口 IP 后需手动复核。</p>
-<p id="sourceHealth" role="status"></p>
-<div class="run-summary"><span id="autoResult" class="badge"></span><span id="autoTime"></span></div>
+<details><summary>来源异常时的处理</summary><label class="check"><input id="verifiedSnapshot" type="checkbox" disabled>后置下载失败时，允许沿用已核验的后置快照</label>
+<p>默认任何来源更新失败都会暂停本次发布。上面的例外只适用于已发布的“按后置分组”且开启“仅有效路径核验组合”的配置。所有后置及其核验 IP 必须保持不变，前置可调整。服务商变更出口 IP 后需手动复核。</p></details>
+</details>
 <p id="autoFeedback" role="status"></p><p id="autoError" role="alert"></p>
-<div class="buttons"><button id="rollback" disabled>回滚到上一版</button><span id="rollbackInfo"></span></div>
+<details><summary>版本回滚</summary><div class="buttons"><button id="rollback" disabled>回滚到上一版</button><span id="rollbackInfo"></span></div>
+</details></section>
+
+<section id="probeSettings" hidden>
+<h2>监控设置</h2>
+  <p id="probeSummary">正在读取采集状态…</p>
+  <details><summary>探测设置与最近采集</summary><p>普通和链式监控共用此设置，修改后从下一轮生效。</p>
+  <div class="controls"><label>探测内核（两个目标共用）<select id="probeKernel" disabled><option value="default">跟随安装配置</option><option value="concord">Concord</option><option value="mihomo">Mihomo</option></select></label><button id="probeApply" disabled>应用探测设置</button></div>
+  <div id="probeRounds" aria-label="最近采集轮次"></div>
+  </details>
+  <p id="probeFeedback" role="status"></p><p id="probeError" role="alert"></p>
 </section>
-<section id="publication"><h2>6. 固定订阅 · <span data-client></span></h2>
-<p id="publicationStatus" role="status" aria-live="polite">正在读取发布状态…</p>
-<div class="buttons"><button id="copyLocal" disabled>复制本机订阅链接</button><button id="copyTail" disabled>复制 Tailscale 订阅链接</button><a id="publishedDownload" href="/api/subscriptions/export-download" hidden download="network-monitor-chain.yaml">下载上次发布的配置</a></div>
-<div class="controls" id="vergeImport"><label>导入地址<select id="importTarget"><option value="local">本机回环地址</option><option value="tailscale">Tailscale HTTPS（跨设备可用）</option></select></label><button id="importClash" disabled>一键导入 Clash</button><button id="checkImport">检查导入结果</button></div>
-<p id="importStatus" role="status" aria-live="polite"></p><p id="publicationError" role="alert"></p>
-<p id="flclashHelp" hidden>复制订阅链接，在 FlClash 的配置页添加 URL 订阅，使用支持对应策略的 Concord 内核。请在客户端确认导入结果。</p>
-<p>发布后请在客户端刷新订阅，或开启定时更新。链接包含访问令牌，请勿分享。</p>
-<p>本机链接仅供这台电脑使用。其他设备连接同一 Tailscale 后使用 HTTPS 链接；管理页面仍仅本机可用。HTTPS 地址需发布电脑开机且 Tailscale 在线。</p>
-<p id="vergeHelp">Clash Verge 2.5.8 已核验支持 clash://install-config。导入已有配置的客户端不会切换当前配置；空客户端可能激活首份配置。页面只在本机订阅记录中确认导入后显示成功，其他设备需在其客户端确认。</p>
-<details><summary>订阅直连设置与令牌重置</summary><p><span id="vergeDirect">Clash Verge 订阅卡片 → 编辑：关闭“使用系统代理”和“使用 Clash 代理”（with_proxy=false、self_proxy=false）。初次协议导入默认直连。</span>TUN 模式下，为 127.0.0.0/8、100.64.0.0/10 和 fd7a:115c:a1e0::/48 配置路由排除，避免 Tailscale 请求绕入代理。必要时在客户端规则顶部添加该 HTTPS 域名的 DIRECT 规则。本站不会更改正在使用的配置。</p><p>链接包含访问令牌，可读取节点凭据，请勿贴入公共聊天或日志。重置后当前目标的所有旧链接立即失效，各设备需要更新订阅地址。</p><button id="resetToken">重置订阅访问令牌</button></details>
-</section></main></body></html>
+</main></body></html>

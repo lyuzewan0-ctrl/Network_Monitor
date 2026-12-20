@@ -69,12 +69,15 @@ export const comparePolicy=(a,b)=>b.policyWeight-a.policyWeight ||
 export function buildPolicyGroup(name,backKey,rows,pathNames,settings) {
   const p=settings.policy;
   const type=Object.hasOwn(p.overrides,backKey)?p.overrides[backKey]:p.type;
+  const ranked=settings.independent&&Object.hasOwn(settings.pathRules,backKey)&&settings.pathRules[backKey].by==='latency';
+  const latencies=new Map(rows.map(r=>[r.id,r.p95??Infinity]));
   const members=rows.map(row=>{
     const score=row.policyScore??null;
     const weight=policyWeight(score,p,row.policySource);
     const basis=score===null?'证据不足，采用最低权重':row.policySource==='front'?'前置长期评分，增益折半':'组合长期评分';
     return {id:row.id,name:pathNames.get(row.id),score,weight,basis};
-  }).sort((a,b)=>b.weight-a.weight || Number(a.score===null)-Number(b.score===null) || a.id.localeCompare(b.id));
+  }).sort((a,b)=>(ranked?latencies.get(a.id)-latencies.get(b.id):0)||
+    (settings.independent?a.score-b.score:0)||b.weight-a.weight || Number(a.score===null)-Number(b.score===null) || a.id.localeCompare(b.id));
   const group={name,type,proxies:members.map(m=>m.name)};
   if(type!=='select'){
     Object.assign(group,{url:p.url,interval:p.interval,timeout:p.timeout,lazy:false});

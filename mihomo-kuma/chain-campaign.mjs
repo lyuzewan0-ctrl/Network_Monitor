@@ -1,3 +1,7 @@
+import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
+import {treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
+import {preferences} from './chain-preferences.mjs';
+import {updateFocus,finishFocus} from './chain-focus.mjs';
 import {chainFronts,targetFronts,chainCapacity,validateCapacity,MAX_CHAIN_FRONTS,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {chainPlan,EXIT_BATCH} from './chain-concurrency.mjs';
 import {undoChain,blocksEvaluation} from './exclusion-decisions.mjs';
@@ -48,9 +52,9 @@ export function selectBacks(report,batch,exits,now,freshMs,count=5,{projection=f
 }
 export function aggregates(rows,axis,batch,{latencies=new Map()}={}){
   const keys=axis==='front'?batch.fronts:batch.backs;
-  const expected=axis==='front'?batch.backs.length:batch.fronts.length;
+  const dimension=axis==='front'?batch.backs.length:batch.fronts.length;
   return keys.map(key=>{
-    const partners=rows.filter(r=>r[axis+'Key']===key),complete=partners.length===expected&&partners.every(r=>r.rankingEligible);
+    const partners=rows.filter(r=>r[axis+'Key']===key),expected=batch.focus?partners.length:dimension,complete=partners.length===expected&&partners.every(r=>r.rankingEligible);
     const values=partners.filter(r=>r.samples>0),mean=field=>values.length===expected?values.reduce((sum,r)=>sum+r[field],0)/expected:null;
     const successful=[...(latencies.get(key)??[])].sort((a,b)=>a-b);
     return {key,name:axis==='front'?partners[0]?.name.split(' → ')[0]:partners[0]?.name.split(' → ')[1],batchId:batch.id,windowStart:batch.windowStart,windowEnd:batch.windowEnd,
@@ -74,27 +78,46 @@ export class ChainCampaign{
   log(kind,body,now=this.clock()){this.store.db.prepare('INSERT INTO chain_log VALUES (?,?,?,?)').run(randomUUID(),now,kind,JSON.stringify(body));}
   batch(id=this.state()?.batchId){const r=this.store.db.prepare('SELECT body,ended_at FROM chain_batches WHERE id=?').get(id);return r?{...JSON.parse(r.body),endedAt:r.ended_at}:null;}
   init(metadata){
-    if(this.state())return this.state();
+    if(this.state()){
+      // Upgrade only implicit defaults. Explicit balanced/weighted choices survive restart.
+      return this.store.transaction(()=>{
+        const s=this.state();
+        if(metadata.unified&&s.unified&&s.phase==='steady'&&!s.settings.preferences&&!s.pending&&!s.expansion&&!s.repair){
+          s.settings.preferences=independentDefaults(s,this.batch(s.batchId));
+          s.settings.preferenceRevision=(s.settings.preferenceRevision??0)+1;
+          this.store.meta('chain',s);this.log('settings',{mode:'independent',migration:true});
+        }
+        return s;
+      });
+    }
     const now=this.clock(),s={version:1,phase:'front_screen',capacityFronts:this.settings.frontCount??9,settings:{...DEFAULTS,...this.settings},fronts:metadata.fronts,backs:metadata.backs,screenFronts:[...metadata.selected],
       testedBacks:[],cooldown:{front:{},back:{}},frozen:null,pending:null,roundNumber:0,sourceError:null};
     this.store.transaction(()=>{
-      if(metadata.unified){s.unified=true;s.qualified=metadata.qualified??[];s.frontQueue=metadata.frontQueue??[];this.open(s,'steady',[],[],now,'等待普通池 FIFO 前置复核');s.repair={fronts:chainFronts(s),backs:5,phase:'steady'};}
+      if(metadata.unified){s.unified=true;s.qualified=metadata.qualified??[];s.frontQueue=metadata.frontQueue??[];this.open(s,'steady',[],[],now,'等待普通池 FIFO 前置复核');if(!s.settings.preferences){
+        s.settings.preferences=independentDefaults(s,{backs:[]});s.settings.preferenceRevision=1;
+      }else s.repair={fronts:chainFronts(s),backs:5,phase:'steady'};}
       else this.open(s,'front_screen',s.screenFronts,[],now,'initial_draw');
       this.save(s);
     });return s;
   }
-  open(s,phase,fronts,backs,now,reason){
+  pair(s,front,back){return targetsFor(s,[front],[back])[0];}
+  open(s,phase,fronts,backs,now,reason,pairs=null){
     const current=this.store.meta('chain');if(current)s.settings=current.settings;
     const previous=s.batchId?this.batch(s.batchId):null;
-    if(fronts.length*(backs.length||1)>MAX_CHAIN_TARGETS||(phase==='steady'&&fronts.length>MAX_CHAIN_FRONTS)||new Set(fronts).size!==fronts.length||new Set(backs).size!==backs.length)throw Error('CHAIN_CAPACITY');
+    if((pairs?pairs.length:fronts.length*(backs.length||1))>MAX_CHAIN_TARGETS||(!pairs&&phase==='steady'&&fronts.length>MAX_CHAIN_FRONTS)||new Set(fronts).size!==fronts.length||new Set(backs).size!==backs.length)throw Error('CHAIN_CAPACITY');
     if(s.batchId)this.store.db.prepare('UPDATE chain_batches SET ended_at=? WHERE id=? AND ended_at IS NULL').run(now,s.batchId);
-    const batch={id:randomUUID(),targetFrontCount:chainFronts(s),phase,fronts:[...fronts],backs:[...backs],startedAt:now,durationMs:phase==='steady'?s.settings.rotationMs:s.settings.stageMs,reason,targets:phase!=='front_screen'&&!backs.length?[]:targetsFor(s,fronts,backs)};
-    const carry=Boolean(previous)&&(['后置筛选完成，逐步扩容至9×5','逐步补齐9×5'].includes(reason)||previous.phase===phase&&['config_change','成员已退出，等待受控补位','删除成员后补位','capacity_change'].includes(reason));
+    const batch={id:randomUUID(),targetFrontCount:chainFronts(s),phase,fronts:[...fronts],backs:[...backs],startedAt:now,durationMs:phase==='steady'?s.settings.rotationMs:s.settings.stageMs,reason,...(pairs?{focus:true}:{}),targets:pairs?pairs.map(t=>this.pair(s,t.frontKey,t.backKey)):phase!=='front_screen'&&!backs.length?[]:targetsFor(s,fronts,backs)};
+    if(new Set(batch.targets.map(t=>t.key)).size!==batch.targets.length)throw Error('CHAIN_CAPACITY');
+    const carry=Boolean(previous)&&(pairs||previous.focus||['后置筛选完成，逐步扩容至9×5','逐步补齐9×5'].includes(reason)||previous.phase===phase&&['config_change','成员已退出，等待受控补位','删除成员后补位','capacity_change'].includes(reason));
+    // A preferred path may survive many independent admissions. Keep its
+    // observation start, but stop carrying batch ids beyond the longest view.
+    const recent=pairs||previous?.focus?new Set(this.store.db.prepare(
+      'SELECT id FROM chain_batches WHERE ended_at>?').all(now-WINDOWS['1week']).map(r=>r.id)):null;
     batch.targets=batch.targets.map(t=>{
       const old=carry?previous.targets.find(x=>x.key===t.key):null,compatible=sameObservation(old,t);
       return {...inheritObservation(compatible?old:null,t),observationSince:compatible?old.observationSince??previous.startedAt:now,
         observationUntil:compatible?old.observationUntil??(old.observationSince??previous.startedAt)+previous.durationMs:now+batch.durationMs,
-        observationBatches:compatible?[...new Set([...(old.observationBatches??[previous.id]),batch.id])]:[batch.id]};
+        observationBatches:compatible?[...new Set([...(old.observationBatches??[previous.id]).filter(id=>!recent||recent.has(id)),batch.id])]:[batch.id]};
     });
     this.store.db.prepare('INSERT INTO chain_batches VALUES (?,?,?,NULL,?)').run(batch.id,phase,now,JSON.stringify(batch));
     s.batchId=batch.id;s.phase=phase;s.pending=null;s.reason=reason;
@@ -125,9 +148,36 @@ export class ChainCampaign{
     }
     return (s.frontQueue??[]).filter(q=>this.allowed({...s.fronts.find(n=>n.key===q.key),frontKey:q.key},now)).filter(q=>(s.qualified??[]).some(r=>r.key===q.key&&(r.exclusionRevision??0)===readPolicy(this.store).revision&&!blocksEvaluation(this.store,r.windowStart??r.at-6*3600000,r.windowEnd??r.at)&&now-r.at<=3600000&&s.fronts.some(n=>n.key===r.key&&n.configVersion===r.configVersion))).map(r=>r.key);
   }
+  withPolicySnapshot(fn){
+    // A policy lookup may open the ordinary SQLite database. Evaluate all
+    // alternatives against one revision, then recheck on admission.
+    const store=Object.create(this.store),policy=readPolicy(this.store);
+    store.readExclusionPolicy=()=>policy;
+    const view=Object.create(this);
+    view.store=store;
+    return fn(view);
+  }
   updateUnified(metadata){
     const s=this.state();if(!s)return;const b=this.batch(),now=this.clock();
     s.unified=true;s.qualified=metadata.qualified??[];s.frontQueue=metadata.frontQueue??s.qualified.map(n=>({key:n.key}));s.fronts=metadata.fronts;s.backs=metadata.backs;
+    if(s.settings.preferences?.enabled){
+      this.withPolicySnapshot(c=>this.store.transaction(()=>{updateFocus(c,s,b,now,metadata.clientChoice);this.save(s);}));return;
+    }
+    if(b.focus||s.focus){
+      // Rebuild a common matrix only from fronts already admitted. Preserve
+      // compatible path observations and let normal FIFO repair fill gaps.
+      if(s.exploration)syncResidencies(s,[],now,readPolicy(this.store).revision);
+      delete s.focus;
+      if(b.focus){
+        const fronts=b.fronts.filter(k=>s.fronts.some(n=>n.key===k)).slice(0,chainFronts(s));
+        const backs=b.backs.filter(k=>s.backs.some(n=>n.key===k)).slice(0,5);
+        this.store.transaction(()=>{
+          this.open(s,'steady',fronts.length&&backs.length?fronts:[],backs,now,'恢复均衡探索');
+          s.expansion={fromBatch:b.id,evaluatedAt:now};this.prepareExpansion(s,now);this.save(s);
+        });return;
+      }
+      if(!b.targets.length)s.repair={fronts:chainFronts(s),backs:5,phase:'steady'};
+    }
     const fs=new Set(s.fronts.map(n=>n.key)),bs=new Set(s.backs.map(n=>n.key));
     const fronts=b.fronts.filter(k=>fs.has(k)),backs=b.backs.filter(k=>bs.has(k));
     const removed=fronts.length!==b.fronts.length||backs.length!==b.backs.length;
@@ -256,7 +306,7 @@ export class ChainCampaign{
     const commonMatrix=batch.fronts.length>=2&&batch.backs.length>=5&&batch.fronts.length*batch.backs.length===rows.length&&
       batch.fronts.every(f=>batch.backs.every(b=>rows.filter(r=>r.frontKey===f&&r.backKey===b).length===1));
     const decisionExclusionHold=blocksEvaluation(this.store,start,end);
-    const complete=!decisionExclusionHold&&(s.unified&&batch.phase==='back_screen'?commonMatrix:rows.length===(batch.phase==='steady'?(batch.targetFrontCount??9)*5:45)&&!s.repair&&!s.expansion)&&rows.every(r=>r.evaluationEligible&&r.observationElapsedMs>=duration&&end>=r.observationDueAt);
+    const complete=!decisionExclusionHold&&(batch.focus?rows.length>0:s.unified&&batch.phase==='back_screen'?commonMatrix:rows.length===(batch.phase==='steady'?(batch.targetFrontCount??9)*5:45)&&!s.repair&&!s.expansion)&&rows.every(r=>r.evaluationEligible&&r.observationElapsedMs>=duration&&end>=r.observationDueAt);
     const context={...batch,windowStart:end-duration,windowEnd:end};
     const fronts=batch.backs.length?aggregates(rows,'front',context,{latencies:latencies.front}):[];
     const backs=batch.backs.length?aggregates(rows,'back',context,{latencies:latencies.back}):[];
@@ -269,7 +319,7 @@ export class ChainCampaign{
       correctPartners(fronts,'front',paths,evidence,rescore);
       correctPartners(backs,'back',paths,evidence,rescore);
     }
-    const rotation=batch.phase==='steady'?rotationPlan({fronts:[...fronts].sort(compareAdjusted),backs:[...backs].sort(compareAdjusted)}):null;
+    const rotation=batch.phase==='steady'&&!batch.focus?rotationPlan({fronts:[...fronts].sort(compareAdjusted),backs:[...backs].sort(compareAdjusted)}):null;
     return {batchId:batch.id,phase:batch.phase,windowStart:end-duration,windowEnd:end,durationMs:duration,elapsedMs:end-batch.startedAt,complete,decisionExclusionHold,
       coverage:Math.min(1,...rows.map(r=>r.coverage.ratio)),eligible:rows.filter(r=>r.evaluationEligible).length,targets:rows.sort(compare),
       fronts,backs,rotation,partnerPolicy};
@@ -277,6 +327,7 @@ export class ChainCampaign{
   undoExclusions(){return undoChain(this);}
   advance(){
     if(this.undoExclusions())return;
+    if(this.state().focus||this.batch().focus||this.state().settings.preferences?.enabled)return;
     if(this.applyCapacity())return;
     const s=this.state();if(s.pending||s.repair&&!(s.unified&&s.phase==='back_screen'))return;
     const b=this.batch(),report=this.evaluation(b),now=this.clock();if(blocksEvaluation(this.store,report.windowStart,report.windowEnd)){s.reason='轮换评价窗口包含已排除时段，继续采样等待窗口移出';this.save(s);return;}if(!report.complete){s.reason=report.elapsedMs<report.durationMs?'观察周期尚未结束':'有效覆盖不足，延长观察';this.save(s);return;}
@@ -331,12 +382,13 @@ export class ChainCampaign{
     const s=this.state(),p=s.pending;if(!p)return [];
     const now=this.clock(),good=p.candidates.filter(k=>this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},p.checks[k]?.at)&&p.checks[k]?.up&&p.checks[k].configVersion===s.fronts.find(n=>n.key===k)?.configVersion&&now-p.checks[k].at<=s.settings.recheckFreshMs);
     const remaining=p.needed-good.length;
-    return targetsFor(s,p.candidates.filter(k=>this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},now)&&!good.includes(k)&&(!p.checks[k]||p.checks[k].configVersion!==s.fronts.find(n=>n.key===k)?.configVersion||now-p.checks[k].at>s.settings.recheckFreshMs)).slice(0,Math.max(0,p.kind==='grow'?Math.min(1,remaining):remaining)));
+    return targetsFor(s,p.candidates.filter(k=>this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},now)&&!good.includes(k)&&(!p.checks[k]||p.checks[k].configVersion!==s.fronts.find(n=>n.key===k)?.configVersion||now-p.checks[k].at>s.settings.recheckFreshMs)).slice(0,Math.max(0,['grow','focus'].includes(p.kind)?Math.min(1,remaining):remaining)));
   }
   finishRechecks(results){
     if(this.undoExclusions())return;
     const s=this.state(),p=s.pending;if(!p)return;
-    const now=this.clock();if(p.report&&blocksEvaluation(this.store,p.report.windowStart,p.report.windowEnd)){s.pending=null;s.reason='评价引用已排除时段，取消待执行轮换';this.save(s);return;}if(['rotate','promote'].includes(p.kind)&&(p.exclusionRevision??0)!==readPolicy(this.store).revision){s.pending=null;s.reason='排除规则已变化，重新评价';this.save(s);return;}
+    const now=this.clock();if(p.kind==='focus')return this.withPolicySnapshot(c=>this.store.transaction(()=>finishFocus(c,s,p,results,now)));
+    if(p.report&&blocksEvaluation(this.store,p.report.windowStart,p.report.windowEnd)){s.pending=null;s.reason='评价引用已排除时段，取消待执行轮换';this.save(s);return;}if(['rotate','promote'].includes(p.kind)&&(p.exclusionRevision??0)!==readPolicy(this.store).revision){s.pending=null;s.reason='排除规则已变化，重新评价';this.save(s);return;}
     if(p.backs.some(k=>!this.allowed(s.backs.find(n=>n.key===k),now))){s.reason='手动排除期间等待成员恢复';this.save(s);return;}
     for(const r of results){
       if(!this.allowed(r,r.detectedAt??now)||!p.candidates.includes(r.frontKey)||r.configVersion!==s.fronts.find(n=>n.key===r.frontKey)?.configVersion)continue;
@@ -381,6 +433,10 @@ export class ChainCampaign{
   capacityPreview(frontCount,now=this.clock(),evaluation) {
     validateCapacity(frontCount,2,MAX_CHAIN_FRONTS);
     const s=this.state(),b=this.batch();evaluation??=this.evaluation(b,now);
+    if(b.focus||s.settings.preferences?.enabled)return {
+      current:b.fronts.length,target:null,backs:b.backs.length,combinations:s.settings.preferences?.budget,
+      blocked:true,ready:false,excess:0,outgoing:[],note:'偏好模式按组合预算分配名额'
+    };
     const changing=frontCount!==chainFronts(s),excess=Math.max(0,b.fronts.length-frontCount);
     const outgoing=(excess?evaluation.fronts.slice(-excess):[]).map(n=>({key:n.key,name:n.name,riskScore:n.riskScore}));
     return {current:b.fronts.length,target:frontCount,backs:5,combinations:frontCount*5,excess,outgoing,
@@ -406,16 +462,31 @@ export class ChainCampaign{
     });
   }
   configure(input){
-    if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||Object.keys(input).some(k=>!['rotationHours','frontCount','adaptiveConcurrency'].includes(k))||
+    if(!input||typeof input!=='object'||Array.isArray(input)||!Object.keys(input).length||Object.keys(input).some(k=>!['rotationHours','frontCount','adaptiveConcurrency','preferences','backRotationDays','backProtectionDays'].includes(k))||
       ('adaptiveConcurrency' in input&&typeof input.adaptiveConcurrency!=='boolean')||
       ('rotationHours' in input&&(!Number.isFinite(input.rotationHours)||input.rotationHours<1||input.rotationHours>168)))throw Error('INVALID_CHAIN_SETTINGS');
+    for(const k of ['backRotationDays','backProtectionDays'])if(k in input&&(!Number.isInteger(input[k])||input[k]<1||input[k]>90))throw Error('INVALID_CHAIN_SETTINGS');
     if('frontCount' in input)validateCapacity(input.frontCount,2,MAX_CHAIN_FRONTS);
     return this.store.transaction(()=>{
-      const s=this.state();if(s.pending&&('frontCount' in input||'rotationHours' in input))throw Error('CHAIN_TRANSITION_PENDING');
+      const s=this.state();
+      if('preferences' in input){
+        if(!s.unified)throw Error('INVALID_CHAIN_SETTINGS');
+        if(input.preferences?.basis!==undefined&&input.preferences.basis!==treeBasis(s))throw Error('CHAIN_TREE_CHANGED');
+        if(input.preferences?.mode==='independent'){
+          if(!input.preferences.basis||s.settings.preferences?.groups||this.batch(s.batchId).backs.length)throw Error('INVALID_CHAIN_SETTINGS');
+          s.settings.preferences=independentDefaults(s,this.batch(s.batchId));
+        }else s.settings.preferences=input.preferences?.groups!==undefined?treeSettings(input.preferences,s):
+          preferences(input.preferences,s.backs,s.settings.preferences);
+        s.settings.preferenceRevision=(s.settings.preferenceRevision??0)+1;
+        input={...input,preferences:s.settings.preferences};
+      }
+      if(s.settings.preferences?.enabled&&'frontCount' in input)throw Error('INVALID_CHAIN_SETTINGS');
+      if(s.pending&&s.pending.kind!=='focus'&&('frontCount' in input||'rotationHours' in input))throw Error('CHAIN_TRANSITION_PENDING');
       if('frontCount' in input){
         if(this.capacityPreview(input.frontCount).blocked)throw Error('CHAIN_TRANSITION_PENDING');
         s.settings.frontCount=input.frontCount;
       }
+      for(const k of ['backRotationDays','backProtectionDays'])if(k in input)s.settings[k]=input[k];
       if('rotationHours' in input)s.settings.rotationMs=input.rotationHours*3600000;
       if('adaptiveConcurrency' in input&&input.adaptiveConcurrency!==(s.settings.adaptiveConcurrency??false)){
         s.settings.adaptiveConcurrency=input.adaptiveConcurrency;
@@ -456,11 +527,17 @@ export class ChainCampaign{
     const round=this.store.meta('chainRound'),current=batch.id===s.batchId?batch:this.batch();
     const plan=chainPlan(s.settings,current,round,producer?.session,now);
     return {state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
+      tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
+      backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
+      focus:s.focus?{plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
+        lastActive:s.focus.follow?.lastActive,at:s.focus.follow?.at,scheduledBack:s.pending?.kind==='focus'?s.pending.backs[0]:null}:null,
       maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},
       frontQueue:(s.frontQueue??[]).map((q,i)=>({...q,position:i+1,name:s.fronts.find(n=>n.key===q.key)?.name??q.key,skipReason:batch.fronts.includes(q.key)?'current_member':(s.cooldown.front[q.key]??0)>now?'cooldown':!eligibleFrontSet.has(q.key)?'ordinary_unqualified':s.pending?.checks[q.key]&&!s.pending.checks[q.key].up&&now-s.pending.checks[q.key].at<=s.settings.recheckFreshMs?'recheck_failed':null})),
       settings:s.settings,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,batch,evaluation,ranking,frozen:s.frozen,qualifiedFronts:s.qualified?.length??null,repair:s.repair??null,
       capacityPlan:this.capacityPreview(targetFronts(s),now,batch.id===s.batchId?evaluation:undefined),
-      matrixPlan:{fronts:targetFronts(s),backs:5,combinations:targetFronts(s)*5,currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,expanding:Boolean(s.expansion),missingFronts:Math.max(0,targetFronts(s)-batch.fronts.length),effective:batch.phase==='steady'&&batch.fronts.length===targetFronts(s)&&batch.backs.length===5,
+      matrixPlan:batch.focus?{fronts:null,backs:s.focus?.plan.length??0,combinations:s.settings.preferences?.budget,
+        currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,
+        effective:batch.targets.length===s.settings.preferences?.budget,condition:'偏好后置按独立名额补位和轮换'}:{fronts:targetFronts(s),backs:5,combinations:targetFronts(s)*5,currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,expanding:Boolean(s.expansion),missingFronts:Math.max(0,targetFronts(s)-batch.fronts.length),effective:batch.phase==='steady'&&batch.fronts.length===targetFronts(s)&&batch.backs.length===5,
         after:batch.targets.length?Math.max(...batch.targets.map(t=>Math.max(t.observationUntil??0,(t.observationSince??batch.startedAt)+batch.durationMs))):batch.startedAt+batch.durationMs,condition:targetFronts(s)<batch.fronts.length?'等待当前完整观察、有效覆盖及排除时段保护条件满足后缩容':`已有组合继续采样；前置按 FIFO 逐个复核补齐 ${targetFronts(s)}×5；完整矩阵观察及覆盖达标后才常态轮换`},
       backSelection,preview,
       pending:s.pending?{kind:s.pending.kind,needed:s.pending.needed,checked:Object.keys(s.pending.checks).length,passed:Object.values(s.pending.checks).filter(c=>c.up&&now-c.at<=s.settings.recheckFreshMs).length}:null,

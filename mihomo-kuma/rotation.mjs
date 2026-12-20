@@ -11,7 +11,7 @@ import { analyzeNode, evictionOrder, evaluationStart, observationReader, WINDOWS
 import { VALID_TYPES } from './stability-store.mjs';
 import { DEFAULT_RULES, validateRules, planRegions, takeCandidates, regionCounts } from './regions.mjs';
 import { geoState, regionDetails } from './geolocation.mjs';
-import {EARLY,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
+import {EARLY,earlyThresholds,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
 
 export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
 export const BATCH = ORDINARY_BATCH;
@@ -436,7 +436,15 @@ export class Rotation {
     }
     const healthy=healthyKeys===null?null:new Set(healthyKeys);
     const normal=()=>evictionOrder(enriched.filter(n=>n.eligible&&(!healthy||healthy.has(n.key))));
-    const early=()=>evictionOrder(enriched.filter(n=>earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt, s.early?.evidence[n.key]?.lastAt)&&!n.exclusionActive&&!activeRules(this.store).some(r=>excludedDuration([r],n,s.early?.evidence[n.key]?.firstAt??now,now)>0)));
+    const early=()=>{
+      const worst=enriched.filter(n=>earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt, s.early?.evidence[n.key]?.lastAt)&&!n.exclusionActive&&!activeRules(this.store).some(r=>excludedDuration([r],n,s.early?.evidence[n.key]?.firstAt??now,now)>0));
+      if(worst.length<2)return worst;
+      const success=this.store.db.prepare("SELECT 1 FROM records WHERE node_key=? AND profile=? AND detected_at>=? AND admitted=1 AND provenance='production' AND kind='success' LIMIT 1");
+      const seen=new Map(worst.map(n=>[n.key,Number(!!success.get(n.key,s.currentProfile,n.enteredAt))]));
+      const evidence=s.early.evidence;
+      return worst.sort((a,b)=>seen.get(a.key)-seen.get(b.key)||evidence[b.key].count-evidence[a.key].count||
+        b.failureRate-a.failureRate||b.riskScore-a.riskScore);
+    };
     const plan=(worst,type)=>({...planRegions({worst,active:enriched,queue,nodes,rules:s.regionRules,fairness:s.fairness,regionOf,correctExcess:type==='normal',batch:type==='early'?Math.min(1,remaining):remaining,startCounts}),kind:type,enriched,worst});
     if(kind==='normal')return plan(normal(),'normal');
     if(kind==='early')return plan(early(),'early');
@@ -532,7 +540,7 @@ export class Rotation {
       for(const key of outgoing){delete p.active[key];p.queue.push(key);if(p.waiting)p.waiting[key]=now;e.cooldowns[key]=now+EARLY.day;delete e.evidence[key];}
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
       for(const region of Object.keys(view.awards))s.fairness.last[region]=++s.fairness.sequence;
-      this.prepare(s,'early_rotation',outgoing,incoming,archived,now,{awards:view.awards,skipped:view.skipped,thresholds:EARLY});
+      this.prepare(s,'early_rotation',outgoing,incoming,archived,now,{awards:view.awards,skipped:view.skipped,thresholds:earlyThresholds(s)});
       e.events=e.events.filter(v=>now-v.at<EARLY.day);e.events.push({id:s.pending.id,at:now,keys:outgoing});
       s.roundAdmissions=(s.roundAdmissions??0)+incoming.length;s.revision++;this.save(s);apply=true;
     });
@@ -579,7 +587,7 @@ export class Rotation {
         regionRules:s.regionRules,excludedNames:s.excludedNames,fairness:s.fairness,regions:view.regions,
         geolocation:{enabled:g.enabled,useLookup:g.useLookup,manualQueued:g.jobs.length,
           queued:g.jobs.length},
-        earlyRotation:{thresholds:EARLY,events:earlyState(s).events,allowance:earlyAllowance(s,now),lastRoundId:earlyState(s).lastRoundId},
+        earlyRotation:{thresholds:earlyThresholds(s),events:earlyState(s).events,allowance:earlyAllowance(s,now),lastRoundId:earlyState(s).lastRoundId},
         scoreVersion:SCORE_VERSION,active:view.scores.map(n=>({...n,...admissionStatus(n,g,now),earlyEvidence:earlyState(s).evidence[n.key]??null,earlyEligible:earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt,s.early?.evidence[n.key]?.lastAt)})),queue,preview:{...view,scores:undefined},logs:withCursor,
         nextLogCursor:limit&&withCursor.length===limit?withCursor.at(-1).cursor:null};
     } finally {this.store.db.exec('COMMIT');}

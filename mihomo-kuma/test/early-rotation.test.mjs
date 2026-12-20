@@ -45,30 +45,29 @@ async function fixture(t){
     logs:()=>store.db.prepare("SELECT * FROM rotation_log WHERE kind='early_rotation'").all()};
   return f;
 }
-test('59 failures cannot bypass observation; 60 failures and 60 minutes exchange one after a natural round, retain ID/history/schedule and cool for 24h',async t=>{
+test('29 failures cannot bypass observation; 30 one-minute failures exchange one after a natural round, retain ID/history/schedule and cool for 24h',async t=>{
   const f=await fixture(t),due=f.r.state().nextDue,id=f.store.db.prepare("SELECT key FROM nodes WHERE key='n0'").get().key;
-  await f.accumulate(59);assert.equal(f.logs().length,0);
-  assert.equal(f.r.state().early.evidence.n0.count,59);
-  await f.round();assert.equal(f.logs().length,0); // 59 gaps < 60 min
+  await f.accumulate(29);assert.equal(f.logs().length,0);
+  assert.equal(f.r.state().early.evidence.n0.count,29);
   const last=await f.round();assert.equal(last.applied,true);
   const s=f.r.state();assert.equal(s.nextDue,due);assert.equal(Object.keys(s.profiles.p.active).length,45);
   assert.equal(s.profiles.p.queue.at(-1),'n0');assert.ok(s.early.cooldowns.n0>=f.time()+EARLY.day);
   assert.equal(f.store.db.prepare('SELECT key FROM nodes WHERE key=?').get('n0').key,id);
-  assert.equal(f.store.db.prepare('SELECT count(*) n FROM records WHERE node_key=?').get('n0').n,61);
+  assert.equal(f.store.db.prepare('SELECT count(*) n FROM records WHERE node_key=?').get('n0').n,30);
   assert.equal(f.store.db.prepare('SELECT count(*) n FROM rotation_history WHERE node_key=?').get('n0').n,1);
   assert.equal(await f.r.finishRound(last.args),false);assert.equal(f.logs().length,1);
   assert.ok(!candidateQueue(s,s.profiles.p,f.time()+EARLY.day-1).includes('n0'));
   const future=f.time()+EARLY.day;f.set(future);f.r.beginRound(future);
   assert.ok(candidateQueue(f.r.state(),f.r.state().profiles.p,future).includes('n0'));
 });
-test('many rapid failures cannot substitute for 60 minutes; success restarts evidence',async t=>{
-  const f=await fixture(t);await f.accumulate(65,{step:30000});assert.equal(f.logs().length,0);
+test('many rapid failures cannot substitute for 29 minutes; success restarts evidence',async t=>{
+  const f=await fixture(t);await f.accumulate(50,{step:30000});assert.equal(f.logs().length,0);
   await f.round({failures:[]});assert.equal(f.r.state().early.evidence.n0,undefined);
   await f.round();assert.equal(f.r.state().early.evidence.n0.count,1);
 });
-test('exactly 60 samples suffice when elapsed failure time is already at least 60 minutes',async t=>{
-  const f=await fixture(t);await f.accumulate(60,{step:62000});assert.equal(f.logs().length,1);
-  assert.equal(JSON.parse(f.logs()[0].data).outgoing[0].earlyEvidence.count,60);
+test('exactly 30 samples suffice when elapsed failure time is at least 29 minutes',async t=>{
+  const f=await fixture(t);await f.accumulate(30,{step:62000});assert.equal(f.logs().length,1);
+  assert.equal(JSON.parse(f.logs()[0].data).outgoing[0].earlyEvidence.count,30);
 });
 test('exactly 80 percent healthy peers is accepted; unknown collector heartbeat is not',async t=>{
   const f=await fixture(t);f.r.sync({profile:'p',nodes:f.nodes.slice(0,6)});await f.r.apply();
@@ -78,19 +77,21 @@ test('exactly 80 percent healthy peers is accepted; unknown collector heartbeat 
   await f.r.finishRound(last.args);assert.deepEqual(f.r.state().early.evidence,{});
 });
 test('when ordinary exchange exhausts the old queue its exits cannot feed an early exchange',async t=>{
-  const f=await fixture(t);f.r.sync({profile:'p',nodes:f.nodes.slice(0,49)});await f.accumulate(60);
+  const f=await fixture(t);f.r.sync({profile:'p',nodes:f.nodes.slice(0,49)});await f.accumulate(29);
   qualifyOrdinary(f,['n1','n2','n3','n4']);const s=f.r.state();s.nextDue=f.time();for(const key of ['n1','n2','n3','n4'])s.profiles.p.active[key].observeUntil=f.time();f.r.save(s);
   await f.round();assert.equal(f.r.state().roundAdmissions,4);assert.equal(f.logs().length,0);
 });
 test('peer health requires three consecutive rounds at 80% or higher, including the last round',async t=>{
-  const f=await fixture(t);const failed=Array.from({length:11},(_,i)=>'n'+i);
+  const f=await fixture(t);const failed=Array.from({length:18},(_,i)=>'n'+i);
   await f.accumulate(61,{failures:failed});assert.equal(f.logs().length,0);
   await f.round();await f.round();assert.equal(f.logs().length,0);
   await f.round();assert.equal(f.logs().length,1);
 });
-for(const bad of ['missing','error','unconfirmed','acceptance','version'])test(`${bad} is not a node failure and restarts anomaly evidence`,async t=>{
+for(const bad of ['missing','error','unconfirmed','acceptance','version'])test(`${bad} invalidates peer health without erasing unrelated valid streaks`,async t=>{
   const f=await fixture(t);await f.accumulate(4);await f.round({[bad]:'n1'});
-  assert.deepEqual(f.r.state().early.evidence,{});await f.round();assert.equal(f.r.state().early.evidence.n0.count,1);
+  const e=f.r.state().early.evidence;
+  assert.equal(e.n1,undefined);assert.equal(e.n0.count,5);assert.equal(e.n0.peerHealthyRounds,0);
+  await f.round();assert.equal(f.r.state().early.evidence.n0.count,6);
 });
 test('configuration change, collector recovery and long gaps reset evidence; fixed nodes never leave',async t=>{
   const f=await fixture(t);f.r.configure({pin:{key:'n0',pinned:true}});
@@ -100,10 +101,10 @@ test('configuration change, collector recovery and long gaps reset evidence; fix
   await f.round();f.r.recover();await f.round();assert.equal(f.r.state().early.evidence.n0.count,1);
   await f.round({step:300001});assert.equal(f.r.state().early.evidence.n0.count,1);
 });
-test('rolling 30-minute and 24-hour limits persist across restart; exact endpoints release',async t=>{
+test('rolling 10-minute and 24-hour limits persist across restart; exact endpoints release',async t=>{
   const f=await fixture(t),s=f.r.state(),e=earlyState(s),now=f.time();
-  e.events=[{at:now-1800000+1,id:'a'}];assert.equal(earlyAllowance(s,now),false);assert.equal(earlyAllowance(s,now+1),true);
-  e.events=Array.from({length:5},(_,i)=>({id:String(i),at:now-EARLY.day+1+i*3600000}));
+  e.events=[{at:now-600000+1,id:'a'}];assert.equal(earlyAllowance(s,now),false);assert.equal(earlyAllowance(s,now+1),true);
+  e.events=Array.from({length:9},(_,i)=>({id:String(i),at:now-EARLY.day+1+i*3600000}));
   f.r.save(s);f.r.recover(now);assert.equal(earlyAllowance(f.r.state(),now),false);assert.equal(earlyAllowance(f.r.state(),now+1),true);
 });
 test('a stale source inventory is collection uncertainty even if cached nodes still return failures',async t=>{
@@ -112,7 +113,7 @@ test('a stale source inventory is collection uncertainty even if cached nodes st
   await f.round();assert.deepEqual(f.r.state().early.evidence,{});
 });
 test('ordinary rotation and early rotation share five admissions, do not reenter same-round exits',async t=>{
-  const f=await fixture(t);await f.accumulate(60);
+  const f=await fixture(t);await f.accumulate(29);
   qualifyOrdinary(f,['n1','n2','n3','n4']);const s=f.r.state();s.nextDue=f.time();
   for(const key of ['n1','n2','n3','n4'])s.profiles.p.active[key].observeUntil=f.time();
   f.r.save(s);await f.round();const end=f.r.state();
@@ -123,7 +124,7 @@ test('ordinary rotation and early rotation share five admissions, do not reenter
   assert.ok(!Object.keys(end.profiles.p.active).includes('n0'));
 });
 test('five ordinary admissions leave no early allowance in the same round',async t=>{
-  const f=await fixture(t);await f.accumulate(60);qualifyOrdinary(f,['n1','n2','n3','n4','n5']);const s=f.r.state();s.nextDue=f.time();
+  const f=await fixture(t);await f.accumulate(29);qualifyOrdinary(f,['n1','n2','n3','n4','n5']);const s=f.r.state();s.nextDue=f.time();
   for(const key of ['n1','n2','n3','n4','n5'])s.profiles.p.active[key].observeUntil=f.time();f.r.save(s);
   await f.round();assert.equal(f.logs().length,0);assert.equal(f.r.state().roundAdmissions,5);
 });
@@ -136,4 +137,29 @@ test('region constraints block early candidates; durable failed local commit rec
   f.store.syncNodes=sync;await f.r.apply();await f.r.apply();
   assert.deepEqual(f.r.state().profiles.p.queue,queue);assert.equal(f.logs().length,1);
   assert.equal(f.r.state().early.cooldowns.n0,f.time()+EARLY.day);assert.equal(f.r.state().nextDue,s.nextDue);
+});
+
+test('one fifth persistent failures leave independently despite transient losses; unaffected peers keep their streaks',async t=>{
+  const f=await fixture(t),bad=Array.from({length:9},(_,i)=>'n'+i);
+  for(let i=0;i<30;i++)await f.round({failures:[...bad,'n'+(10+i%4)]});
+  assert.equal(f.logs().length,1);
+  assert.equal(f.r.report().earlyRotation.thresholds.dailyLimit,9);
+  await f.accumulate(9,{failures:bad});
+  assert.equal(f.logs().length,1);
+  assert.equal(f.r.state().early.evidence.n1.count,39);
+  await f.round({failures:bad});
+  assert.equal(f.logs().length,2);
+  assert.equal(f.r.state().early.evidence.n2.count,40);
+});
+test('never successful wins a tie; changing a peer version does not erase other failures',async t=>{
+  const f=await fixture(t);
+  await f.round({failures:[]});
+  const s=f.r.state();s.profiles.p.active.n1.enteredAt=f.time();f.r.save(s);
+  const failures=['n0','n1','n2'];
+  await f.accumulate(20,{failures});
+  f.nodes[2].configVersion='v2';f.r.sync(f.live);
+  await f.accumulate(10,{failures});
+  assert.equal(JSON.parse(f.logs()[0].data).outgoing[0].key,'n1');
+  assert.equal(f.r.state().early.evidence.n2.count,10);
+  assert.equal(f.r.state().early.evidence.n0.count,30);
 });

@@ -5,12 +5,19 @@ import {poolTrimPlans} from './export-pool-trim.mjs';
 import {RANKING_POLICY} from './stability-analysis.mjs';
 import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
 import {DEFAULT_POLICY,normalizePolicy,pathEvidence,comparePolicy} from './path-policy.mjs';
-export const DEFAULT_EXPORT={scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
+export const DEFAULT_EXPORT={independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
 export const pairId=(f,b)=>f+'::'+b;
 export function settings(value={}){
  const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
  const bad=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
  if(!['pool','pool-first','manual'].includes(s.scope)||!['follow','fixed'].includes(s.mode)||!['fixed-paths','free','per-back'].includes(s.routingMode)||!['6h','24h','1week'].includes(s.window)||!['chain','reject'].includes(s.regionFallback))bad();
+ if(['independent','diverse','confirmChanges'].some(k=>typeof s[k]!=='boolean')||
+    !Number.isInteger(s.perBackLimit)||s.perBackLimit<1||s.perBackLimit>100||
+    !s.pathRules||typeof s.pathRules!=='object'||Array.isArray(s.pathRules)||Object.keys(s.pathRules).length>2000)bad();
+ for(const [key,rule] of Object.entries(s.pathRules)){
+  if(!key||key.length>200||!rule||!['risk','latency'].includes(rule.by)||
+     !Number.isInteger(rule.limit)||rule.limit<1||rule.limit>100||Object.keys(rule).some(k=>!['limit','by'].includes(k)))bad();
+ }
  s.policy=normalizePolicy(s.target,s.policy);
  for(const [k,max] of [['frontLimit',100],['backLimit',100],['pairLimit',1000]])if(!Number.isInteger(s[k])||s[k]<1||s[k]>max)bad();
  for(const k of ['pinFronts','pinBacks','pinPairs','excludeFronts','excludeBacks','excludePairs','fixedPairs']){if(!Array.isArray(s[k])||s[k].length>2000||s[k].some(x=>typeof x!=='string'||x.length>200))bad();s[k]=[...new Set(s[k])];}
@@ -19,10 +26,15 @@ export function settings(value={}){
  if(s.local.controller&&(!s.local.secret||Number(s.local.controller.split(':')[1])>65535||Number(s.local.controller.split(':')[1])<1))bad();
  return s;
 }
+export function chainFrontIdentity(f){
+ return {key:f.chainKey??f.key,source:f.chainSourceId??f.sourceId,
+   version:f.chainConfig&&signature(f.chainConfig)!==signature(f.config)?f.configVersion:f.chainVersion??f.configVersion};
+}
 export function selectExport(data,evidence={},input={},now=Date.now()){
  const s=settings(input),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
  const ordinary=new Map((evidence.ordinary??[]).map(n=>[n.key,n])),chain=evidence.chain??{},targets=chain.batch?.targets??[],rank=new Map((chain.ranking?.targets??[]).map(n=>[n.key,n])),exits=new Map((chain.exits??[]).map(n=>[n.key+'@'+n.version,n]));
  const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
+ const independent=perBack&&s.independent;
  const currentTargets=new Map(targets.map(t=>[t.key,t.configVersion]));
  const measuredFronts=new Set(targets.map(t=>t.frontKey));
  const freshMs=chain.settings?.exitEveryMs??21600000;
@@ -33,10 +45,9 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
  const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:targets.some(t=>t.frontKey===(n.chainKey??n.key)||t.backKey===n.key)}));
  for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n))errors.push('固定成员缺失、失效或停用：'+(n?.name??k));}
  if(fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
- const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0};
+ const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0,...(independent?{evidence:0}:{})};
  for(const f of fronts){
-  const ck=f.chainKey??f.key,fs=f.chainSourceId??f.sourceId;
-  const fv=f.chainConfig&&signature(f.chainConfig)!==signature(f.config)?f.configVersion:f.chainVersion??f.configVersion;
+  const {key:ck,source:fs,version:fv}=chainFrontIdentity(f);
   const o=ordinary.get(f.key);
   for(const b of backs){
    const id=pairId(f.key,b.key);
@@ -67,7 +78,12 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
     score:r.rankingEligible?r.riskScore:null
    });
    const policy=perBack?pathEvidence(stats,expectedVersion,current,s.policy):{};
-   candidates.push({...policy,id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   if(independent&&policy.policySource!=='chain'){
+    excluded.evidence++;
+    if(fixed||pinnedPairs.has(id))errors.push('独立优选需要当前组合正式成绩：'+f.name+' → '+b.name);
+    continue;
+   }
+   candidates.push({...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
@@ -96,6 +112,7 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
   let single=0,pending=0;
   for(const key of bs){
    const rows=chosen.filter(row=>row.backKey===key);
+   if(independent&&rows.length<groupLimit(s,key))warnings.push((backs.find(b=>b.key===key)?.name??key)+' 仅选入 '+rows.length+' / '+groupLimit(s,key)+' 条达标路径');
    if(rows.length===1)single++;
    if(rows.some(r=>!r.verified))pending++;
    if(new Set(rows.map(r=>r.exitIP).filter(Boolean)).size>1)errors.push('同一后置存在多个有效出口 IP，无法保证固定出口：'+backs.find(b=>b.key===key)?.name);
@@ -110,15 +127,23 @@ export function selectExport(data,evidence={},input={},now=Date.now()){
  return {settings:s,selected:chosen,members,excluded,trimmed,limits:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
 }
 
+const groupLimit=(s,key)=>Object.hasOwn(s.pathRules,key)?s.pathRules[key].limit:s.perBackLimit;
+export function comparePath(a,b,s){
+ const by=Object.hasOwn(s.pathRules,a.backKey)?s.pathRules[a.backKey].by:'risk';
+ const latency=(a.p95??Infinity)-(b.p95??Infinity);
+ return (by==='latency'?latency:0)||a.policyScore-b.policyScore||latency||a.id.localeCompare(b.id);
+}
+
 function allocate(candidates,s,all){
  const errors=[];
  const chosen=[],fs=new Set(),bs=new Set(),ips=new Set();
  const perBack=s.routingMode==='per-back';
- const cmp=perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
+ const independent=perBack&&s.independent,counts=new Map();
+ const cmp=independent?(a,b)=>a.backKey===b.backKey?comparePath(a,b,s):a.backKey.localeCompare(b.backKey):perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
   (a,b)=>a.tier-b.tier||b.coverage-a.coverage||(a.riskScore??Infinity)-(b.riskScore??Infinity)||Number(!!b.exitIP&&!ips.has(b.exitIP))-Number(!!a.exitIP&&!ips.has(a.exitIP))||b.samples-a.samples||a.id.localeCompare(b.id);
  const fronts=new Set(s.pinFronts),backs=new Set(s.pinBacks),used=new Set();
- const fits=n=>chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
- const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};
+ const fits=n=>(!independent||(counts.get(n.backKey)??0)<groupLimit(s,n.backKey))&&chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
+ const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);counts.set(n.backKey,(counts.get(n.backKey)??0)+1);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};
  const pinPairs=new Set(s.pinPairs);
  for(const n of candidates.filter(n=>n.fixed||pinPairs.has(n.id)).sort(cmp))if(!add(n))errors.push('固定组合超过前置、后置或组合上限');
  // Reserve pinned axes before filling the remaining quota; pins consume normal slots.
@@ -127,7 +152,19 @@ function allocate(candidates,s,all){
  for(const f of missingFronts)match(f);
  for(const n of matching.values())if(!add(n))errors.push('固定成员所需组合超过额度');
  for(const [keys,axis,set] of [[s.pinFronts,'frontKey',fs],[s.pinBacks,'backKey',bs]])for(const key of keys)if(!set.has(key)){const n=candidates.filter(n=>n[axis]===key&&fits(n)).sort(cmp)[0];if(n)add(n);else errors.push('固定成员无法在当前额度、排除或核验条件下组成路径：'+(all.find(n=>n.key===key)?.name??key));}
- if(s.mode==='follow'&&perBack){
+ if(s.mode==='follow'&&independent){
+  // The evidence gate bounds this list by the number of sampled paths.
+  // Recompute diversity after each addition, including pinned members.
+  while(chosen.length<s.pairLimit){
+   const options=candidates.filter(n=>!used.has(n)&&fits(n));
+   if(!options.length)break;
+   const seen=new Set(chosen.map(n=>n.backKey+'::'+n.frontSource));
+   const repeated=n=>s.diverse&&seen.has(n.backKey+'::'+n.frontSource);
+   options.sort((a,b)=>(counts.get(a.backKey)??0)-(counts.get(b.backKey)??0)||
+     Number(repeated(a))-Number(repeated(b))||cmp(a,b));
+   add(options[0]);
+  }
+ }else if(s.mode==='follow'&&perBack){
   // Share scarce slots among exits within the same priority tier. A queue
   // head that no longer fits can be discarded as quotas only tighten.
   const queues=new Map();

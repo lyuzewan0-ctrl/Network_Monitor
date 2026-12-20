@@ -65,3 +65,17 @@ section[id] { scroll-margin-top: 12px; }
   .controls label { min-width: 0; max-width: 100%; }
   td, th { min-width: 110px; }
 }
+
+.export-tree { border:1px solid var(--border);border-radius:var(--radius); }
+.exit-row { position:relative;padding:12px;border-bottom:1px solid var(--border); }
+.exit-row:last-child { border-bottom:0; }
+.exit-row details { margin:0; border:0; padding:0; }
+.exit-row summary { color:var(--accent); font-weight:600; line-height:34px; overflow-wrap:anywhere; }
+.exit-header,.exit-step { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-variant-numeric:tabular-nums; }
+.exit-header { float:right;justify-content:flex-end; width:min(73%,780px); min-height:34px;font-size:13px;color:var(--muted); }
+.exit-row .table-scroll,.exit-row p { clear:both; padding-top:10px; }
+.exit-row { display:flow-root; }
+.exit-step { gap:6px; }
+.exit-step button { padding:3px 8px; min-height:30px; }
+.exit-step strong { min-width:20px; text-align:center; }
+@media(max-width:930px){ .exit-header {float:none;width:100%;justify-content:flex-start;} }

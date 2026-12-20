@@ -33,7 +33,7 @@ export function chainDecisions(store){
     if(!windows.length)windows.push([row.at-6*3600000,row.at]);
     const changes=axis=>({incoming:(axis==='front'?fronts:backs).filter(k=>!before[axis+'s'].includes(k)),outgoing:before[axis+'s'].filter(k=>!(axis==='front'?fronts:backs).includes(k))});
     const front=changes('front'),back=changes('back');
-    if(row.kind==='capacity'&&![...front.incoming,...front.outgoing,...back.incoming,...back.outgoing].length)return [];
+    if(row.kind==='capacity'&&!before.focus&&!after.focus&&![...front.incoming,...front.outgoing,...back.incoming,...back.outgoing].length)return [];
     return [{...row,data:d,before,after,front,back,windows,incoming:[...front.incoming.map(k=>'f:'+k),...back.incoming.map(k=>'b:'+k)],outgoing:[...front.outgoing.map(k=>'f:'+k),...back.outgoing.map(k=>'b:'+k)]}];
   });
 }
@@ -107,7 +107,27 @@ export function undoChain(campaign,now=campaign.clock()){
       for(const k of d[axis].incoming)set.delete(k);
       for(const k of d[axis].outgoing){if(s[axis+'s'].some(n=>n.key===k)){set.add(k);delete s.cooldown[axis][k];}else unavailable.push({key:k,reason:'node_removed_or_source_disabled'});}
     }
-    if(fronts.size*(backs.size||1)>MAX_CHAIN_TARGETS)throw Error('EXCLUSION_UNDO_CAPACITY');
+    // A sparse batch is a set of paths. Reconstructing its Cartesian
+    // product would introduce unmeasured pairs, possibly beyond capacity.
+    const snapshot=decisions[0]?.before;
+    const sparse=b.focus||snapshot?.focus||decisions.some(d=>d.after.focus);
+    if(sparse&&snapshot){
+      const rows=snapshot.targets.filter(t=>s.fronts.some(n=>n.key===t.frontKey)&&s.backs.some(n=>n.key===t.backKey));
+      for(const d of decisions)store.db.prepare('UPDATE chain_log SET body=? WHERE id=?').run(JSON.stringify({...d.data,revertedBy:rule.id,revertedAt:now}),d.id);
+      const fs=[...new Set(rows.map(t=>t.frontKey))],bs=[...new Set(rows.map(t=>t.backKey).filter(Boolean))];
+      campaign.open(s,snapshot.phase,fs,bs,now,'手动排除撤回偏好轮换',snapshot.focus?rows:null);
+      if(s.focus){
+        s.focus.cooldown={};s.focus.next={};
+        const swap=decisions.find(d=>d.data.priorPlan&&d.data.revision===s.settings.preferenceRevision);
+        if(swap){s.focus.plan=swap.data.priorPlan;delete s.exploration;}
+      }
+      s.pending=null;s.repair=null;s.expansion=null;
+      if(!snapshot.focus&&snapshot.phase==='steady')s.expansion={fromBatch:b.id,evaluatedAt:now};
+      campaign.save(s);changed=true;
+      results[rule.id]={at:now,state:'complete',decisions:decisions.map(d=>d.id),fronts:fs,backs:bs,unavailable};
+      store.meta('exclusionUndo',results);campaign.log('exclusion_undo',{exclusionId:rule.id,...results[rule.id]},now);return;
+    }
+    if(!sparse&&fronts.size*(backs.size||1)>MAX_CHAIN_TARGETS)throw Error('EXCLUSION_UNDO_CAPACITY');
     for(const d of decisions)store.db.prepare('UPDATE chain_log SET body=? WHERE id=?').run(JSON.stringify({...d.data,revertedBy:rule.id,revertedAt:now}),d.id);
     if(decisions.length){
       const phase=decisions[0].before.phase;

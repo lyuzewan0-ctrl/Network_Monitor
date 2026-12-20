@@ -156,10 +156,13 @@ function renderRotation(report){
   }
   $('rotation-explanation').textContent=`${report.preview.reason?(reasons[report.preview.reason]??report.preview.reason)+'。':''}预计名单按当前有效数据计算，实际以到期轮次结束时为准。暂停轮换时不执行。原始记录留存 15 天，轮换日志及轮出摘要长期保存。`;
   $('rotation-explanation').textContent+=(report.preview.deferred??[]).map(d=>` ${d.region??'轮换'}：${reasons[d.reason]}（${d.allocated}/${d.requested}）。`).join('');
-  if(report.earlyRotation)$('rotation-explanation').textContent+=` 提前轮出不受完整周期与 90% 覆盖门槛限制：同版本连续 ≥60 次有效失败且 ≥60 分钟，最近 3 轮其余节点成功率均 ≥80%，固定节点豁免；30 分钟最多 1 个，滚动 24 小时最多 5 个，共用每轮 5 个换入名额。当前${report.earlyRotation.allowance?'有频率额度':'处于频率限制'}，退出冷却至少 24 小时；不改变正常轮换日程。`;
+  if(report.earlyRotation){
+    const {thresholds:t,allowance}=report.earlyRotation;
+    $('rotation-explanation').textContent+=` 同版本连续失败 ${t.failures} 轮（至少跨 ${t.duration/60000} 分钟）可提前轮出。最近 3 轮对照成功率须达 80%，持续失效节点最多剔除全池的 20%。固定节点豁免。每 ${t.interval/60000} 分钟最多 1 个，滚动 24 小时最多 ${t.dailyLimit} 个。当前${allowance?'有频率额度':'处于频率限制'}，退出冷却至少 24 小时。`;
+  }
   simpleTable('rotation-active',['节点 / Kuma ID','本次入场','普通轮换最早时间','本次窗口样本 / 风险','周期覆盖 / 观测跨度','普通轮换资格','提前轮出证据','固定监控'],report.active.filter(sourceMatches).map(n=>{
     const pin=el('button',n.pinned?'取消固定':'设为固定');pin.disabled=Boolean(report.pending)||rotationSaving;pin.setAttribute('aria-label',(n.pinned?'取消固定 ':'固定 ')+n.name);pin.onclick=()=>saveRotation({pin:{key:n.key,pinned:!n.pinned}});
-    const e=n.earlyEvidence,early=n.pinned?'固定豁免':e?`${e.count} 次 / ${Math.floor((e.lastAt-e.firstAt)/60000)} 分钟 · 其余节点健康 ${e.peerHealthyRounds}/3 轮${n.earlyEligible?' · 已达证据门槛':' · 积累中'}`:'暂无连续有效失败证据';
+    const e=n.earlyEvidence,early=n.pinned?'固定豁免':e?`${e.count} 次 / ${Math.floor((e.lastAt-e.firstAt)/60000)} 分钟 · 对照健康 ${e.peerHealthyRounds}/3 轮${n.earlyEligible?' · 已达证据门槛':' · 积累中'}`:'暂无连续有效失败证据';
     return [`${n.name} · ${n.sourceName??'原始配置'} · #${n.monitor_id??'—'}`,fmt(n.enteredAt),fmt(n.observeUntil),`${n.samples} / ${n.riskScore?.toFixed(2)??'—'}`,`${pct(n.coverage.ratio)} / ${elapsed(n.coverage.observedMs)}（均需 ≥90% 周期）`,n.reason?(reasons[n.reason]??n.reason):'可参与淘汰',early,pin];
   }));
   simpleTable('rotation-queue',['队列顺序 / 冷却','节点 / 来源 / 标注 → 约束地区','出口IP查询地区（历史）','保留 Kuma ID','历史风险 / 样本','历史检测时间（非当前状态）'],report.queue.filter(sourceMatches).map(n=>[`${n.position}${n.cooldownUntil>report.now?' · 冷却至 '+fmt(n.cooldownUntil):''}`,`${n.name} · ${n.sourceName??'原始配置'} · ${n.region} → ${n.effectiveRegion}`,lookupCell(n,true),n.monitorId??'尚未监控',n.historical?`${n.historical.riskScore?.toFixed(2)??'—'} / ${n.historical.samples}`:'暂无历史摘要',n.historical?`${fmt(n.historical.firstDetection)} → ${fmt(n.historical.lastDetection?.at)}`:'尚未检测']));

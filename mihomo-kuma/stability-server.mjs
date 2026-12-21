@@ -24,6 +24,7 @@ import {QualityStore} from './quality-store.mjs';
 import {QualityService,qualityRequest} from './quality-service.mjs';
 import {ReputationService,reputationRequest} from './reputation.mjs';
 
+import {clients,filenameFor} from './export-clients.mjs';
 export const PORT = config.ports.web;
 const assets = new Map([['/', ['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
 assets.set('/connectivity',['connectivity.html','text/html; charset=utf-8']);
@@ -46,6 +47,7 @@ assets.set('/quality.js',['quality.js','text/javascript; charset=utf-8']);
 assets.set('/quality.css',['quality.css','text/css; charset=utf-8']);
 assets.set('/chain-export',['export.html','text/html; charset=utf-8']);
 assets.set('/ordinary-editor.mjs',['ordinary-editor.mjs','text/javascript; charset=utf-8']);
+assets.set('/export-tools.mjs',['export-tools.mjs','text/javascript; charset=utf-8']);
 assets.set('/export.js',['export.js','text/javascript; charset=utf-8']);
 assets.set('/export.css',['export.css','text/css; charset=utf-8']);
 for(const [url,file,type]of [['/exclusions','exclusions.html','text/html'],['/exclusions.js','exclusions.js','text/javascript'],['/exclusions.css','exclusions.css','text/css']])assets.set(url,[file,type+'; charset=utf-8']);
@@ -95,12 +97,12 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
           try{input=JSON.parse(body);}catch{return send(400,'INVALID_JSON');}
         }
         const target=sub[1]??url.searchParams.get('target')??input?.target??'mihomo';
-        if(!['mihomo','concord'].includes(target)||url.searchParams.getAll('target').some(v=>v!==target)||input?.target!==undefined&&input.target!==target)return send(400,'INVALID_TARGET');
+        if(typeof target!=='string'||!Object.hasOwn(clients,target)||!ordinary&&!clients[target].chain||url.searchParams.getAll('target').some(v=>v!==target)||input?.target!==undefined&&input.target!==target)return send(400,'INVALID_TARGET');
         const prefix=(ordinary?'/ordinary':'')+(target==='concord'?'/concord':'')+(profileId?'/profiles/'+profileId:'');
-        const r=await subscriptionClient(prefix+'/'+route,input);
+        const suffix=clients[target].legacy?'':'?target='+target;
+        const r=await subscriptionClient(prefix+'/'+route+suffix,input);
         if(post)invalidate();
-        const label=ordinary?'ordinary-'+target:target==='concord'?'concord':'chain';
-        const file='network-monitor-'+label+(profileId?'-'+profileId:'')+'.yaml';
+        const file='network-monitor-'+filenameFor(target,ordinary,profileId);
         return send(r.status,r.body,{'Content-Type':r.type,...(['export','export-download'].includes(route)?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});
       }
       if(req.method==='POST'&&url.pathname==='/api/sources/settings'&&store.meta('sources')?.version===2){
@@ -161,6 +163,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         const report=reports?await readReport('rotation',options):rotation.report(Date.now(),options);report.geolocation.tokenConfigured=tokenConfigured();
         return send(200,JSON.stringify(report),{'Content-Type':'application/json; charset=utf-8'});
       }
+      if(url.pathname==='/export-qr.js')return send(200,readFileSync(new URL('../node_modules/qrcode-generator/qrcode.js',import.meta.url)),{'Content-Type':'text/javascript; charset=utf-8'});
       if (assets.has(url.pathname)) {
         const [name,type] = assets.get(url.pathname);
         const body=readFileSync(new URL('./stability-web/'+name,import.meta.url)),etag='"'+createHash('sha256').update(body).digest('hex')+'"';

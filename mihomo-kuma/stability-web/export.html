@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配置导出 · Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/export.css"><script type="module" src="/export.js"></script></head><body class="page-form">
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>配置导出 · Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/export.css"><script defer src="/export-qr.js"></script><script type="module" src="/export.js"></script></head><body class="page-form">
 <a class="skip-link" href="#main">跳转到内容</a>
 <header class="app-header"><a class="app-brand" href="/" aria-label="Network Monitor 首页"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a><div class="header-tools"><details id="app-menu"><summary aria-label="更多工具与显示设置" title="更多工具与显示设置">•••</summary><div class="menu-panel"><a href="/exclusions">手动排除时段</a><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label><details><summary>使用帮助</summary><p>在订阅管理中设置来源。点击节点名称查看详情，使用筛选缩小范围。监控设置可调整轮换和测速。配置导出按客户端分别保存。</p></details></div></details></div></header>
 <nav class="app-nav" aria-label="应用导航"><a href="/">普通监控</a><a href="/chain">链式监控</a><a href="/subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history">历史记录</a><a href="/chain-export" aria-current="page">配置导出</a></nav>
@@ -7,6 +7,10 @@
 <div class="export-tabs" role="group" aria-label="代理类型">
  <button type="button" id="ordinaryTab">普通代理</button>
  <button type="button" id="chainTab" aria-pressed="true">链式代理</button>
+</div>
+<div id="chainChoices" class="buttons" hidden>
+ <span>当前客户端尚未验证链式拨号，请选择完整配置。</span>
+ <button id="chooseMihomo">Clash Verge · Mihomo</button><button id="chooseConcord">FlClash · Concord</button>
 </div>
 <p id="status" role="status">正在恢复选择…</p><p id="error" role="alert"></p>
 <section id="paths">
@@ -28,13 +32,45 @@
 </form>
 <p id="profileError" role="alert"></p>
 <p id="profileWarning" class="subtle" hidden></p>
+<div class="controls" id="outputControls">
+ <label>导出内容<select id="outputFormat"></select></label>
+ <span id="compatibility"></span>
+</div>
 <div class="export-main">
-<label>配置模板<select id="templateId"><option value="">简洁模式</option></select></label>
+<label id="sceneField">内置场景<select id="scene"></select></label>
+<label id="templateField">模板来源<select id="templateId"><option value="">简洁模式</option></select></label>
 <label id="scopeField">节点范围<select id="scope"><option value="pool">当前链式监控池</option><option value="pool-first">监控池优先</option><option value="manual">手动选择</option></select></label>
 <label id="legacyRoute">链式结构<select id="routingMode"><option value="per-back">按后置分组</option><option value="fixed-paths">固定组合</option><option value="free">自由搭配</option></select></label>
 <label id="policyChoice" hidden>默认策略<select id="policy-type"></select></label>
 </div>
-<div class="export-meta"><span id="targetSummary"></span><button id="importTemplate">导入模板</button><input id="templateFile" type="file" accept=".yaml,.yml,.json" hidden></div>
+<div id="scenarioPanel">
+ <div class="controls">
+  <label id="fixedField" hidden>指定后置<select id="fixedBack"></select></label>
+  <label id="dnsField">DNS<select id="dnsMode"></select></label>
+  <label id="resolverField" hidden>解析器 IP，多个用空格隔开<input id="resolvers" autocomplete="off" spellcheck="false"></label>
+ </div>
+ <p class="subtle" id="sceneHelp"></p>
+ <button type="button" id="recommended">采用推荐场景</button>
+ <details id="businessPanel"><summary>业务分流与顺序</summary>
+ <p>依次匹配下列本地规则。代理使用节点选择组，指定优选组时只走该组。缺少指定出口会阻止发布。</p>
+ <div id="business"></div><button id="restoreBusiness">恢复场景默认值</button>
+ </details>
+ <details id="libraryPanel"><summary>我的模板与转换</summary>
+ <p id="conversionHelp"></p>
+ <div class="controls"><label>名称<input id="templateName" maxlength="100" placeholder="填写新名称以创建副本"></label>
+ <label>HTTPS 来源<input type="password" id="templateSource" autocomplete="off" placeholder="仅点击获取时下载"></label>
+ <select id="onlinePreset" aria-label="在线预设"><option value="">自选 HTTPS 地址</option><option value="fake_ip">妙妙屋 V3 · Fake-IP</option><option value="redirhost">妙妙屋 V3 · Redir-Host</option></select>
+ <button id="fetchTemplate">获取快照</button></div>
+ <label>编辑副本 · Clash YAML、JSON 或 ACL4SSR INI<textarea id="templateText" rows="6" spellcheck="false" autocomplete="off"></textarea></label>
+ <div class="buttons"><button id="copyScene">复制内置场景</button><button id="editTemplate">复制当前分流</button><button id="saveTemplate">保存新版本</button></div>
+ <div id="versionPanel" hidden><div class="controls"><label>绑定版本<select id="templateRevision"></select></label>
+ <button id="convertTemplate">生成独立转换副本</button><button id="diffTemplate">对比最新版</button><button id="rollbackTemplate">设为库中当前版本</button>
+ <button id="refreshTemplate">更新来源</button><button id="cacheTemplate">下载并缓存规则集</button></div>
+ <p id="providerInfo"></p></div>
+ <p id="templateResult" role="status"></p>
+ </details>
+</div>
+<div class="export-meta"><span id="targetSummary"></span><button id="importTemplate">导入模板</button><input id="templateFile" type="file" accept=".yaml,.yml,.json,.ini" hidden></div>
 <div id="modePicker" role="group" aria-label="导出方式" hidden>
  <button id="chooseGrouped" type="button"><strong>按后置优选</strong><small>每个出口各选优质前置</small></button>
  <button id="chooseFree" type="button"><strong>自由搭配</strong><small>前置和后置可以任意组合</small></button>
@@ -125,7 +161,7 @@
 <div class="controls"><label>地区缺口回退<select id="regionFallback"><option value="chain">链式出口总组</option><option value="reject">拒绝连接</option></select></label></div>
 <label class="check"><input id="allowExternal" type="checkbox">保留外部依赖（请查看预览清单，使用导出配置时可能下载规则集或 GEO 数据）</label>
 <p>地区组只匹配最终出口。模板独立加密保存，可从订阅更新或导入本地 YAML / JSON。</p></details>
-<details><summary>本机端口、局域网、控制接口与 TUN（不照搬来源）</summary><div class="controls"><label>混合代理端口（0 关闭）<input id="port" type="number" min="0" max="65535"></label><label class="check"><input id="allowLan" type="checkbox">允许局域网访问</label><label>控制接口（仅回环）<input id="controller" placeholder="127.0.0.1:9090"></label><label>控制密钥<input id="secret" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label><label class="check"><input id="tun" type="checkbox">启用 TUN</label></div><button id="clearSecret">清除控制接口及密钥</button></details>
+<details id="localOptions"><summary>本机端口、局域网、控制接口与 TUN（不照搬来源）</summary><div class="controls"><label>混合代理端口（0 关闭）<input id="port" type="number" min="0" max="65535"></label><label class="check"><input id="allowLan" type="checkbox">允许局域网访问</label><label>控制接口（仅回环）<input id="controller" placeholder="127.0.0.1:9090"></label><label>控制密钥<input id="secret" type="password" autocomplete="new-password" placeholder="留空保留已保存密钥"></label><label class="check"><input id="tun" type="checkbox">启用 TUN</label></div><button id="clearSecret">清除控制接口及密钥</button></details>
 </details>
 </section>
 <section id="review"><h2>发布预览 · <span data-client></span></h2><div class="buttons"><button id="preview">保存草稿并预览</button><button id="generate" class="primary" disabled>生成并发布</button></div><p id="actionStatus" role="status" aria-live="polite"></p><p id="actionError" role="alert"></p><a id="download" hidden download="network-monitor-chain.yaml">下载已生成的配置</a><div id="previewBody"><p>调整后先预览，确认数量与依赖再生成。</p></div></section>
@@ -133,6 +169,9 @@
 <section id="publication"><h2>当前发布 · <span data-client></span></h2>
 <p id="publicationStatus" role="status" aria-live="polite">正在读取发布状态…</p>
 <div class="buttons"><button id="copyLocal" disabled>复制本机订阅链接</button><button id="copyTail" disabled>复制 Tailscale 私网链接</button><button id="copyFunnel" hidden disabled>复制公网订阅链接</button><a id="publishedDownload" href="/api/subscriptions/export-download" hidden download="network-monitor-chain.yaml">下载上次发布的配置</a></div>
+<p id="mobileHint" class="subtle"></p>
+<div class="buttons"><button id="qrTail" hidden>私网订阅二维码</button><button id="qrPublic" hidden>公网订阅二维码</button><button id="qrClose" hidden>隐藏二维码</button></div>
+<canvas id="qrCanvas" hidden aria-label="敏感信息，订阅二维码"></canvas>
 <p id="funnelHelp" class="subtle" hidden>公网链接通过 Tailscale Funnel 提供，手机无需开启 Tailscale。任何持有链接的人都能下载配置和节点凭据。</p>
 <p class="subtle">链接包含访问令牌，请勿分享。发布后请在客户端刷新订阅。</p>
 <details id="publishMore"><summary>客户端导入与订阅设置</summary><div class="controls" id="vergeImport"><label>导入地址<select id="importTarget"><option value="local">本机回环地址</option><option value="tailscale">Tailscale HTTPS（跨设备可用）</option></select></label><button id="importClash" disabled>一键导入 Clash</button><button id="checkImport">检查导入结果</button></div>

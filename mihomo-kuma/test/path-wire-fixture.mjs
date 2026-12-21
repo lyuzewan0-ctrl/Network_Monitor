@@ -29,6 +29,7 @@ export async function pathFixture(t) {
   const route=socket=>peers.get(socket.localPort+':'+socket.remotePort);
   const destination=await listen(http.createServer((req,res)=>{
     const path=route(req.socket);
+    if(!path||!/^f[12]\/b1$/.test(path))unexpected.push('invalid route');
     if(req.url==='/health')health.push(path);
     res.writeHead(path?204:403,{'Connection':'close','x-test-route':path??'none'});
     res.end();

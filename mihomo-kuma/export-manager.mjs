@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {SourceVault} from './source-vault.mjs';
@@ -5,7 +6,7 @@ import {StabilityStore} from './stability-store.mjs';
 import {snapshot} from './stability-analysis.mjs';
 import {activeRules} from './manual-exclusions.mjs';
 import {chainReport} from './chain-api.mjs';
-import {parseDocument,safeName,yaml} from './subscription-model.mjs';
+import {safeName,yaml} from './subscription-model.mjs';
 import {configHash} from './source-catalog.mjs';
 import {digest} from './core.mjs';
 import {settings,selectExport,chainFrontIdentity,monitoredPins} from './export-selection.mjs';
@@ -14,16 +15,19 @@ import {pathEvidence,pathSuffix} from './path-policy.mjs';
 import {buildExport} from './export-template.mjs';
 import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
-import {adaptExport,validateExport} from './export-validation.mjs';
+import {validateExport} from './export-validation.mjs';
 
-export const TARGETS=['mihomo','concord'];
-export function exportTarget(value='mihomo'){
- if(!TARGETS.includes(value))throw Error('EXPORT_INVALID_TARGET');
- return value;
-}
+import {clientFor,clients,clientSettings,exportTarget} from './export-clients.mjs';
+import {applyScene,catalog,scenes,scenario,defaultsFor} from './export-scenes.mjs';
+import {conversionCopy,rebuildTemplate,parseTemplate,fetchTemplate,revision,describeTemplate,withVersion,convertIni,cacheRules,editableCopy,diffTemplate} from './template-library.mjs';
+import {selectCompatible} from './export-nodes.mjs';
+import {exportPlan,encodePlan,verifyFormat} from './export-plan.mjs';
+// Desktop preflight and legacy UI fixtures iterate only the two chain targets.
+export const TARGETS=Object.keys(clients).filter(id=>clients[id].legacy);
+export {exportTarget};
 export function exportVault(root,target='mihomo',ordinary=false){
  if(ordinary)return new SourceVault(root,'export-ordinary-'+exportTarget(target));
- return new SourceVault(root,exportTarget(target)==='mihomo'?'export-settings':'export-concord');
+ return new SourceVault(root,exportTarget(target)==='mihomo'?'export-settings':'export-'+target);
 }
 export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
  const now=asOf??Date.now();
@@ -70,14 +74,23 @@ function differences(last,config,current){
   configuration:!!last&&last.configHash!==configHash(config),fields
  };
 }
+function legacyRoutes(config){
+ // Compare business choices without treating rotation of concrete nodes as a rule edit.
+ const groups=config['proxy-groups']??[],known=new Set(groups.map(g=>g.name));
+ return groups.flatMap(g=>{
+  const via=g.proxies.filter(n=>known.has(n)||['DIRECT','REJECT','REJECT-DROP','PASS','GLOBAL'].includes(n));
+  return via.length?[{name:g.name,type:g.type,via}]:[];
+ });
+}
 const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOCKED','EXPORT_PREVIEW_CHANGED','EXPORT_PUBLICATION_FAILED','EXPORT_GEO_DATA_MISSING','EXPORT_EVIDENCE_UNAVAILABLE','EXPORT_SOURCE_UNAVAILABLE','EXPORT_EXIT_CHANGED']);
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
  constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
-  validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates,profileId=''}={}){
-  Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock,profileId});
+  validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates,templateFetch=fetchTemplate,profileId=''}={}){
+  Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock,templateFetch,profileId});
   // Share the existing encrypted template library without copying its secrets
   // into a second settings file. Drafts, validation and commits stay independent.
+  if(!clientFor(target).legacy&&publish===publishExport)this.publish=async()=>{};
   this.ordinary=ordinary;this.publicationKey=ordinary?'ordinary-'+target:target;
   this.templates=templates??(()=>this.state.templates);
   this.queue=Promise.resolve();this.previews=new Map();this.running=false;
@@ -86,9 +99,12 @@ export class ExportManager{
   this.state=await this.vault.read();this.state.templates??={};
   const last=this.state.last;
   if(last){
+   clientSettings(this.target,this.ordinary,last.settings);
    if(!last.config||(last.settings?.routingMode==='ordinary')!==this.ordinary||(last.settings?.target??'mihomo')!==this.target)throw Error('EXPORT_INVALID_RECORD');
    last.output??=yaml.stringify(last.config);last.configHash??=configHash(last.config);
    if(configHash(last.config)!==last.configHash)throw Error('EXPORT_INVALID_RECORD');
+   const c=clientFor(this.target);
+   if(!c.legacy&&c.validator!=='mihomo')verifyFormat(last.config,last.output,c);
    await this.publish(this.root,Buffer.from(last.output),this.publicationKey);
   }
   this.publishedLast=last??null;
@@ -98,9 +114,12 @@ export class ExportManager{
  serial(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
  normalize(value){
   if(value?.target!==undefined&&value.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
-  if(this.ordinary)return ordinarySettings(this.target,value);
+  const client=clientFor(this.target);
+  if(!client.legacy)value={policy:{type:'select'},scene:client.nodes?'legacy':'daily',...value};
+  const output={...clientSettings(this.target,this.ordinary,value),...scenario({...value,target:this.target})};
+  if(this.ordinary)return {...ordinarySettings(this.target,value),...output};
   const defaults=this.target==='concord'?{routingMode:'per-back',policy:{type:'smart'}}:{};
-  return settings({...defaults,...value,target:this.target});
+  return settings({...defaults,...value,...output,target:this.target});
  }
  current(){return this.normalize(this.state.draft??this.state.last?.settings??{guided:true,routingMode:'per-back'});}
  async persist(next){await this.vault.write(next);this.state=next;}
@@ -109,29 +128,84 @@ export class ExportManager{
   const hash=configHash(doc);
   if(this.state.templates[id]?.hash===hash&&this.state.templates[id].name===safeName(name))return;
   const template={id,name:safeName(name),updatedAt,hash,doc:structuredClone(doc)};
-  await this.persist({...this.state,templates:{...this.state.templates,[id]:template}});
+  const templates=withVersion(this.state.templates,template);
+  if(Buffer.byteLength(JSON.stringify(templates))>64*1024*1024)throw Error('EXPORT_TEMPLATE_LIMIT');
+  await this.persist({...this.state,templates});
  });}
- async importTemplate({name,raw}){
-  if(typeof raw!=='string'||typeof name!=='string'||!name.trim())throw Error('EXPORT_INVALID_TEMPLATE');
-  const doc=parseDocument(Buffer.from(raw));
-  if(!Array.isArray(doc.rules)||!Array.isArray(doc['proxy-groups']))throw Error('EXPORT_TEMPLATE_NOT_COMPLETE');
-  const id='import-'+configHash(name).slice(0,24);await this.capture(id,name,doc);return {id};
+ async importTemplate({action='import',id,name,raw,url,hash,format,destination,allowExternal=false}){
+  const templates=this.state.templates,prior=revision(templates,id,hash);
+  const fail=()=>{throw Error('EXPORT_INVALID_TEMPLATE');};
+  if(action!=='import'&&!prior)fail();
+  if(action==='convert')return this.saveTemplate(conversionCopy(prior,destination,clientFor(destination)));
+  if(action==='edit')return {raw:editableCopy(prior)};
+  if(action==='diff')return {fields:diffTemplate(templates[id],prior)};
+  if(action==='rollback')return this.serial(async()=>{
+   const item={...prior,updatedAt:this.clock()};
+   await this.persist({...this.state,templates:withVersion(this.state.templates,item)});
+   return describeTemplate(item);
+  });
+  if(action==='refresh'){url=prior.source;name=prior.name;format=prior.format;if(!url)fail();}
+  if(action==='cache'){
+   if(!allowExternal)fail();
+   try{
+    const cached=await cacheRules(prior,this.templateFetch);
+    return this.saveTemplate({id:'cache-'+configHash(id).slice(0,24),name:prior.name+' · 离线',format:'converted',
+     ...cached,issues:prior.issues});
+   }catch{throw Error('EXPORT_TEMPLATE_DOWNLOAD');}
+  }
+  if(!['import','refresh'].includes(action)||typeof name!=='string'||!name.trim()||name.length>160)fail();
+  if(url){
+   try{raw=(await this.templateFetch(url)).toString('utf8');}
+   catch{throw Error('EXPORT_TEMPLATE_DOWNLOAD');}
+  }
+  if(typeof raw!=='string'||!raw.length||Buffer.byteLength(raw)>5242880)fail();
+  const key='import-'+configHash(name).slice(0,24);
+  if(format==='ini'||/^\s*\[custom\]/mi.test(raw)){
+   const converted=convertIni(raw);
+   if(action==='refresh'&&converted.issues.length)throw Error('EXPORT_TEMPLATE_DOWNLOAD');
+   const original=await this.saveTemplate({id:key,name,raw,format:'ini',doc:{},source:url});
+   const result=await this.saveTemplate({id:'converted-'+key,name:name+' · 转换',format:'converted',...converted});
+   return {...result,originalId:original.id};
+  }
+  const doc=parseTemplate(raw);
+  return this.saveTemplate({id:key,name,raw,doc,source:url,format:'clash'});
  }
+ saveTemplate(input){return this.serial(async()=>{
+  const old=this.state.templates[input.id];
+  const item={...input,name:safeName(input.name),updatedAt:this.clock(),hash:configHash([input.doc,input.raw,input.issues,input.changes])};
+  const templates=withVersion(this.state.templates,item);
+  if(Buffer.byteLength(JSON.stringify(templates))>64*1024*1024)throw Error('EXPORT_TEMPLATE_LIMIT');
+  await this.persist({...this.state,templates});
+  return {...describeTemplate(templates[item.id]),fields:diffTemplate(old,item)};
+ });}
  automation(){
   const options=this.state.automation??policyDefault;
   return {...options,...this.schedule,running:this.running,nextAt:options.enabled?
    Math.max(options.startAt??0,(this.schedule.lastAt??0)+options.intervalMinutes*60000):null};
  }
+ editVersion(){
+  return configHash([this.publicationKey,this.profileId,this.current(),this.state.draftAt,
+   this.state.last?.at,this.state.last?.configHash,this.state.previous?.at,this.state.automation]);
+ }
+ assertVersion(expected){
+  if(expected!==undefined&&expected!==this.editVersion())throw Error('EXPORT_PREVIEW_CHANGED');
+ }
  status(){
   const last=this.state.last;
-  return {target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
-   previousAt:this.state.previous?.at??null,automation:this.automation(),
+  return {clients,scenes,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
+   previousAt:this.state.previous?.at??null,automation:this.automation(),editVersion:this.editVersion(),
+   publishedPaths:(last?.selected??[]).flatMap(({id,version})=>{
+    const name=last.aliases?.['pair:'+id];
+    return typeof name==='string'?[{id,version,name}]:[];
+   }),
    lastSettings:last?publicSettings(this.normalize(last.settings)):null,
-   templates:Object.values(this.templates()).map(({id,name,updatedAt,hash})=>({id,name,updatedAt,hash}))};
+   templates:Object.values(this.templates()).map(describeTemplate)};
  }
  async prepare(input=this.current(),reviewed=null,{remember=true,automatic=false}={}){
   const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
-  const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,s,this.clock(),reviewed?.ids);
+  const recipe=s.scene==='fixed'&&!this.ordinary&&s.routingMode==='per-back'?
+   {...s,guided:true,groupScope:'custom',selectedBacks:s.fixedBack?[s.fixedBack]:[]}:s;
+  const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,recipe,this.clock(),reviewed?.ids);
   if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
   // A disappeared, degraded, excluded or expired member cannot veto its
   // replacement. Reuse the same evidence snapshot and all current gates.
@@ -144,7 +218,11 @@ export class ExportManager{
    const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
    viable=this.state.last.selected.filter(n=>eligible.has(n.id));
   }
-  const template=s.templateId?this.templates()[s.templateId]:null;
+  const skipped=selectCompatible(selection,data);
+  const bound=s.templateId?revision(this.templates(),s.templateId,s.templateHash):null;
+  const template=bound&&bound.format!=='ini'?rebuildTemplate(bound,s):null;
+  if(template?.destination&&template.destination!==this.target)selection.errors.push('该转换副本属于其他客户端，请使用原模板重新转换。');
+  if(template?.errors.length)selection.errors.push(...template.errors);
   if(reviewed&&!this.ordinary){
    // Recheck exclusions, proofs, versions and quotas without replacing the
    // reviewed membership in response to a new measurement.
@@ -153,20 +231,45 @@ export class ExportManager{
    if(s.mode==='follow'&&s.scope==='pool'&&selection.selected.some(n=>!n.pairMonitored&&!n.pinned))selection.errors.push('当前链式监控池已轮换，请重新预览');
    selection.settings=s;
   }
+  if(s.dnsMode!=='inherit'&&template)selection.settings={...selection.settings,inherit:{...s.inherit,dns:false}};
   if(s.templateId&&!template)selection.errors.push('所选模板快照已缺失，请重新选择或导入');
   const last=this.state.last;
   const oldNames=Object.entries(last?.aliases??{}).some(([id,name])=>name.endsWith(pathSuffix(id)));
   const built=buildExport(data,selection,template,last?.aliases,automatic&&oldNames);
   if(!automatic&&oldNames&&this.state.automation?.enabled)
    selection.warnings.push('自动发布沿用旧名称。手动发布后将改用简洁名称，客户端可能需要重新选择一次出口。');
-  const {config,notes}=adaptExport(built.config,this.target),current=selection.selected;
-  selection.counts.nodeDefinitions=config.proxies.length;
+  const routes=applyScene(built,s,selection.selected);
+  const plan=exportPlan(built,selection),{notes,client}=plan,current=selection.selected;
+  const config=encodePlan(plan,built);
+  if(template&&s.inherit.rules){
+   const groups=new Map(plan.groups.map(g=>[g.name,g]));
+   for(const rule of plan.rules.slice(0,500)){
+    const parts=rule.split(','),via=parts.at(-1)==='no-resolve'?parts.at(-2):parts.at(-1);
+    const group=groups.get(via);
+    const label=safeName(parts[0]),target=safeName(via)+(group?' → '+group.proxies.slice(0,3).map(safeName).join(' / ')+(group.proxies.length>3?'…':''):'');
+    const previous=routes.at(-1);
+    if(previous?.label===label&&previous.target===target)previous.count++;
+    else routes.push({label,target,count:1});
+   }
+   if(plan.rules.length>500)selection.warnings.push('业务出口摘要仅展示前 500 条规则，生成时保留完整顺序。');
+  }
+  const risks=skipped.map(({reason,count})=>'跳过 '+count+' 个节点 · '+reason);
+  if(template?.changes.length)risks.push('模板转换会重建绑定关系，请核对业务出口。');
+  if(template&&!client.legacy&&client.validator!=='mihomo')risks.push('转换仅保留可映射的节点、策略组和分流规则，DNS 和本地设置交由客户端。');
+  if(template?.format==='converted')risks.push('请确认转换副本的有序规则和策略组。');
+  if(client.nodes){built.policies=[];built.notes=[];}
+  selection.counts.nodeDefinitions=plan.definitions.length;
+  if(s.scene==='fixed'&&current.some(n=>!n.verified))risks.push('固定后置含未核验路径，无法确认当前出口 IP。');
+  if(template?.raw&&built.notes.some(n=>n.status==='未采用'&&n.field==='rules'))risks.push('关闭规则继承会改变流量去向，请核对兜底规则。');
+  if(template&&built.notes.some(n=>n.detail.includes('无有效匹配'))&&template.raw)risks.push('地区没有匹配成员，请核对改用的出口或拒绝策略。');
+  if(template?.raw&&built.dependencies.length)risks.push('模板将使用外部依赖，请核对来源和用途。');
   const changes=differences(last,config,current);
-  const token=configHash({profileId:this.profileId,base:last?.configHash,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
+  const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
+  const token=configHash({nonce,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
-   this.previews.delete(token);this.previews.set(token,{at:this.clock(),ids:current.map(n=>n.id)});
+   this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:current.map(n=>n.id)});
    while(this.previews.size>20)this.previews.delete(this.previews.keys().next().value);
   }
   // The editor also needs paths outside the current selection. Limit the
@@ -189,6 +292,8 @@ export class ExportManager{
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
   return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+   risks,skipped,routes,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
+   client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
    monitoredBacks:selection.members.filter(n=>n.kind==='back').map(n=>{
     const rows=monitoredPaths.filter(t=>t.backKey===n.key);
@@ -201,6 +306,7 @@ export class ExportManager{
    template:built.template,changes,token,lastAt:last?.at??null,hasDraft:!!this.state.draft,templates:this.status().templates}};
  }
  async draft(input){return this.serial(async()=>{
+  this.assertVersion(input.editVersion);
   let s=this.current();
   if(this.ordinary&&['pin-monitored','freeze'].includes(input.action))throw Error('EXPORT_INVALID_SETTINGS');
   if(input.action==='restore')s=this.normalize(this.state.last?.settings);
@@ -217,6 +323,7 @@ export class ExportManager{
    const version=digest([f.version,back.configVersion]);
    if(input.version!==version||!chain?.batch?.targets?.some(t=>t.key===key&&t.configVersion===version)||
       chain.ranking?.targets?.some(t=>t.key===key&&t.exclusionActive))throw Error('EXPORT_INVALID_SETTINGS');
+   if(s.scene==='fixed'&&back.key!==s.fixedBack)throw Error('EXPORT_INVALID_SETTINGS');
    const id=front.key+'::'+back.key;
    if(s.excludeFronts.includes(front.key)||s.excludeBacks.includes(back.key)||s.excludePairs.includes(id))throw Error('EXPORT_INVALID_SETTINGS');
    const k=s.mode==='fixed'?'fixedPairs':'pinPairs';
@@ -224,6 +331,9 @@ export class ExportManager{
   }
   else {
    const value=input.settings??input;
+   if(value.templateId!==undefined&&value.templateId!==s.templateId){
+    s.templateHash='';s.dnsMode=value.templateId&&clientFor(this.target).dns.includes('inherit')?'inherit':'default';
+   }
    // Older clients submit partial settings without a layout discriminator.
    if(!this.ordinary&&!this.state.draft&&!this.state.last?.settings&&value.guided!==true)s=this.normalize();
    s=this.normalize({...s,...value,policy:{...s.policy,...value.policy},local:{...s.local,...value.local}});
@@ -234,10 +344,15 @@ export class ExportManager{
    s.mode='fixed';s.fixedPairs=p.selection.selected.map(n=>n.id);
    if(s.guided)s=this.normalize({...s,routingMode:'fixed-paths'});
   }
-  await this.persist({...this.state,draft:s,draftAt:this.clock()});return this.status();
+  await this.persist({...this.state,draft:s,draftAt:this.clock()});
+  this.previews.clear();
+  return this.status();
  });}
  async validateOutput(config,output){
-  try{await this.validate(config,{target:this.target,raw:Buffer.from(output)});}
+  try{
+   const c=clientFor(this.target);
+   if(!['mihomo','concord'].includes(c.validator))return verifyFormat(config,output,c);
+   await this.validate(config,{target:clientFor(this.target).validator,raw:Buffer.from(output)});}
   catch(e){throw Error(e.message==='EXPORT_GEO_DATA_MISSING'?e.message:'EXPORT_KERNEL_INCOMPATIBLE');}
  }
  async commit(next,changed){
@@ -257,12 +372,25 @@ export class ExportManager{
   if(automatic&&prepared.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
   if(prepared.public.errors.length)throw Error('EXPORT_PREVIEW_BLOCKED');
   const {config,selection,aliases}=prepared,old=this.state.last;
-  if(automatic)this.checkExits(s,selection.selected);
+  if(automatic){
+   this.checkExits(s,selection.selected);
+   if(prepared.public.risks.some(r=>!old.accepted?.includes(r)))throw Error('EXPORT_PREVIEW_BLOCKED');
+  }
   const hash=configHash(config),changed=!old||hash!==old.configHash;
   const exitPins={};
   if(s.routingMode==='per-back'){
    const prior=automatic?old.exitPins??{}:{};
    for(const n of selection.selected)if(n.exitIP||prior[n.backKey])exitPins[n.backKey]=n.exitIP??prior[n.backKey];
+  }
+  if(automatic&&s.templateId&&changed&&s.templateHash){
+   const fallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
+   if(fallbacks.some(name=>!old.regionFallbacks?.includes(name)))throw Error('EXPORT_PREVIEW_BLOCKED');
+  }
+  if(automatic&&s.templateId&&!s.templateHash&&changed){
+   // An older recipe has no revision stamp. Only accept the same rule/DNS intent.
+   if(configHash(legacyRoutes(old.config))!==configHash(legacyRoutes(config)))throw Error('EXPORT_PREVIEW_BLOCKED');
+   for(const field of ['rules','dns','sub-rules','rule-providers','hosts'])
+    if(configHash(old.config[field]??null)!==configHash(config[field]??null))throw Error('EXPORT_PREVIEW_BLOCKED');
   }
   // Do not regenerate comments, rotate rollback history or even bring up a
   // validator when the automatic check finds the same effective document.
@@ -277,7 +405,7 @@ export class ExportManager{
    this.schedule={lastAt:this.clock(),result:'unchanged',error:null};
    return old.output;
   }
-  const output=changed?formatExport(config,s,selection.counts):old.output;
+  const output=changed?(config.body??formatExport(config,s,selection.counts)):old.output;
   await this.validateOutput(config,output);
   const current=await this.prepare(s,reviewed,{remember:false,automatic});
   if(current.public.errors.length||current.public.token!==prepared.public.token)throw Error('EXPORT_PREVIEW_CHANGED');
@@ -287,21 +415,25 @@ export class ExportManager{
   }
   const at=this.clock(),next={...this.state,run:{lastAt:at,result:changed?'published':'unchanged',error:null}};
   if(old&&changed)next.previous=old;
-  next.last={at:changed?at:old.at,settings:s,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
+  const confirmed=s.templateId?{...s,templateHash:prepared.public.template.hash}:s;
+  const regionFallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
+  next.last={at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
   if(!automatic){delete next.draft;delete next.draftAt;}
   await this.commit(next,changed);
   return output;
  }
- generate(token){return this.serial(async()=>{
+ generate(token,confirm){return this.serial(async()=>{
   const reviewed=this.previews.get(token);
   if(!reviewed||this.clock()-reviewed.at>=900000)throw Error('EXPORT_PREVIEW_CHANGED');
   const s=this.current(),prepared=await this.prepare(s,reviewed);
   if(prepared.public.errors.length)throw Error('EXPORT_PREVIEW_BLOCKED');
   if(token!==prepared.public.token)throw Error('EXPORT_PREVIEW_CHANGED');
+  if(prepared.public.risks.length&&confirm!==token)throw Error('EXPORT_CONFIRM_REQUIRED');
   const output=await this.issue(prepared,s,reviewed,false);
   this.previews.delete(token);return output;
  });}
- configureAutomation({enabled,intervalMinutes,verifiedSnapshot=false}){return this.serial(async()=>{
+ configureAutomation({enabled,intervalMinutes,verifiedSnapshot=false,editVersion}){return this.serial(async()=>{
+  this.assertVersion(editVersion);
   if(typeof enabled!=='boolean'||typeof verifiedSnapshot!=='boolean'||!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>10080)throw Error('EXPORT_INVALID_SETTINGS');
   if(enabled&&!this.state.last)throw Error('EXPORT_NOT_GENERATED');
   const automation={enabled,intervalMinutes,verifiedSnapshot,startAt:this.clock()};
@@ -344,6 +476,7 @@ export class ExportManager{
    try{
     const s=this.normalize(this.state.last.settings);this.checkSources(s);
     const p=await this.prepare(s,null,{remember:false,automatic:true});
+    if(p.public.risks.some(r=>!this.state.last.accepted?.includes(r)))throw Error('EXPORT_PREVIEW_BLOCKED');
     const ids=new Set(p.selection.selected.map(n=>n.id));
     if(p.healthy!==false&&!p.public.errors.length&&s.mode==='follow'&&p.viable.some(n=>!ids.has(n.id))){
       this.checkExits(s,p.selection.selected);
@@ -371,7 +504,8 @@ export class ExportManager{
   const {enabled,nextAt}=this.automation();
   if(enabled&&this.clock()>=nextAt)return this.run({dueOnly:true});
  }
- rollback(){return this.serial(async()=>{
+ rollback(editVersion){return this.serial(async()=>{
+  this.assertVersion(editVersion);
   const previous=this.state.previous;
   if(!previous?.output||!this.state.last)throw Error('EXPORT_NO_PREVIOUS');
   if((previous.settings.routingMode==='ordinary')!==this.ordinary||(previous.settings.target??'mihomo')!==this.target||configHash(previous.config)!==previous.configHash)throw Error('EXPORT_INVALID_RECORD');

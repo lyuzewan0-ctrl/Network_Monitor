@@ -138,6 +138,7 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
      if(policy.value)s.policy.overrides[code]=policy.value;else delete s.policy.overrides[code];
      showPolicy();changed();
     };
+    if(s.format&&['base64','uri','loon','qx'].includes(s.format))policy.hidden=true;
     line.append(check,title,E('span',active+' / '+all.filter(n=>(n.qualified??n.eligible)&&(!n.awaitingRotation||$('allowNewAdmissions').checked)).length),step,select,policy,E('b',count));
     if(rule.limit!==undefined){
      const reset=button('↺',()=>update({limit:undefined}));

@@ -1,3 +1,4 @@
+import {clientFor,clients,filenameFor,contentType} from './export-clients.mjs';
 import {config} from '../network-monitor.config.cjs';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,6 +12,7 @@ export const freshToken=()=>randomBytes(32).toString('base64url');
 const loopback=ip=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const routes=new Map([['mihomo','/chain.yaml'],['concord','/concord.yaml'],
  ['ordinary-mihomo','/ordinary-mihomo.yaml'],['ordinary-concord','/ordinary-concord.yaml']]);
+for(const [id,c] of Object.entries(clients))if(!c.legacy)routes.set('ordinary-'+id,'/'+filenameFor(id,true));
 const route=(target,id='')=>(id?'/profiles/'+id:'')+routes.get(target);
 const fingerprint=raw=>createHash('sha256').update(raw).digest('hex');
 const valid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
@@ -48,7 +50,7 @@ export function createPublicationServer(publications,network={},publicAccess=fal
   if(req.headers['if-none-match']?.split(',').some(v=>v.trim()===etag))return send(304,undefined,headers);
   res.once('finish',()=>{if(req.method==='GET'){p.downloads++;p.lastDownloadAt=Date.now();}});
   const file='network-monitor-'+(id?id+'-':'')+route(target).slice(1);
-  send(200,raw,{...headers,'Content-Type':'application/yaml; charset=utf-8','Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
+  send(200,raw,{...headers,'Content-Type':contentType(p.target??'mihomo'),'Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
  });
  server.requestTimeout=15000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
  server.on('clientError',(_e,socket)=>socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'));
@@ -56,7 +58,7 @@ export function createPublicationServer(publications,network={},publicAccess=fal
 }
 export class Publication{
  constructor(root,exporter,{vault,network={},target=exporter.target??'mihomo'}={}){
-  if(!['mihomo','concord'].includes(target)||exporter.target&&exporter.target!==target)throw Error('EXPORT_INVALID_TARGET');
+  if(!clientFor(target).chain&&!exporter.ordinary||exporter.target&&exporter.target!==target)throw Error('EXPORT_INVALID_TARGET');
   Object.assign(this,{root,exporter,network,target});
   this.funnel=funnelConfig(network);
   this.key=exporter.ordinary?'ordinary-'+target:target;

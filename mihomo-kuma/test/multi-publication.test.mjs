@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {seeded} from './multi-fixture.mjs';
+import {clients} from '../export-clients.mjs';
+const headers={'Content-Type':'application/json','X-Rotation-Control':'1'};
+test('all new clients: Web, isolated DPAPI, stable links, correct MIME, ETag and independent profiles',
+ {skip:process.platform!=='win32',timeout:240000},async t=>{
+ const seed=await seeded(t);if(!seed)return;
+ const {f,keys,api}=seed;
+ const seen=new Set();
+ for(const [target,c] of Object.entries(clients).filter(([,c])=>!c.legacy)){
+  const call=api(target);
+  assert.equal((await call('export-state')).target,target);
+  await call('export-draft',{settings:{selectionMode:'manual',manualNodes:keys}});
+  const p=await call('export-preview',{});
+  assert.deepEqual(p.errors,[],target);
+  const download=await f.request(f.ports.web,'/api/subscriptions/ordinary/export?target='+target,{headers,body:{token:p.token}});
+  const {links}=await call('publication-state');
+  const r=await f.read(links.local);
+  assert.ok(!seen.has(links.local));seen.add(links.local);
+  assert.equal(r.raw,download.raw);
+  assert.equal((await f.readFunnel(links.funnel)).raw,r.raw);
+  assert.equal(r.headers['content-type'],c.mime+'; charset=utf-8');
+  assert.equal(r.headers['content-type'],download.headers['content-type']);
+  assert.ok(r.headers['content-disposition'].endsWith('.'+c.extension+'"'));
+  await f.read(links.local,304,{'If-None-Match':r.headers.etag});
+  await f.read(links.local.replace(target+'.','wrong.'),404);
+  if(c.extension==='yaml')assert.equal(f.yaml.parse(r.raw).proxies.length,2);
+  if(c.extension==='json')assert.equal(JSON.parse(r.raw).route.final,'节点选择');
+ }
+ const a=api('generic'),before=(await a('publication-state')).links;
+ const {id}=await a('export-profiles',{action:'copy',name:'B'});
+ const b=api('generic',id);
+ const p=await b('export-preview',{});
+ await f.request(f.ports.web,'/api/subscriptions/ordinary/profiles/'+id+'/export?target=generic',{headers,body:{token:p.token}});
+ const other=(await b('publication-state')).links;
+ await b('export-automation',{enabled:true,intervalMinutes:1});
+ await b('export-profiles',{action:'rename',name:'C'});
+ await f.restart();
+ assert.deepEqual((await b('publication-state')).links,other);
+ assert.equal((await b('export-state')).automation.enabled,true);
+ const old=(await f.read(other.local)).raw;
+ await f.advance(60000);
+ assert.equal((await b('export-state')).automation.result,'unchanged');
+ const rotated=await b('publication-reset',{scope:'private'});
+ await f.read(other.local,404);
+ assert.equal((await f.read(rotated.links.local)).raw,old);
+ assert.deepEqual((await a('publication-state')).links,before);
+ await f.request(f.ports.web,'/api/subscriptions/export-state?target=generic',{status:400});
+ await f.request(f.ports.web,'/api/subscriptions/ordinary/export-state?target=oops',{status:400});
+ await f.request(f.ports.web,'/api/subscriptions/ordinary/export-state?target=generic&target=stash',{status:400});
+});

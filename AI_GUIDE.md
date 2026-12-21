@@ -2,6 +2,8 @@
 
 供协助安装的 AI 和维护者使用。用户入门见 [README](README.md)。如果只收到这份文件，先从[项目仓库](https://github.com/lyuzewan0-ctrl/Network_Monitor)获取与安装版本一致的源码和说明。
 
+多客户端导出沿用原有采集与存储。协助升级前阅读[多客户端操作与回滚](docs/multi-client-export.md)和[验收记录](docs/multi-client-report.md)，区分格式、内核、设备导入和实测流量。不得为适配新客户端擅自改变旧订阅的模板、策略或链接。
+
 ## 先确认使用场景
 
 - **新装普通监控**　按下方步骤操作。Windows x64 和 Node.js 24+ 即可起步，无需配置 PM2、桌面客户端、链式监控或系统网络监控。

@@ -104,15 +104,28 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
   pop('加入导出草稿',(d,close)=>{
    d.append(el('p',t.name),el('p','仅固定在所选目标的导出草稿中。生成前仍需预览和检查额度。'));
    const status=el('p');status.setAttribute('role','status');
-   for(const [target,name] of [['mihomo','Clash Verge'],['concord','FlClash']]){
-    const b=button(name,async()=>{
-     b.disabled=true;
-     try{
-      await json('/api/subscriptions/'+(target==='concord'?'concord/':'')+'export-draft',{target,action:'pin-monitored',frontKey:t.frontKey,backKey:t.backKey,version:t.version});
-      close();showMessage('已加入 '+name+' 导出草稿。已打开的配置页请刷新后再编辑。');
-     }catch{status.textContent='加入失败，请刷新监控名单，检查组合版本、排除设置和订阅状态。';b.disabled=false;}
-    });d.append(b);
+   const client=select('导出客户端',[['mihomo','Clash Verge'],['concord','FlClash']],'mihomo',()=>load());
+   const profile=select('发布订阅',[],'',()=>{});
+   const add=button('加入选定订阅',async()=>{
+    const target=client.value,id=profile.value;
+    const prefix='/api/subscriptions/'+(target==='concord'?'concord/':'')+(id?'profiles/'+id+'/':'');
+    add.disabled=true;
+    try{
+     await json(prefix+'export-draft',{target,action:'pin-monitored',frontKey:t.frontKey,backKey:t.backKey,version:t.version});
+     close();showMessage('已加入所选导出草稿。已打开的配置页请刷新后再编辑。');
+    }catch{status.textContent='加入失败，请核对组合版本、指定后置、排除设置和订阅状态。';add.disabled=false;}
+   });
+   async function load(){
+    const target=client.value;
+    add.disabled=true;profile.replaceChildren();
+    try{
+     const state=await json('/api/subscriptions/'+(target==='concord'?'concord/':'')+'export-state');
+     if(client.value!==target||state.target!==target)return;
+     for(const item of state.profiles??[{id:'',name:'默认订阅'}])profile.add(new Option(item.name,item.id));
+     add.disabled=!profile.options.length;status.textContent='';
+    }catch{status.textContent='无法读取订阅列表，请重试。';}
    }
+   d.append(client,profile,add);load();
    d.append(status);
   });
  }

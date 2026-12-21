@@ -1,3 +1,4 @@
+import {checkedURL} from '../shared/subscriptions.mjs';
 import {ordinaryCompare} from './ordinary-export.mjs';
 import {region} from './core.mjs';
 import {configHash} from './source-catalog.mjs';
@@ -135,7 +136,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  for(const [name,p]of Object.entries(out['rule-providers']??{})){
   audit(p,['type','behavior','format','interval','url','path','proxy','size-limit','header','payload'],'rule-providers.'+name);
   if(p.proxy)p.proxy=target(p.proxy,'规则集 '+name);
-  if(p.type==='http'){dependencies.push('远程规则集：'+name+'（保留订阅地址，导出使用时下载）');if(typeof p.url!=='string'||!/^https:\/\//.test(p.url))errors.push('规则集 '+name+' 必须使用 HTTPS');p.path='./rules/'+configHash(name).slice(0,16)+'.'+(p.format==='mrs'?'mrs':p.format==='text'?'txt':'yaml');}
+  if(p.type==='http'){dependencies.push('远程规则集：'+name+'（保留订阅地址，导出使用时下载）');try{checkedURL(p.url);}catch{errors.push('规则集 '+name+' 必须使用无账号密码的 HTTPS 地址');}p.path='./rules/'+configHash(name).slice(0,16)+'.'+(p.format==='mrs'?'mrs':p.format==='text'?'txt':'yaml');}
   else if(p.type!=='inline')errors.push('规则集 '+name+' 依赖本机文件或不支持的类型，请改为 inline 或 HTTPS');
  }
  if(out.dns){
@@ -166,5 +167,5 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  if(s.local.tun)note('已调整','tun','独立启用 TUN；使用该文件时可能需要管理员权限与系统路由授权');
  if(out['geox-url']||out['geo-auto-update'])dependencies.push('GEO 数据下载／自动更新');
  const deps=[...new Set(dependencies)];if(deps.length&&!s.allowExternal)errors.push('模板含外部依赖；请检查依赖清单并启用“保留外部依赖”，或调整模板／继承选项');
- return {config:out,notes,naming,policies,aliases:stable?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
+ return {master,config:out,notes,naming,policies,aliases:stable?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
 }

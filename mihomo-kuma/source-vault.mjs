@@ -7,6 +7,11 @@ import {platform} from '../platform/index.mjs';
 const names = new Set(['sources', 'chain-sources', 'subscriptions', 'export-settings',
   'export-ordinary-mihomo','export-ordinary-concord','publication-ordinary-mihomo-token','publication-ordinary-concord-token',
   'export-concord', 'publication-token', 'publication-concord-token','webshare-api']);
+import {clients} from './export-clients.mjs';
+for(const [id,c] of Object.entries(clients))if(!c.legacy){
+ const key='ordinary-'+id;
+ names.add('export-'+key);names.add('publication-'+key+'-token');
+}
 export function vaultName(name) {
   if (!names.has(name) && !(typeof name==='string' && /^export-profile-[0-9a-f]{24}$/.test(name))) throw Error('VAULT_NAME_INVALID');
   return name + '.dpapi';

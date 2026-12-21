@@ -1,3 +1,4 @@
+import {clients} from './export-clients.mjs';
 import {digest} from './core.mjs';
 import {RANKING_POLICY} from './stability-analysis.mjs';
 
@@ -8,12 +9,12 @@ export const DEFAULT_POLICY = Object.freeze({
 });
 
 export const supportedType = (target,type) =>
-  ['select','fallback','url-test','load-balance'].includes(type) || target==='concord' && type==='smart';
+  Object.hasOwn(clients,target) && clients[target].policies.includes(type);
 
 export function normalizePolicy(target,input={}) {
   const invalid = () => { throw Error('EXPORT_INVALID_SETTINGS'); };
   const record = o => o && typeof o==='object' && !Array.isArray(o);
-  if(!['mihomo','concord'].includes(target) || !record(input) ||
+  if(!Object.hasOwn(clients,target) || !record(input) ||
      Object.keys(input).some(key=>!Object.hasOwn(DEFAULT_POLICY,key))) invalid();
   const p={...DEFAULT_POLICY,...input};
   if(!supportedType(target,p.type) ||

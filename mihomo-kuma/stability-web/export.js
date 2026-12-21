@@ -1,9 +1,13 @@
 import {initializeAppearance} from './presentation.mjs';
+import {setupTools} from './export-tools.mjs';
 initializeAppearance();
 const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const fields=['allowNewAdmissions','independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
 let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
 const errors={
+ EXPORT_CONFIRM_REQUIRED:'请重新预览并确认当前警告。',
+ EXPORT_INVALID_FORMAT:'客户端不支持此格式、版本或链式代理。请检查所选目标。',
+ EXPORT_TEMPLATE_DOWNLOAD:'模板或外部规则下载及校验失败。已保留原有快照。',
  EXPORT_PROFILE_INVALID:'请填写 1 到 60 个字符的订阅名称。默认订阅不能改名或删除。',
  EXPORT_PROFILE_DUPLICATE:'当前导出目标下已有同名订阅，请换一个名称。',
  EXPORT_PROFILE_MISSING:'找不到这份订阅，可能已删除或暂时无法读取。请返回默认订阅。',
@@ -33,43 +37,54 @@ const errors={
  PROBE_CHOICE_UNAVAILABLE:'无法读取探测设置，请检查文件权限或重新应用设置。'
 };
 // A target owns this document and its queued saves for its entire lifetime.
-const target=new URLSearchParams(location.search).get('target')==='concord'?'concord':'mihomo';
+const params=new URLSearchParams(location.search);
+const target=params.get('target')??'mihomo';
+let capability,registry,tools,editVersion;
+const extended=!['mihomo','concord'].includes(target);
 const ordinary=new URLSearchParams(location.search).get('kind')==='ordinary';
 const profileParams=new URLSearchParams(location.search).getAll('profile');
 const profileId=profileParams[0]??'';
 let profileName='',profileAction='';
 const exportPage=(next,toOrdinary,id='')=>'/chain-export?target='+next+(toOrdinary?'&kind=ordinary':'')+(id?'&profile='+id:'');
 let ordinaryUI;
-const concord=target==='concord',clientName=concord?'FlClash':'Clash Verge';
+const concord=target==='concord';let clientName=concord?'FlClash':'Clash Verge';
 const kernelName=k=>({concord:'Concord',mihomo:'Mihomo'})[k]??'未知';
 const time=at=>at?new Date(at).toLocaleString('zh-CN',{hour12:false}):'—';
 const defaultFile=ordinary?'network-monitor-ordinary-'+target+'.yaml':concord?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
-const filename=profileId&&/^[0-9a-f]{24}$/.test(profileId)?defaultFile.replace('.yaml','-'+profileId+'.yaml'):defaultFile;
+let filename=profileId&&/^[0-9a-f]{24}$/.test(profileId)?defaultFile.replace('.yaml','-'+profileId+'.yaml'):defaultFile;
 const restartHint='请在原后台会话更新并重启 Web 与订阅服务，才能使用双目标发布。';
 let supported=false,initialized=false;
 // Old servers ignore a target in the body. Never POST a Concord operation
 // to the single-client endpoint, including on pagehide after a downgrade.
 const routeURL=route=>'/api/subscriptions/'+(ordinary&&route!=='probe-kernel'?'ordinary/':'')+(concord?'concord/':'')+
- (profileId&&route!=='probe-kernel'?'profiles/'+profileId+'/':'')+route;
+ (profileId&&route!=='probe-kernel'?'profiles/'+profileId+'/':'')+route+(extended&&route!=='probe-kernel'?'?target='+encodeURIComponent(target):'');
 function postOptions(value){
  return {method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1'},body:JSON.stringify(supported?{...value,target}:value)};
 }
 async function api(route,value){
  if(route!=='export-state'&&(!initialized||concord&&!supported))throw Error(restartHint);
- const r=await fetch(routeURL(route),value===undefined?{}:postOptions(value));
+ const guarded=['export-draft','export-automation','export-rollback'].includes(route);
+ const r=await fetch(routeURL(route),value===undefined?{}:postOptions(guarded?{...value,editVersion}:value));
  if(!r.ok){
+  if(extended&&r.status===400&&route==='export-state')throw Error('未知目标或不支持此链式组合，请使用普通代理或已验证的完整配置。');
   if((ordinary||concord)&&r.status===404&&route==='export-state')throw Error(restartHint);
   let code;try{code=(await r.json()).error;}catch{}
   throw Object.assign(Error(errors[code]??'操作未完成。请重新预览后重试。若连接中断，请先刷新页面确认上次生成记录。'),{code});
  }
+ if(guarded){
+  const state=await r.json();
+  editVersion=state.editVersion;
+  return {json:async()=>state};
+ }
  return r;
 }
 async function loadState(){
+ if(params.getAll('target').length>1||!target||params.getAll('kind').length>1||params.has('kind')&&!['ordinary','chain'].includes(params.get('kind')))throw Error('无效的导出目标');
  if(profileParams.length&&(profileParams.length!==1||!/^[0-9a-f]{24}$/.test(profileId)))throw Error(errors.EXPORT_PROFILE_MISSING);
  const state=await (await api('export-state')).json();
  if((state.profileId??'')!==profileId)throw Error(restartHint);
  if(!!state.ordinary!==ordinary)throw Error(restartHint);
- if(state.target!==target&&(concord||supported||state.target!=null))throw Error(restartHint);
+ if(state.target!==target&&(extended||concord||supported||state.target!=null))throw Error(restartHint);
  return state;
 }
 const fail=e=>{$('error').textContent=e.message;$('actionError').textContent=e.message;};
@@ -90,7 +105,7 @@ const policyTypes={
 };
 const policyKeys=['type','url','interval','timeout','tolerance','strategy','minWeight','maxWeight','weightStep'];
 function addPolicyOptions(el){
- for(const [type,[label]] of Object.entries(policyTypes))if(type!=='smart'||concord)el.add(new Option(label,type));
+ for(const [type,[label]] of Object.entries(policyTypes))if(capability?capability.policies.includes(type):type!=='smart'||concord)el.add(new Option(label,type));
 }
 const modes={'per-back':'chooseGrouped',free:'chooseFree','fixed-paths':'choosePairs'};
 let snapshot=null;
@@ -102,7 +117,9 @@ function modeControls(){
   for(const id of ['modePicker','guide','ordinaryLimitField','ordinarySortField','ordinarySearchField','ordinaryOptions'])$(id).hidden=false;
   $('limitTitle').textContent='恢复设置';
   $('regionFallback').querySelector('option').textContent='节点选择组';
-  ordinaryUI.controls();return;
+  ordinaryUI.controls();
+  if(capability?.nodes)for(const id of ['globalGroup','regionGroups'])$(id).closest('label').hidden=true;
+  return;
  }
  const available=supported&&typeof draft.guided==='boolean';
  const guided=available&&draft.guided,mode=$('routingMode').value;
@@ -273,9 +290,9 @@ function showPolicy(){
   'free':'先选前置，再选出口。切换前置会影响所有出口的新连接。仅当交叉组合全部入选时可用。',
   'per-back':'每个后置单独成组，组内只切换前置。要自动切换，每组至少需要两条路径。后置本身的出口 IP 仍可能变化，可启用“仅有效路径核验组合”缩小范围。'
  }[mode];
- if(ordinary)$('routingNote').textContent='节点选择始终列出全部入选节点。关闭优选组可减少客户端健康检查。下载速度来自排序窗口内最近一次同版本成功测速。';
+ if(ordinary)$('routingNote').textContent=capability?.nodes?'根据监控成绩筛选，客户端负责分流和 DNS。':'节点选择始终列出全部入选节点。关闭优选组可减少客户端健康检查。下载速度来自排序窗口内最近一次同版本成功测速。';
  $('policyPanel').hidden=ordinary?!draft.globalGroup&&!draft.regionGroups:mode!=='per-back'||!policy;
- $('policyChoice').hidden=$('policyPanel').hidden;
+ $('policyChoice').hidden=$('policyPanel').hidden=capability?.nodes||$('policyPanel').hidden;
  $('preferenceControls').hidden=ordinary||typeof draft.independent!=='boolean';
  $('preferenceNotice').hidden=ordinary||!$('preferenceControls').hidden;
  $('pathOptions').hidden=!$('independent').checked;
@@ -319,6 +336,7 @@ function renderPolicyOverrides(){
 }
 function collect(){
  const value=structuredClone(draft);
+ if(capability)value.format=$('outputFormat').value;
  for(const k of fields){if(ordinary&&k==='confirmChanges'||!Object.hasOwn(draft,k))continue;const el=$(k);value[k]=el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;}
  if(ordinary)value.routingMode='ordinary';
  if(value.policy&&(ordinary||value.routingMode==='per-back')){
@@ -373,6 +391,7 @@ function changed(){
 }
 function fill(s){
  draft=structuredClone(s);
+ if(capability)$('outputFormat').value=s.format;
  for(const k of fields){if($(k).type==='checkbox')$(k).checked=s[k];else $(k).value=s[k];}
  $('mode').value=s.mode;
  for(const k of Object.keys(labels))$('inherit-'+k).checked=s.inherit[k];
@@ -380,9 +399,9 @@ function fill(s){
  for(const k of ['allowLan','tun'])$(k).checked=s.local[k];
  $('secret').value='';$('secret').placeholder=s.local.secretConfigured?'已保存，留空保留':'控制接口启用时必须填写';
  if(s.policy)for(const key of policyKeys)$('policy-'+key).value=s.policy[key];
- modeControls();showPolicy();renderPolicyOverrides();summarize();renderEditor(snapshot);
+ modeControls();showPolicy();renderPolicyOverrides();summarize();renderEditor(snapshot);tools?.render();
 }
-function templates(list){$('templateId').replaceChildren(new Option('简洁模式',''));for(const t of list)$('templateId').add(new Option(t.name+' · '+new Date(t.updatedAt).toLocaleString('zh-CN'),t.id));}
+function templates(list){if(tools)return tools.renderLibrary(list);$('templateId').replaceChildren(new Option('简洁模式',''));for(const t of list)$('templateId').add(new Option(t.name+' · '+new Date(t.updatedAt).toLocaleString('zh-CN'),t.id));}
 function table(parent,cols,rows){const box=E('div');box.className='table-scroll';const t=E('table'),head=E('tr');for(const c of cols)head.append(E('th',c));const thead=E('thead');thead.append(head);t.append(thead);const body=E('tbody');for(const row of rows){const tr=E('tr');for(const value of row){const td=E('td');td.append(value instanceof Node?value:document.createTextNode(String(value??'—')));tr.append(td);}body.append(tr);}t.append(body);box.append(t);parent.append(box);}
 function button(text,fn){const b=E('button',text);b.onclick=()=>Promise.resolve().then(fn).catch(fail);return b;}
 function updatePinControls(){
@@ -506,7 +525,13 @@ function renderPolicies(root,p){
 function fold(parent,title){
  const group=E('details');group.append(E('summary',title));parent.append(group);return group;
 }
-function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewBody');root.replaceChildren();const metrics=E('div');metrics.className='metrics';for(const [key,name]of ordinary?[['regions','地区'],['nodes','节点']]:[['fronts','前置'],['backs','后置'],['pairs','链式组合'],['nodeDefinitions','实际节点定义']]){const box=E('div',name);box.className='metric';box.append(E('b',p.counts[key]));metrics.append(box);}root.append(metrics);
+function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewBody');root.replaceChildren();
+ if(p.client)root.append(E('p',[p.client.label,p.client.format,p.client.version,p.client.level].join(' · ')));
+ tools?.preview(p);
+ if(tools&&!capability.nodes)root.append(E('p',tools.describe(p)));
+ if(p.routes?.length)table(fold(root,'业务出口与规则顺序'),['顺序','业务','出口','规则数'],p.routes.map((r,i)=>[i+1,r.label,r.target,r.count]));
+ list(root,'转换与差异',p.conversion,'warnings');
+ list(root,'需要确认',p.risks,'warnings');const metrics=E('div');metrics.className='metrics';for(const [key,name]of ordinary?[['regions','地区'],['nodes','节点']]:[['fronts','前置'],['backs','后置'],['pairs','链式组合'],['nodeDefinitions','实际节点定义']]){const box=E('div',name);box.className='metric';box.append(E('b',p.counts[key]));metrics.append(box);}root.append(metrics);
  const changes=p.changes;
  root.append(E('p',p.lastAt?'上次发布 '+time(p.lastAt)+' · '+(changes.configuration?'配置有变化':'配置无变化')+' · 新增 '+changes.added.length+' · 移除 '+changes.removed.length:'首次发布'));
  list(root,'需要调整',readablePinErrors(p.errors),'errors');
@@ -599,7 +624,7 @@ $('resetInherit').onclick=()=>{
  for(const key of Object.keys(labels))$('inherit-'+key).checked=true;
  changed();
 };
-addPolicyOptions($('policy-type'));
+
 $('usePreferences').onclick=async()=>{
  try{
   const response=await fetch('/api/chain?window=6h&view=table');
@@ -633,18 +658,20 @@ $('addPair').onclick=()=>{const f=$('pairFront').value,b=$('pairBack').value;if(
 for(const action of ['restore','reset'])$(action).onclick=async()=>{try{clearTimeout(timer);await queue.catch(()=>{});const r=await (await api('export-draft',{action})).json();fill(r.settings);invalidate();await preview();}catch(e){fail(e);}};
 $('clearSecret').onclick=()=>{draft.local.secret='';$('controller').value='';$('secret').value='';changed();};
 $('preview').onclick=()=>preview().catch(fail);
-$('templateFile').onchange=async()=>{try{const file=$('templateFile').files[0];if(!file)return;if(file.size>5*1024*1024)throw Error('模板文件不能超过 5 MiB');const r=await (await api('export-template',{name:file.name,raw:await file.text()})).json();const state=await loadState();templates(state.templates);$('templateId').value=r.id;changed();await preview();}catch(e){fail(e);}finally{$('templateFile').value='';}};
+$('templateFile').onchange=async()=>{try{const file=$('templateFile').files[0];if(!file)return;if(file.size>5*1024*1024)throw Error('模板文件不能超过 5 MiB');const r=await (await api('export-template',{name:file.name,raw:await file.text()})).json();const state=await loadState();templates(state.templates);if(tools)tools.selectTemplate(r.id,r.hash);else{$('templateId').value=r.id;changed();}await preview();}catch(e){fail(e);}finally{$('templateFile').value='';}};
 $('generate').onclick=async()=>{
  if(generating)return;
  if(!previewData){fail(Error('请先保存草稿并重新预览，再生成配置。'));return;}
+ if(previewData.errors.length)return;
+ if(previewData.risks?.length&&!confirm(previewData.risks.join('\n')+'\n确认按这份预览发布？'))return;
  const token=previewData.token,controls=[...document.querySelectorAll('input,select,button')].map(el=>[el,el.disabled]),started=Date.now();
  generating=true;for(const [el]of controls)el.disabled=true;
  $('error').textContent='';$('actionError').textContent='';$('download').hidden=true;
  $('generate').textContent='正在生成…';
- const progress=()=>{$('actionStatus').textContent=`正在检查名单、校验内核并发布完整配置… 已等待 ${Math.floor((Date.now()-started)/1000)} 秒，请勿重复点击。`;};progress();const ticker=setInterval(progress,1000);
+ const progress=()=>{$('actionStatus').textContent=`正在检查名单、校验输出并发布订阅… 已等待 ${Math.floor((Date.now()-started)/1000)} 秒，请勿重复点击。`;};progress();const ticker=setInterval(progress,1000);
  try{
   await queue;
-  const r=await api('export',{token}),blob=await r.blob();
+  const r=await api('export',{token,...previewData.risks?.length?{confirm:token}:{}}),blob=await r.blob();
   if(downloadUrl)URL.revokeObjectURL(downloadUrl);
   downloadUrl=URL.createObjectURL(blob);const a=$('download');a.href=downloadUrl;a.download=filename;a.hidden=false;a.click();
   $('status').textContent=clientName+' 配置已校验并发布。';
@@ -655,11 +682,11 @@ $('generate').onclick=async()=>{
   $('actionStatus').textContent='本次操作未完成；请按下方提示处理。';fail(e);
  }finally{
   clearInterval(ticker);generating=false;for(const [el,disabled]of controls)el.disabled=disabled;
-  $('generate').textContent='生成并发布';$('generate').disabled=!previewData||!!previewData.errors.length;await refreshState().catch(publicationFail);
+  $('generate').textContent='生成并发布';$('generate').disabled=!previewData||!!previewData.errors.length;await refreshState(false,true).catch(publicationFail);
  }
 };
 window.addEventListener('pagehide',()=>{
- if(initialized&&dirty&&draft)fetch(routeURL('export-draft'),{...postOptions({settings:collect()}),keepalive:true}).catch(()=>{});
+ if(initialized&&dirty&&draft)fetch(routeURL('export-draft'),{...postOptions({settings:collect(),editVersion}),keepalive:true}).catch(()=>{});
 });
 
 let publication,importTimer,importDeadline=0;
@@ -667,13 +694,13 @@ const publicationFail=e=>{$('publicationError').textContent=e.message;};
 async function refreshPublication(){
  const state=await (await api('publication-state')).json();
  if(supported&&(state.target!==target||!!state.ordinary!==ordinary))throw Error(restartHint);
- publication=state;
+ publication=state;tools?.publication(state);
  $('publicationStatus').textContent=publication.ready?'已发布 · '+time(publication.publishedAt)+' · 版本 '+publication.revision+' · 最近下载 '+time(publication.lastDownloadAt):'尚无成功发布版本，请先预览并生成。';
  $('copyTail').hidden=!publication.links?.tailscale;
  $('copyFunnel').hidden=$('resetFunnel').hidden=$('funnelHelp').hidden=!publication.links?.funnel;
  $('copyFunnel').disabled=!publication.ready||!publication.links?.funnel;
  $('copyLocal').disabled=!publication.ready;$('copyTail').disabled=!publication.ready||!publication.links.tailscale;
- $('importClash').disabled=concord||!publication.ready;$('publishedDownload').hidden=!publication.ready;
+ $('importClash').disabled=target!=='mihomo'||!publication.ready;$('publishedDownload').hidden=!publication.ready;
  return publication;
 }
 const linkNames={local:'本机',tailscale:'Tailscale 私网',funnel:'公网'};
@@ -681,6 +708,8 @@ async function copyLink(kind){
  try{
   await refreshPublication();
   const link=publication.links[kind];
+  if(capability?.mobile&&link&&(!link.startsWith('https://')||/^(?:localhost\.?$|127\.|0\.0\.0\.0$|\[::1\]$)/i.test(new URL(link).hostname)))
+   return publicationFail(Error('手机需要可访问的跨设备 HTTPS 订阅地址。'));
   if(!publication.ready||!link)return publicationFail(Error('当前订阅地址不可用，请检查发布状态。'));
   await navigator.clipboard.writeText(link);
   $('publicationError').textContent='';
@@ -787,9 +816,10 @@ function invalidatePublishedPreview(){
  previewData=null;$('generate').disabled=true;$('download').hidden=true;
  $('actionStatus').textContent='已发布版本变化，请重新预览后生成。';
 }
-async function refreshState(force=false){
+async function refreshState(force=false,ownWrite=false){
  const id=++pollId,state=await loadState();
  if(id!==pollId||previewing||generating||actionPending)return;
+ if(ownWrite)editVersion=state.editVersion;
  renderState(state);
  if(previewData&&previewData.lastAt!==state.lastAt)invalidatePublishedPreview();
  if(force||publication?.publishedAt!==state.lastAt||!publication)await refreshPublication();
@@ -806,6 +836,7 @@ async function action(route,body,progress,success){
    probeDirty=false;renderProbe(result);
   }else{
    if(route==='export-automation'||route==='export-rollback')autoDirty=false;
+   editVersion=result.editVersion;
    renderState(result);
    if(route==='export-rollback'||route==='export-run'&&result.automation.result==='published'){
     invalidatePublishedPreview();
@@ -842,7 +873,12 @@ $('refreshState').onclick=async()=>{
  finally{$('refreshState').disabled=false;}
 };
 $('ordinaryTab').onclick=()=>switchExport(target,true);
-$('chainTab').onclick=()=>switchExport(target,false);
+$('chainTab').onclick=()=>{
+ if(capability&&!capability.chain){$('chainChoices').hidden=false;return;}
+ return switchExport(target,false);
+};
+$('chooseMihomo').onclick=()=>switchExport('mihomo',false);
+$('chooseConcord').onclick=()=>switchExport('concord',false);
 $('target').onchange=()=>switchExport($('target').value,ordinary);
 $('profileSelect').onchange=()=>switchExport(target,ordinary,$('profileSelect').value);
 function editProfile(action){
@@ -885,6 +921,7 @@ async function switchExport(next,toOrdinary,id=''){
  if(next===target&&ordinary===toOrdinary&&id===profileId)return;
  $('profileSelect').value=profileId;
  $('target').value=target;
+ if(tools&&!tools.checkEdit())return;
  if(autoDirty&&!confirm('自动发布计划尚未保存，确定放弃计划修改并离开？'))return;
  $('probeSettings').hidden=location.hash!=='#probeSettings';
  if(!$('probeSettings').hidden)$('probeSettings').querySelector('details').open=true;
@@ -901,17 +938,43 @@ async function switchExport(next,toOrdinary,id=''){
 window.addEventListener('pageshow',event=>{
  if(event.persisted){$('target').value=target;$('profileSelect').value=profileId;$('main').inert=false;refreshState(true).catch(fail);}
 });
+function setupClient(s){
+ registry=s.clients;capability=registry?.[target];
+ if(!capability){$('outputControls').hidden=$('scenarioPanel').hidden=$('sceneField').hidden=true;return;}
+ const c=capability;
+ for(const [id,item]of Object.entries(registry))if(!item.legacy){
+  const opt=new Option(item.label+(!ordinary&&!item.chain?' · 仅普通代理':''),id);
+  opt.disabled=!ordinary&&!item.chain;$('target').add(opt);
+ }
+ $('target').value=target;
+ if(extended){
+  clientName=c.label;
+  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+' · 普通代理';
+  filename='network-monitor-ordinary-'+target+(profileId?'-'+profileId:'')+'.'+c.extension;
+  $('publishedDownload').download=filename;
+ }
+ for(const f of c.formats)$('outputFormat').add(new Option((c.nodes?'仅节点 · ':'完整配置 · ')+f,f));
+ $('outputFormat').onchange=changed;
+ $('compatibility').textContent=c.importMode+' · '+c.level+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
+  (!ordinary?'。未经双跳验证的客户端仅开放普通代理。':'');
+ $('templateField').hidden=$('importTemplate').hidden=!!c.nodes;
+ $('localOptions').hidden=!c.legacy;
+}
 async function start(){
  $('main').inert=true;$('target').value=target;
  $('ordinaryTab').setAttribute('aria-pressed',String(ordinary));
  $('chainTab').setAttribute('aria-pressed',String(!ordinary));
  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理');
- for(const id of ['vergeImport','vergeHelp','vergeDirect'])$(id).hidden=concord;
+ for(const id of ['vergeImport','vergeHelp','vergeDirect'])$(id).hidden=target!=='mihomo';
  $('flclashHelp').hidden=!concord;
  $('publishedDownload').href=routeURL('export-download');$('publishedDownload').download=filename;
  $('preview').disabled=true;$('generate').disabled=true;
  try{
   const s=await loadState();
+  editVersion=s.editVersion;
+  setupClient(s);
+  if(typeof setupTools==='function'&&capability)tools=setupTools({$,E,state:s,ordinary,getDraft:()=>draft,api,loadState,changed,chooseMode});
+  addPolicyOptions($('policy-type'));
   if(ordinary){
    const {ordinaryEditor}=await import('./ordinary-editor.mjs');
    ordinaryUI=ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft:()=>draft,changed,showPolicy});

@@ -42,7 +42,7 @@ export function ordinarySettings(target,input={}){
  // Reuse the common template, client, pin and policy validators only.
  if(!Array.isArray(manualNodes)||manualNodes.length>1000||manualNodes.some(id=>typeof id!=='string'||!id||id.length>200))invalid();
  const common={target,confirmChanges};
- for(const key of ['allowNewAdmissions','window','policy','templateId','inherit','local','regionFallback','allowExternal','pinFronts','excludeFronts'])
+ for(const key of ['format','clientVersion','allowNewAdmissions','window','policy','templateId','inherit','local','regionFallback','allowExternal','pinFronts','excludeFronts'])
   if(Object.hasOwn(input,key))common[key]=input[key];
  if(!common.policy&&target==='concord')common.policy={type:'smart'};
  const s=settings(common);

@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {Publication,PUBLICATION_PORT,createPublicationServer,funnelConfig} from './publication.mjs';
 import {ROOT} from './local.mjs';
 import {SubscriptionManager} from './subscription-manager.mjs';
-import {ExportManager,exportTarget,TARGETS} from './export-manager.mjs';
+import {ExportManager,exportTarget} from './export-manager.mjs';
+import {clientFor,contentType,TARGETS} from './export-clients.mjs';
 import {ExportProfiles} from './export-profiles.mjs';
 import {probeStatus,setProbeKernel} from './probe-choice.mjs';
 import {ReportService} from './report-service.mjs';
@@ -32,7 +33,8 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  const options=(ordinary,target)=>({ordinary,target,clock,library:()=>manager.data,
   templates:()=>exporters.mihomo?.state.templates??{},
   evidence:evidence??(window=>reports.get('export',{window,ordinary}))});
- for(const ordinary of [false,true])for(const target of TARGETS){
+ const opening=new Map();
+ async function openDefault(ordinary,target){
   const key=ordinary?'ordinary-'+target:target;
   try{
    exporters[key]=await new ExportManager(root,options(ordinary,target)).init();
@@ -42,14 +44,25 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    console.error(JSON.stringify({event:'EXPORT_TARGET_UNAVAILABLE',target:key}));
   }
  }
+ function ensure(ordinary,target){
+  const key=ordinary?'ordinary-'+target:target;
+  if(!opening.has(key))opening.set(key,openDefault(ordinary,target));
+  return opening.get(key);
+ }
+ // Avoid creating vaults for clients the operator has never used.
+ const existing=await fs.readdir(path.join(root,'runtime')).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
+ for(const target of TARGETS){
+  if(clientFor(target).legacy){await ensure(false,target);await ensure(true,target);}
+  else if(existing.includes('export-ordinary-'+target+'.dpapi')||existing.includes('publication-ordinary-'+target+'-token.dpapi'))await ensure(true,target);
+ }
  const profiles=await new ExportProfiles(root,{publications,exporters,network,options,clock}).init();
  const readonly=createPublicationServer(publications,network);
  const funnel=network.funnel?createPublicationServer(publications,network,true):null;
  const server=http.createServer(async(req,res)=>{
   const send=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
-  const download=output=>{
+  const download=(output,target)=>{
    if(!output)return send(404,{error:'EXPORT_NOT_GENERATED'});
-   res.writeHead(200,{'Content-Type':'application/yaml; charset=utf-8','Cache-Control':'no-store'});res.end(output);
+   res.writeHead(200,{'Content-Type':contentType(target),'Cache-Control':'no-store'});res.end(output);
   };
   if(req.headers.host!==SUBSCRIPTION_HOST||req.headers['x-subscription-control']!=='1'||req.headers.origin)return send(403,{error:'LOCAL_CONTROL_ONLY'});
   try{
@@ -69,8 +82,9 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    }
    const query=url.searchParams.get('target')??undefined;
    const target=exportTarget(prefix?'concord':query??input.target);
-   if(query!==undefined&&query!==target||input.target!==undefined&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
+   if(!ordinary&&!clientFor(target).chain||url.searchParams.getAll('target').some(v=>v!==target)||query!==undefined&&query!==target||input.target!==undefined&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
    const key=ordinary?'ordinary-'+target:target;
+   if(!profileId&&!clientFor(target).legacy)await ensure(ordinary,target);
    const exporter=exporters[profileId||key],publication=publications[profileId||key];
    if(profileId&&publication?.key!==key)return send(404,{error:'EXPORT_PROFILE_MISSING'});
    if(!publication&&!['/status','/settings','/refresh','/probe-kernel'].includes(route))
@@ -82,7 +96,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    if(req.method==='GET'){
     if(route==='/status')return send(200,{...manager.report(),exportAt:exporter?.state.last?.at??null});
     if(route==='/publication-state')return send(200,await publication.status());
-    if(route==='/export-download')return download(exporter.publishedLast?.output);
+    if(route==='/export-download')return download(exporter.publishedLast?.output,target);
     if(route==='/export-state')return await state();
    }
    if(req.method==='POST'){
@@ -103,10 +117,10 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
      return send(200,preview);
     }
     if(route==='/export-template')return send(200,await templatesOwner().importTemplate(input));
-    if(route==='/export')return download(await exporter.generate(input.token));
+    if(route==='/export')return download(await exporter.generate(input.token,input.confirm),target);
     if(route==='/export-automation'){await exporter.configureAutomation(input);return await state();}
     if(route==='/export-run'){await exporter.run();return await state();}
-    if(route==='/export-rollback'){await exporter.rollback();return await state();}
+    if(route==='/export-rollback'){await exporter.rollback(input.editVersion);return await state();}
    }
    send(404,{error:'NOT_FOUND'});
   }catch(e){send(400,{error:safeCode(e)});}

@@ -11,6 +11,7 @@ import {adaptExport,validateExport} from '../export-validation.mjs';
 import {formatExport} from '../export-format.mjs';
 import {yaml} from '../subscription-model.mjs';
 import {fixture,now} from './export-fixture.mjs';
+import {applyScene} from '../export-scenes.mjs';
 import {pathFixture} from './path-wire-fixture.mjs';
 
 async function exportedProfile(target,type,{fronts,back,url},equalRisk) {
@@ -30,6 +31,11 @@ async function exportedProfile(target,type,{fronts,back,url},equalRisk) {
   assert.deepEqual(selection.errors,[]);
   const built=buildExport(data,selection);
   assert.deepEqual(built.errors,[]);
+  if(type==='fallback'){
+    applyScene(built,{...selection.settings,scene:'fixed',fixedBack:'b1',dnsMode:'default'},selection.selected);
+    assert.deepEqual(built.errors,[]);
+    assert.ok(!JSON.stringify(built.config['proxy-groups']).includes('DIRECT'));
+  }
   const {config}=adaptExport(built.config,target);
   const raw=formatExport(config,selection.settings,selection.counts);
   await validateExport(config,import.meta.dirname,{target,raw,assetRoots:[]});
@@ -93,6 +99,11 @@ function testRoute(kernel,type,equalRisk=false){
           first.disabled=true;
           await until(async()=>first.blocked>0&&(await group()).now===paths[1],'failover');
           assert.equal(await wire.request(core),'f2/b1');
+          second.disabled=true;
+          const failed=await wire.request(core).catch(()=>null);
+          assert.ok(failed===null||/^HTTP (5|4)/.test(failed),'both paths down must not route directly');
+          assert.ok(second.blocked>0);
+          second.disabled=false;
           first.disabled=false;
           await until(async()=>(await group()).now===paths[0],'failback');
           assert.equal(await wire.request(core),'f1/b1');

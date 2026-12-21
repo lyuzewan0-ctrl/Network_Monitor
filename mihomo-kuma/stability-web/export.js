@@ -4,6 +4,9 @@ const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createEl
 const fields=['allowNewAdmissions','independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
 let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
 const errors={
+ EXPORT_PROFILE_INVALID:'请填写 1 到 60 个字符的订阅名称。默认订阅不能改名或删除。',
+ EXPORT_PROFILE_DUPLICATE:'当前导出目标下已有同名订阅，请换一个名称。',
+ EXPORT_PROFILE_MISSING:'找不到这份订阅，可能已删除或暂时无法读取。请返回默认订阅。',
  EXPORT_PUBLICATION_FAILED:'发布保存失败，订阅继续提供上次成功版本，请稍后重试。',
  EXPORT_GEO_DATA_MISSING:'本机缺少模板所需的 GEO 数据，未自动下载。请提供兼容数据或调整 GEO 规则后再生成。',
  EXPORT_PREVIEW_BLOCKED:'预览存在未解决的问题，请调整后重试。',
@@ -32,16 +35,22 @@ const errors={
 // A target owns this document and its queued saves for its entire lifetime.
 const target=new URLSearchParams(location.search).get('target')==='concord'?'concord':'mihomo';
 const ordinary=new URLSearchParams(location.search).get('kind')==='ordinary';
+const profileParams=new URLSearchParams(location.search).getAll('profile');
+const profileId=profileParams[0]??'';
+let profileName='',profileAction='';
+const exportPage=(next,toOrdinary,id='')=>'/chain-export?target='+next+(toOrdinary?'&kind=ordinary':'')+(id?'&profile='+id:'');
 let ordinaryUI;
 const concord=target==='concord',clientName=concord?'FlClash':'Clash Verge';
 const kernelName=k=>({concord:'Concord',mihomo:'Mihomo'})[k]??'未知';
 const time=at=>at?new Date(at).toLocaleString('zh-CN',{hour12:false}):'—';
-const filename=ordinary?'network-monitor-ordinary-'+target+'.yaml':concord?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
+const defaultFile=ordinary?'network-monitor-ordinary-'+target+'.yaml':concord?'network-monitor-concord.yaml':'network-monitor-chain.yaml';
+const filename=profileId&&/^[0-9a-f]{24}$/.test(profileId)?defaultFile.replace('.yaml','-'+profileId+'.yaml'):defaultFile;
 const restartHint='请在原后台会话更新并重启 Web 与订阅服务，才能使用双目标发布。';
 let supported=false,initialized=false;
 // Old servers ignore a target in the body. Never POST a Concord operation
 // to the single-client endpoint, including on pagehide after a downgrade.
-const routeURL=route=>'/api/subscriptions/'+(ordinary&&route!=='probe-kernel'?'ordinary/':'')+(concord?'concord/':'')+route;
+const routeURL=route=>'/api/subscriptions/'+(ordinary&&route!=='probe-kernel'?'ordinary/':'')+(concord?'concord/':'')+
+ (profileId&&route!=='probe-kernel'?'profiles/'+profileId+'/':'')+route;
 function postOptions(value){
  return {method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1'},body:JSON.stringify(supported?{...value,target}:value)};
 }
@@ -56,7 +65,9 @@ async function api(route,value){
  return r;
 }
 async function loadState(){
+ if(profileParams.length&&(profileParams.length!==1||!/^[0-9a-f]{24}$/.test(profileId)))throw Error(errors.EXPORT_PROFILE_MISSING);
  const state=await (await api('export-state')).json();
+ if((state.profileId??'')!==profileId)throw Error(restartHint);
  if(!!state.ordinary!==ordinary)throw Error(restartHint);
  if(state.target!==target&&(concord||supported||state.target!=null))throw Error(restartHint);
  return state;
@@ -691,7 +702,7 @@ $('importClash').onclick=()=>{
  if(publication.client.imported[kind]){$('importStatus').textContent='此地址已经导入，可在 Clash Verge 中更新该订阅，无需重复添加。';return;}
  $('publicationError').textContent='';$('importStatus').textContent='等待打开 Clash Verge；尚未确认导入成功。';
  // v2.5.8 consumes the entire tail after url=, so url MUST be last.
- const link=document.createElement('a');link.href='clash://install-config?name='+encodeURIComponent('Network Monitor 链式')+'&url='+encodeURIComponent(url);link.click();
+ const link=document.createElement('a');link.href='clash://install-config?name='+encodeURIComponent('Network Monitor '+(profileId?profileName:ordinary?'普通':'链式'))+'&url='+encodeURIComponent(url);link.click();
  importDeadline=Date.now()+60000;clearInterval(importTimer);importTimer=setInterval(()=>checkImport().catch(()=>{$('importStatus').textContent='等待确认：本机状态暂时无法读取，请稍后检查导入结果。';if(Date.now()>importDeadline)clearInterval(importTimer);}),2000);
 };
 async function resetToken(button,scope){
@@ -727,7 +738,27 @@ function renderProbe(probe){
  }
 }
 const resultLabels={confirming:'等待再次确认优选名单',published:'已发布',unchanged:'配置未变',failed:'发布失败','rolled-back':'已回滚'};
+function renderProfiles(state){
+ if(!state.profiles)return;
+ const select=$('profileSelect');
+ $('profileChoice').hidden=$('profileActions').hidden=false;
+ $('profileLabel').textContent='发布订阅 · '+state.profiles.length+' 份';
+ $('profileRename').hidden=$('profileDelete').hidden=!profileId;
+ $('profileWarning').hidden=!state.unavailableProfiles;
+ $('profileWarning').textContent=state.unavailableProfiles?'有 '+state.unavailableProfiles+' 份订阅无法读取。请检查加密文件与服务账户。':'';
+ select.replaceChildren();
+ for(const p of state.profiles){
+  const schedule=p.enabled?'每 '+p.intervalMinutes+' 分钟':'手动更新';
+  const status=p.publishedAt?'已发布 · '+schedule:'未发布';
+  select.add(new Option(p.name+' · '+status+(p.hasDraft?' · 有草稿':'')+(p.result==='failed'?' · 更新失败':''),p.id));
+  if(p.id===profileId)profileName=p.name;
+ }
+ select.value=profileId;
+ document.title=profileName+' · 配置导出 · Network Monitor';
+ for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理')+' · '+profileName;
+}
 function renderState(state){
+ renderProfiles(state);
  const a=state.automation;
  $('targetSummary').textContent=(state.lastAt?'已发布 '+time(state.lastAt):'尚未发布')+(a?.enabled?' · 每 '+a.intervalMinutes+' 分钟检查':' · 手动发布');
  if(!supported)return;
@@ -813,11 +844,51 @@ $('refreshState').onclick=async()=>{
 $('ordinaryTab').onclick=()=>switchExport(target,true);
 $('chainTab').onclick=()=>switchExport(target,false);
 $('target').onchange=()=>switchExport($('target').value,ordinary);
-async function switchExport(next,toOrdinary){
- if(next===target&&ordinary===toOrdinary)return;
+$('profileSelect').onchange=()=>switchExport(target,ordinary,$('profileSelect').value);
+function editProfile(action){
+ profileAction=action;
+ $('profileError').textContent='';
+ $('profilePrompt').textContent=action==='rename'?'新名称':'订阅名称';
+ $('profileSave').textContent=action==='rename'?'保存名称':action==='copy'?'创建副本':'创建订阅';
+ $('profileHint').textContent=action==='rename'?'原有订阅链接和发布计划保持不变。':
+  (action==='copy'?'复制当前配置，包括已保存的草稿和本地控制设置。':'从推荐设置开始。')+'新订阅需要单独发布，自动发布默认关闭。';
+ $('profileName').value=action==='rename'?profileName:action==='copy'?profileName.slice(0,55)+' 副本':'';
+ $('profileForm').hidden=false;
+ $('profileName').focus();
+ $('profileName').select();
+}
+for(const [id,action] of [['profileCreate','create'],['profileCopy','copy'],['profileRename','rename']])$(id).onclick=()=>editProfile(action);
+$('profileCancel').onclick=()=>{$('profileForm').hidden=true;$('profileError').textContent='';};
+$('profileForm').onsubmit=event=>{event.preventDefault();return manageProfile(profileAction);};
+$('profileDelete').onclick=()=>{
+ if(profileId&&confirm('删除“'+profileName+'”？这份订阅的所有链接将失效，草稿、发布记录和自动更新计划将一并删除。此操作无法撤销。'))return manageProfile('delete');
+};
+async function manageProfile(action){
+ if(actionPending||previewing||generating)return;
+ if(action!=='rename'&&autoDirty&&!confirm('自动发布计划尚未保存，确定放弃计划修改并离开？'))return;
+ actionPending=true;pollId++;$('main').inert=true;$('profileError').textContent='';
+ try{
+  if(action==='delete'){clearTimeout(timer);await queue.catch(()=>{});}
+  else if(dirty)await save();else await queue;
+  const {id}=await (await api('export-profiles',{action,name:$('profileName').value})).json();
+  if(action==='rename'){
+   renderProfiles(await loadState());
+   $('profileForm').hidden=true;
+  }else{
+   dirty=false;
+   location.assign(exportPage(target,ordinary,id));
+  }
+ }catch(e){$('profileError').textContent=e.message;}
+ finally{actionPending=false;$('main').inert=false;}
+}
+async function switchExport(next,toOrdinary,id=''){
+ if(next===target&&ordinary===toOrdinary&&id===profileId)return;
+ $('profileSelect').value=profileId;
+ $('target').value=target;
+ if(autoDirty&&!confirm('自动发布计划尚未保存，确定放弃计划修改并离开？'))return;
  $('probeSettings').hidden=location.hash!=='#probeSettings';
  if(!$('probeSettings').hidden)$('probeSettings').querySelector('details').open=true;
- if(!initialized){location.assign('/chain-export?target='+next+(toOrdinary?'&kind=ordinary':''));return;}
+ if(!initialized){location.assign(exportPage(next,toOrdinary,id));return;}
  $('main').inert=true;
  try{
   if(dirty)await save();else await queue;
@@ -825,10 +896,10 @@ async function switchExport(next,toOrdinary){
   if(!confirm('当前草稿保存失败。仍要离开并放弃未保存的修改吗？')){$('target').value=target;$('main').inert=false;fail(e);return;}
   dirty=false;
  }
- location.assign('/chain-export?target='+next+(toOrdinary?'&kind=ordinary':''));
+ location.assign(exportPage(next,toOrdinary,id));
 };
 window.addEventListener('pageshow',event=>{
- if(event.persisted){$('target').value=target;$('main').inert=false;}
+ if(event.persisted){$('target').value=target;$('profileSelect').value=profileId;$('main').inert=false;refreshState(true).catch(fail);}
 });
 async function start(){
  $('main').inert=true;$('target').value=target;
@@ -865,8 +936,8 @@ async function start(){
    for(const id of ['ordinaryTab','chainTab'])$(id).disabled=false;
    for(const section of document.querySelectorAll('main > section'))section.hidden=true;
    $('status').textContent='无法载入 '+clientName+' 设置。';
-   const link=E('a',concord?'返回 Clash Verge 配置':'重新加载');
-   link.href='/chain-export';$('status').append(link);
+   const link=E('a',profileParams.length?'返回默认订阅':concord?'返回 Clash Verge 配置':'重新加载');
+   link.href=profileParams.length?exportPage(target,ordinary):'/chain-export';$('status').append(link);
    if(!concord&&e.code==='EXPORT_TARGET_UNAVAILABLE'){
     const other=E('a','打开 FlClash 配置');other.href='/chain-export?target=concord';$('status').append(' · ',other);
    }

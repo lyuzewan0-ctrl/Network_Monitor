@@ -74,8 +74,8 @@ const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOC
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
  constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
-  validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates}={}){
-  Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock});
+  validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates,profileId=''}={}){
+  Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock,profileId});
   // Share the existing encrypted template library without copying its secrets
   // into a second settings file. Drafts, validation and commits stay independent.
   this.ordinary=ordinary;this.publicationKey=ordinary?'ordinary-'+target:target;
@@ -162,7 +162,7 @@ export class ExportManager{
   const {config,notes}=adaptExport(built.config,this.target),current=selection.selected;
   selection.counts.nodeDefinitions=config.proxies.length;
   const changes=differences(last,config,current);
-  const token=configHash({base:last?.configHash,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
+  const token=configHash({profileId:this.profileId,base:last?.configHash,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);

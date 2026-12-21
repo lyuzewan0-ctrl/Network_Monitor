@@ -10,8 +10,25 @@
 </div>
 <p id="status" role="status">正在恢复选择…</p><p id="error" role="alert"></p>
 <section id="paths">
-<div class="export-main">
+<div class="profile-bar">
 <label>导出目标<select id="target" disabled><option value="mihomo">Clash Verge · Mihomo</option><option value="concord">FlClash · Concord</option></select></label>
+<label id="profileChoice" hidden><span id="profileLabel">发布订阅</span><select id="profileSelect"></select></label>
+<div id="profileActions" hidden>
+ <button id="profileCreate" type="button">新建订阅</button>
+ <button id="profileCopy" type="button">复制当前配置</button>
+ <button id="profileRename" type="button" hidden>重命名</button>
+ <button id="profileDelete" type="button" hidden>删除</button>
+</div>
+</div>
+<form id="profileForm" hidden>
+ <label><span id="profilePrompt">订阅名称</span><input id="profileName" placeholder="例如 iPhone · 日本优选" maxlength="60" required autocomplete="off"></label>
+ <button id="profileSave" type="submit" class="primary">创建</button>
+ <button id="profileCancel" type="button">取消</button>
+ <small id="profileHint"></small>
+</form>
+<p id="profileError" role="alert"></p>
+<p id="profileWarning" class="subtle" hidden></p>
+<div class="export-main">
 <label>配置模板<select id="templateId"><option value="">简洁模式</option></select></label>
 <label id="scopeField">节点范围<select id="scope"><option value="pool">当前链式监控池</option><option value="pool-first">监控池优先</option><option value="manual">手动选择</option></select></label>
 <label id="legacyRoute">链式结构<select id="routingMode"><option value="per-back">按后置分组</option><option value="fixed-paths">固定组合</option><option value="free">自由搭配</option></select></label>

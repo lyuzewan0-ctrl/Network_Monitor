@@ -7,6 +7,7 @@ import {Publication,PUBLICATION_PORT,createPublicationServer,funnelConfig} from 
 import {ROOT} from './local.mjs';
 import {SubscriptionManager} from './subscription-manager.mjs';
 import {ExportManager,exportTarget,TARGETS} from './export-manager.mjs';
+import {ExportProfiles} from './export-profiles.mjs';
 import {probeStatus,setProbeKernel} from './probe-choice.mjs';
 import {ReportService} from './report-service.mjs';
 
@@ -28,22 +29,22 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  }
  const manager=await new SubscriptionManager(root,{allowProxyFallback:true,...subscriptions,clock,
   onTemplate:(...args)=>templatesOwner().capture(...args)}).init();
+ const options=(ordinary,target)=>({ordinary,target,clock,library:()=>manager.data,
+  templates:()=>exporters.mihomo?.state.templates??{},
+  evidence:evidence??(window=>reports.get('export',{window,ordinary}))});
  for(const ordinary of [false,true])for(const target of TARGETS){
   const key=ordinary?'ordinary-'+target:target;
   try{
-   exporters[key]=await new ExportManager(root,{ordinary,target,clock,library:()=>manager.data,
-    templates:()=>exporters.mihomo?.state.templates??{},
-    evidence:evidence??(window=>reports.get('export',{window,ordinary}))}).init();
+   exporters[key]=await new ExportManager(root,options(ordinary,target)).init();
    publications[key]=await new Publication(root,exporters[key],{network}).init();
   }catch{
    // Never replace an unreadable vault or serve another target's token.
    console.error(JSON.stringify({event:'EXPORT_TARGET_UNAVAILABLE',target:key}));
   }
  }
- const [first,...others]=Object.values(publications);
- const readonly=first?first.server(...others):createPublicationServer({hosts:[],token:()=>null});
- const [publicFirst,...publicOthers]=Object.values(publications).filter(p=>p.funnel);
- const funnel=publicFirst?publicFirst.funnelServer(...publicOthers):null;
+ const profiles=await new ExportProfiles(root,{publications,exporters,network,options,clock}).init();
+ const readonly=createPublicationServer(publications,network);
+ const funnel=network.funnel?createPublicationServer(publications,network,true):null;
  const server=http.createServer(async(req,res)=>{
   const send=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const download=output=>{
@@ -55,8 +56,10 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    const url=new URL(req.url,'http://127.0.0.1');
    const ordinary=url.pathname.startsWith('/ordinary/');
    const pathname=ordinary?url.pathname.slice('/ordinary'.length):url.pathname;
-   const prefix=pathname.startsWith('/concord/'),route=prefix?pathname.slice('/concord'.length):pathname;
-   if(ordinary&&!/^\/(export(?:-[a-z]+)?|publication-(state|reset))$/.test(route))return send(404,{error:'NOT_FOUND'});
+   const prefix=pathname.startsWith('/concord/'),resource=prefix?pathname.slice('/concord'.length):pathname;
+   const named=resource.match(/^\/profiles\/([0-9a-f]{24})(\/[a-z-]+)$/);
+   const profileId=named?.[1]??'',route=named?.[2]??resource;
+   if((ordinary||named)&&!/^\/(export(?:-[a-z]+)?|publication-(state|reset))$/.test(route))return send(404,{error:'NOT_FOUND'});
    let input={};
    if(req.method==='POST'){
     req.setEncoding('utf8');let body='';
@@ -68,10 +71,12 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    const target=exportTarget(prefix?'concord':query??input.target);
    if(query!==undefined&&query!==target||input.target!==undefined&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
    const key=ordinary?'ordinary-'+target:target;
-   const exporter=exporters[key],publication=publications[key];
+   const exporter=exporters[profileId||key],publication=publications[profileId||key];
+   if(profileId&&publication?.key!==key)return send(404,{error:'EXPORT_PROFILE_MISSING'});
    if(!publication&&!['/status','/settings','/refresh','/probe-kernel'].includes(route))
     return send(503,{error:'EXPORT_TARGET_UNAVAILABLE'});
    const state=async()=>send(200,{...exporter.status(),probe:await probeStatus(root),
+    profileId,profiles:profiles.list(key),unavailableProfiles:profiles.unavailable,
     sourceIssues:manager.report().sources.filter(s=>(!ordinary||s.kind==='front')&&s.enabled&&(s.error||s.pendingURL))
      .map(({name,error,lastSuccessAt,pendingURL})=>({name,error:pendingURL?'等待新地址验证':error,lastSuccessAt}))});
    if(req.method==='GET'){
@@ -83,6 +88,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    if(req.method==='POST'){
     if(route==='/settings'){const result=await manager.configure(input);await manager.writeExport();return send(200,result);}
     if(route==='/refresh')return send(202,await manager.request(input.id));
+    if(route==='/export-profiles')return send(200,await profiles.manage(key,profileId,input));
     if(route==='/publication-reset')return send(200,await publication.reset(input.scope));
     if(route==='/probe-kernel')return send(200,await setProbeKernel(root,input.kernel));
     if(route==='/export-draft')return send(200,await exporter.draft(input));
@@ -111,16 +117,22 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  function tick(){
   if(!active)active=(async()=>{
    await manager.tick();
-   await Promise.allSettled(Object.keys(publications).map(target=>exporters[target].tick()));
+   // Keep the original ceiling of four concurrent kernel validations.
+   const keys=Object.keys(publications);
+   for(let i=0;i<keys.length;i+=4)await Promise.allSettled(keys.slice(i,i+4).map(key=>exporters[key]?.tick()));
   })().finally(()=>{active=null;});
   return active;
  }
  async function close(){
   await Promise.all([server,readonly,funnel].filter(Boolean).map(s=>new Promise(resolve=>s.close(resolve))));
-  await Promise.allSettled([active,...manager.locks.values()]);
+  await Promise.allSettled([active,profiles.queue,...manager.locks.values()]);
   await manager.close();await reports.close();
  }
- return {manager,exporters,publications,readonly,funnel,funnelPort:network.funnel?.localPort,server,tick,close};
+ function disableFunnel(){
+  delete network.funnel;
+  for(const publication of Object.values(publications))publication.funnel=null;
+ }
+ return {manager,exporters,publications,readonly,funnel,funnelPort:network.funnel?.localPort,disableFunnel,server,tick,close};
 }
 async function main(){
  const service=await createSubscriptionService();
@@ -129,7 +141,7 @@ async function main(){
  if(service.funnel){
   try{await listen(service.funnel,service.funnelPort);}
   catch{
-   for(const publication of Object.values(service.publications))publication.funnel=null;
+   service.disableFunnel();
    console.error('PUBLICATION_FUNNEL_LISTEN_FAILED');
   }
  }

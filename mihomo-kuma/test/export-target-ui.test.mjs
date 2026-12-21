@@ -11,7 +11,7 @@ const html=await read('export.html'),script=await read('export.js');
 
 // Exercise the page's event handlers and real manager without a browser profile,
 // OS clipboard, listener, disk vault or a connection to a running service.
-async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false,recent=false,funnel=false}={}){
+async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false,recent=false,funnel=false,profile=''}={}){
  const ids=new Map(),calls=[],listeners={},links=[],labels=[];
  class Element{
   constructor(){this.options=[];this.children=[];this.value='';this.textContent='';this.disabled=false;}
@@ -25,6 +25,8 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
   querySelector(){return {};}
   closest(){return this.label??{};}
   click(){}
+  focus(){}
+  select(){}
   reportValidity(){return true;}
  }
  for(const [tag,id] of html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)){
@@ -55,8 +57,14 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
   else evidence.chain.batch.targets[0].awaitingRotation=true;
  }
  if(missingPins)await manager.draft({settings:{...manager.current(),pinFronts:['f1','missing-front'],pinBacks:['missing-back']}});
+ const namedId='1234567890abcdef12345678';
+ let profileName='手机';
  const state=()=>{
   const s=manager.status();
+  if(!legacy){
+   s.profileId=profile;
+   s.profiles=[{id:'',name:'默认订阅'},{id:namedId,name:profileName}];
+  }
   if(legacy){delete s.target;delete s.automation;delete s.settings.policy;delete s.settings.target;}
   else s.probe={kernel:'mihomo',defaultKernel:'mihomo',override:null};
   return s;
@@ -70,6 +78,9 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
    case 'export-state':result=state();break;
    case 'publication-state':result={target,ordinary,ready:!!manager.publishedLast,links:{local:target,funnel:funnel?'public-fixture':null}};break;
    case 'publication-reset':result={};break;
+   case 'export-profiles':
+    if(body.action==='rename')profileName=body.name;
+    result={id:body.action==='delete'?'':namedId};break;
    case 'export-preview':result=(await manager.prepare()).public;break;
    case 'export-draft':result=await manager.draft(body);break;
    case 'export':await manager.generate(body.token);break;
@@ -84,11 +95,39 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
  const context={document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
   ordinaryEditor,URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
   setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
-  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':''),assign:url=>links.push(url)},
+  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':'')+(profile?'&profile='+profile:''),assign:url=>links.push(url)},
   navigator:{clipboard:{writeText:async text=>links.push(text)}},fetch};
  await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $=')).replace("const {ordinaryEditor}=await import('./ordinary-editor.mjs');",'')+'})()',context);
  return {$,calls,listeners,links,manager};
 }
+
+test('subscription picker keeps ordinary profile API calls scoped and leaves default subscriptions protected',async()=>{
+ const id='1234567890abcdef12345678',event={preventDefault(){}};
+ const home=await openPage('concord',{ordinary:true});
+ assert.equal(home.$('profileDelete').hidden,true);
+ home.$('profileCopy').onclick();
+ home.$('profileName').value='手机';
+ await home.$('profileForm').onsubmit(event);
+ assert.equal(home.calls.at(-1).body.action,'copy');
+ assert.equal(home.links.at(-1),'/chain-export?target=concord&kind=ordinary&profile='+id);
+ const {$,calls,links}=await openPage('concord',{ordinary:true,profile:id});
+ const path='/api/subscriptions/ordinary/concord/profiles/'+id+'/';
+ assert.equal($('profileSelect').value,id);
+ assert.equal($('publishedDownload').href,path+'export-download');
+ assert.equal($('profileDelete').hidden,false);
+ $('profileRename').onclick();
+ $('profileName').value='移动设备';
+ await $('profileForm').onsubmit(event);
+ assert.match($('profileSelect').options[1].text,/移动设备/);
+ await $('preview').onclick();
+ await $('resetToken').onclick();
+ await $('profileDelete').onclick();
+ assert.equal(links.at(-1),'/chain-export?target=concord&kind=ordinary');
+ assert.ok(calls.every(c=>c.url.startsWith(path)));
+ const missing=await openPage('mihomo',{profile:'invalid'});
+ assert.equal(missing.calls.length,0);
+ assert.match(missing.$('error').textContent,/找不到/);
+});
 
 test('public copy and rotation are only offered for a configured Funnel',async()=>{
  const disabled=await openPage('mihomo');

@@ -8,7 +8,7 @@ const names = new Set(['sources', 'chain-sources', 'subscriptions', 'export-sett
   'export-ordinary-mihomo','export-ordinary-concord','publication-ordinary-mihomo-token','publication-ordinary-concord-token',
   'export-concord', 'publication-token', 'publication-concord-token','webshare-api']);
 export function vaultName(name) {
-  if (!names.has(name)) throw Error('VAULT_NAME_INVALID');
+  if (!names.has(name) && !(typeof name==='string' && /^export-profile-[0-9a-f]{24}$/.test(name))) throw Error('VAULT_NAME_INVALID');
   return name + '.dpapi';
 }
 

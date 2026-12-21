@@ -11,7 +11,7 @@ export const freshToken=()=>randomBytes(32).toString('base64url');
 const loopback=ip=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(ip);
 const routes=new Map([['mihomo','/chain.yaml'],['concord','/concord.yaml'],
  ['ordinary-mihomo','/ordinary-mihomo.yaml'],['ordinary-concord','/ordinary-concord.yaml']]);
-const route=target=>routes.get(target);
+const route=(target,id='')=>(id?'/profiles/'+id:'')+routes.get(target);
 const fingerprint=raw=>createHash('sha256').update(raw).digest('hex');
 const valid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 export function funnelConfig(network){
@@ -22,27 +22,32 @@ export function funnelConfig(network){
    ||network.baseUrl===baseUrl||network.hosts?.includes(new URL(baseUrl).host))throw Error('PUBLICATION_FUNNEL_INVALID');
  return {baseUrl,localPort,host:new URL(baseUrl).host};
 }
-export function authorized(req,token,hosts,target='mihomo'){
+export function authorized(req,token,hosts,target='mihomo',id=''){
  if(!routes.has(target)||!loopback(req.socket.remoteAddress)||!hosts.includes(req.headers.host)||req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return false;
- const prefix=route(target)+'?token=';
+ const prefix=route(target,id)+'?token=';
  if(!valid(token)||!req.url?.startsWith(prefix))return false;
  const supplied=req.url.slice(prefix.length);
  return valid(supplied)&&timingSafeEqual(Buffer.from(supplied),Buffer.from(token));
 }
-export function createPublicationServer({snapshot,token,hosts,onDownload=()=>{},intervalHours=()=>24}){
+export function createPublicationServer(publications,network={},publicAccess=false){
+ const hosts=publicAccess?[funnelConfig(network).host]:['127.0.0.1:'+PUBLICATION_PORT,...(network.hosts??[])];
  // No control routes, filesystem routing, proxying, request or credential logs.
  const server=http.createServer((req,res)=>{
   const send=(code,body,extra={})=>{res.writeHead(code,{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra});res.end(req.method==='HEAD'?undefined:body);};
-  const target=[...routes].find(([,path])=>req.url?.startsWith(path+'?'))?.[0];
-  if(!target)return send(404,'NOT_FOUND');
-  if(!authorized(req,token(target),hosts,target))return send(404,'NOT_FOUND');
+  const id=req.url?.match(/^\/profiles\/([0-9a-f]{24})\//)?.[1]??'';
+  const target=[...routes.keys()].find(key=>req.url?.startsWith(route(key,id)+'?'));
+  const p=target&&publications[id||target];
+  if(!p||p.key!==target||publicAccess&&!p.funnel)return send(404,'NOT_FOUND');
+  const token=publicAccess?p.state.funnelToken:p.state.token;
+  if(!authorized(req,token,hosts,target,id))return send(404,'NOT_FOUND');
   if(!['GET','HEAD'].includes(req.method))return send(405,'READ_ONLY',{Allow:'GET, HEAD'});
-  const last=snapshot(target);if(!last?.output)return send(503,'NO_PUBLISHED_CONFIGURATION',{'Retry-After':'60'});
+  const last=p.exporter.publishedLast;if(!last?.output)return send(503,'NO_PUBLISHED_CONFIGURATION',{'Retry-After':'60'});
   const raw=Buffer.from(last.output),etag='"'+fingerprint(raw)+'"';
-  const headers={ETag:etag,'profile-update-interval':String(intervalHours(target))};
+  const auto=p.exporter.automation?.();
+  const headers={ETag:etag,'profile-update-interval':String(auto?.enabled?Math.max(1,Math.ceil(auto.intervalMinutes/60)):24)};
   if(req.headers['if-none-match']?.split(',').some(v=>v.trim()===etag))return send(304,undefined,headers);
-  res.once('finish',()=>{if(req.method==='GET')onDownload(target);});
-  const file='network-monitor-'+route(target).slice(1);
+  res.once('finish',()=>{if(req.method==='GET'){p.downloads++;p.lastDownloadAt=Date.now();}});
+  const file='network-monitor-'+(id?id+'-':'')+route(target).slice(1);
   send(200,raw,{...headers,'Content-Type':'application/yaml; charset=utf-8','Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
  });
  server.requestTimeout=15000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
@@ -85,9 +90,10 @@ export class Publication{
   this.queue=task.catch(()=>{});return task;
  }
  links(){
-  const suffix=route(this.key)+'?token='+this.state.token;
+  const prefix=route(this.key,this.exporter.profileId)+'?token=';
+  const suffix=prefix+this.state.token;
   const links={local:'http://127.0.0.1:'+PUBLICATION_PORT+suffix,tailscale:this.network.baseUrl?this.network.baseUrl+suffix:null};
-  if(this.funnel)links.funnel=this.funnel.baseUrl+route(this.key)+'?token='+this.state.funnelToken;
+  if(this.funnel)links.funnel=this.funnel.baseUrl+prefix+this.state.funnelToken;
   return links;
  }
  async status(){
@@ -112,16 +118,7 @@ export class Publication{
   return this.readonlyServer(true,others);
  }
  readonlyServer(publicAccess,others){
-  const all=new Map([this,...others].filter(item=>!publicAccess||item.funnel).map(item=>[item.key,item]));
-  return createPublicationServer({
-   hosts:publicAccess?[this.funnel.host]:['127.0.0.1:'+PUBLICATION_PORT,...(this.network.hosts??[])],
-   snapshot:target=>all.get(target)?.exporter.publishedLast,
-   token:target=>publicAccess?all.get(target)?.state.funnelToken:all.get(target)?.state.token,
-   intervalHours:target=>{
-    const auto=all.get(target).exporter.automation?.();
-    return auto?.enabled?Math.max(1,Math.ceil(auto.intervalMinutes/60)):24;
-   },
-   onDownload:target=>{const p=all.get(target);p.downloads++;p.lastDownloadAt=Date.now();}
-  });
+  const all=Object.fromEntries([this,...others].map(item=>[item.exporter.profileId||item.key,item]));
+  return createPublicationServer(all,this.network,publicAccess);
  }
 }

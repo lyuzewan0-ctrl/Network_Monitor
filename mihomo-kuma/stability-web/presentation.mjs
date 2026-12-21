@@ -63,10 +63,11 @@ export function chainMemberPlan(preview,axis,key){
 }
 
 const regionNames=new Intl.DisplayNames(['zh-CN'],{type:'region'});
+const regionName=code=>({HK:'香港',MO:'澳门',TW:'台湾'})[code]??regionNames.of(code);
 export function regionLabel(code){
  if(!code)return '—';if(code==='OTHER')return '未识别（OTHER）';
  if(!/^[A-Z]{2}$/.test(code))return '—';
- const name=({HK:'香港',MO:'澳门',TW:'台湾'})[code]??regionNames.of(code);return `${name}（${code}）`;
+ return `${regionName(code)}（${code}）`;
 }
 export function placeLabel(place){
  const names=[...new Set([place.subdivision,place.city].filter(Boolean))];
@@ -89,6 +90,27 @@ export function backRegionPathState(exit){
  if(exit.regionStatus==='expired')return '已过期（地区）';
  if(['verified','cached'].includes(exit.regionStatus)&&/^[A-Z]{2}$/.test(exit.region??''))return '有效';
  return '待核验';
+}
+// Summarize the whole current group, even when filters hide some paths.
+// A current IP can disagree before the region lookup has completed.
+export function treeExitSummary(exits,display){
+ const current=exits.filter(e=>e?.current&&!e.manualExcluded);
+ const ips=new Set(current.map(e=>e.ip).filter(Boolean));
+ const valid=current.filter(e=>backRegionPathState(e)==='有效');
+ const regions=[...new Set(valid.map(e=>e.region))].sort();
+ const multiple=regions.length>1;
+ let label=multiple?'多地区 · '+regions.map(regionName).join(' / '):'待核验';
+ if(regions.length===1){
+  const parts=[regionName(regions[0])];
+  for(const key of ['subdivision','city']){
+   if(!display.has(key))continue;
+   const places=new Set(valid.map(e=>e[key]).filter(Boolean));
+   if(places.size===1)parts.push(...places);
+  }
+  label=[...new Set(parts)].join(' · ');
+ }
+ if(!multiple&&ips.size>1)label+=' · 多出口 IP';
+ return {label,warning:multiple||ips.size>1,verified:current.length};
 }
 export function backRegionSummary(paths){
  const valid=paths.filter(p=>backRegionPathState(p.exit)==='有效');
@@ -129,6 +151,7 @@ export function defaultColumns(view,scope,mode='weighted'){
   return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank','exitRegion'];
  }
  if(view==='chain')return ({
+  tree:['city','ipRisk'],
   fronts:['name','adjustedRisk','rank','plan','p95','medianSpeed','verifiedPaths','samples'],
   backs:['name','adjustedRisk','rank','plan','exitRegion','p95','medianSpeed','verifiedPaths','samples'],
   combinations:['name','currentState','riskScore','failureRate','p95','speed','speedCV','rank','exitRegion','exitStatus','samples'],

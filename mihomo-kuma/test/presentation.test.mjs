@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {quotaRows,protectionRows,exchangeRows,textValue,preparationText,preparationProgress,chainExchangeRows,chainMemberPlan,ordinaryRegion,ordinaryExitIP,finalRegion,finalRegionStatus,backRegionSummary,backRegionPathState} from '../stability-web/presentation.mjs';
 import {readFileSync} from 'node:fs';
-import {tableColumns,medianSpeed} from '../stability-web/presentation.mjs';
+import {tableColumns,medianSpeed,treeExitSummary} from '../stability-web/presentation.mjs';
 
 test('speed defaults, opt-in IP columns and equal-path medians',()=>{
  const keys=['name','ip','exitIP','speed','speedCV','medianSpeed','peak'];
@@ -17,6 +17,31 @@ test('speed defaults, opt-in IP columns and equal-path medians',()=>{
  assert.equal(median([null,undefined]),null);
  assert.equal(median([10,100,null,4]),10);
  assert.equal(median([10,100,undefined,4,20]),15);
+});
+
+test('tree geography keeps partial coverage quiet and warns only for current conflicting exits',()=>{
+ const us={current:true,ip:'192.0.2.1',regionStatus:'verified',region:'US',subdivision:'华盛顿州',city:'西雅图'};
+ const other={...us,regionStatus:'cached',ip:'192.0.2.2',region:'JP',city:'东京'};
+ const summarize=(...paths)=>treeExitSummary(paths,new Set(['city']));
+ assert.deepEqual(summarize(null,{...us,current:false},{...us,manualExcluded:true}),{label:'待核验',verified:0,warning:false});
+ assert.deepEqual(summarize(us,{...us,regionStatus:'cached'},null,{...other,current:false},{...other,manualExcluded:true}),
+  {label:'美国 · 西雅图',verified:2,warning:false});
+ assert.deepEqual(summarize(us,{...us,ip:'192.0.2.2'}),{label:'美国 · 西雅图 · 多出口 IP',verified:2,warning:true});
+ assert.equal(summarize(us,{...other,regionStatus:'expired'}).label,'美国 · 西雅图 · 多出口 IP');
+ assert.equal(summarize({...other,regionStatus:'pending'}).label,'待核验');
+ assert.deepEqual(summarize(us,other),{label:'多地区 · 日本 / 美国',verified:2,warning:true});
+ assert.equal(summarize(us,{...us,city:'塔科马',ip:other.ip}).label,'美国 · 多出口 IP');
+});
+test('tree display choices never expose IPs, and remain separate from flat table settings',()=>{
+ const keys=['city','subdivision','ipRisk'];
+ const choices=tableColumns(keys,'chain','tree');
+ assert.deepEqual(choices,['city','ipRisk']);
+ const custom=tableColumns(keys,'chain','tree','weighted',{city:false,subdivision:true,ipRisk:false});
+ assert.deepEqual(custom,['subdivision']);
+ const exit={current:true,regionStatus:'verified',region:'US',city:'西雅图',subdivision:'华盛顿州',ip:'192.0.2.1'};
+ assert.equal(treeExitSummary([exit],new Set(custom)).label,'美国 · 华盛顿州');
+ assert.equal(treeExitSummary([exit],new Set()).label,'美国');
+ assert.equal(treeExitSummary([{...exit,subdivision:exit.city}],new Set(keys)).label,'美国 · 西雅图');
 });
 
 test('monitor tables keep technical columns optional, including for existing profiles',()=>{

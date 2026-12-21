@@ -1,4 +1,4 @@
-import {finalRegion} from './presentation.mjs';
+import {treeExitSummary,exitReputation} from './presentation.mjs';
 import {startingPlan,assigned,donors,retain,movable,groupFloor,omitted} from './tree-plan.mjs';
 
 const $=id=>document.getElementById(id);
@@ -36,7 +36,7 @@ const keyLabel=(map,key)=>map.get(key)??'已失效 · '+key.slice(-6);
 const backName=(names,g)=>keyLabel(names,g.key);
 const labelFor=(map,k)=>keyLabel(map,k);
 
-export function renderTree({state,report:r,advanced,names,details,write,json,rebuild,exitFor,filtering}){
+export function renderTree({state,display,report:r,advanced,names,details,write,json,rebuild,exitFor,filtering}){
  const root=$('tree-board'),base=startingPlan(r),plan=draft??base;
  const {groups,budget}=plan,remaining=budget-assigned(groups);
  const dirty=!!draft,stale=dirty&&plan.basis!==base.basis;
@@ -45,8 +45,7 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
  const ranks=new Map(r.ranking.targets.map(n=>[n.key,n]));
  const visible=new Map(state.filtered.map(n=>[n.key,n]));
  const speed=state.columns.find(c=>c.key==='speed');
- const reputation=state.columns.some(c=>c.key==='ipRisk');
- if(!reputation&&sortBy==='ipRisk')sortBy='riskScore';
+ const variation=state.columns.find(c=>c.key==='speedCV');
  const fronts=new Map(r.tree.fronts.map(n=>[n.key,n.name]));
  for(const t of real)if(!fronts.has(t.frontKey))fronts.set(t.frontKey,t.name.split(' → ')[0]);
  const kept=new Set(groups.flatMap(g=>retain(real.filter(t=>t.backKey===g.key),g,plan.omit,scores).map(t=>t.key)));
@@ -214,7 +213,8 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
   changes.append(el('span',summary),undo,confirm);fragment.append(changes);
  }
  const help=$('tree-help');
- help.replaceChildren(el('strong','后置与前置'),el('p','点后置名称展开前置组合。固定后置后，组内前置仍可轮换。固定组合会同时保留所在后置。'));
+ help.replaceChildren(el('strong','后置与前置'),el('p','点后置名称展开前置组合，点前置名称查看出口 IP 和核验详情。固定后置后，组内前置仍可轮换。固定组合会同时保留所在后置。'),
+  el('p','地区汇总全组有效核验。不同组合的出口不一致时会提示多地区或多出口 IP。速度波动越小越稳定，成功测速不足两次时显示“—”。'));
  if(exploration)help.append(el('strong','持续失败'),
   el('p','单条组合连续失败 30 轮，同组对照正常时可提前更换前置。整组失效满 6 小时且其他组正常时可提前换组。固定组合与固定或跟随的后置受保护，多组同时异常时暂停淘汰。'),
   el('strong','后置评分'),
@@ -285,15 +285,22 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
   const shown=paths.map(t=>visible.get(t.key)).filter(Boolean);
   if(filtering&&!shown.length)continue;
   const online=paths.filter(t=>ranks.get(t.key)?.currentState==='success').length;
-  const verified=paths.filter(t=>exitFor(t)?.current&&!exitFor(t)?.manualExcluded).length;
+  const exits=paths.map(exitFor);
+  const {label:region,verified,warning}=treeExitSummary(exits,display);
   const group=el('section',null,'tree-group'),row=el('div',null,'tree-main'+(open?' is-open':''));
   const title=button((open?'▾  ':'▸  ')+name,()=>toggle(g),'tree-name');
   title.setAttribute('aria-expanded',open);title.title=name;
   const titleBox=el('div',null,'tree-title');titleBox.append(title);
-  if(reputation&&paths.length){
-   const scores=new Set(state.rows.filter(t=>t.backKey===k).map(t=>t.ipRisk).filter(Number.isFinite));
-   const label=scores.size>1?Math.min(...scores)+'–'+Math.max(...scores):[...scores][0]??'—';
-   titleBox.append(el('small','IP 风控分 '+label+' · 已评分 '+state.rows.filter(t=>t.backKey===k&&t.ipRisk!=null).length+'/'+paths.length));
+  const location=el('span',(warning?'⚠ ':'')+region,'tree-region'+(warning?' tree-wait':''));
+  location.setAttribute('aria-label','出口地区 '+region);
+  titleBox.append(location);
+  if(display.has('ipRisk')&&paths.length){
+   const scores=paths.map((t,i)=>exitReputation({exit:exits[i],configVersion:t.configVersion,
+    exclusionActive:ranks.get(t.key)?.exclusionActive},state.reputation)?.score).filter(Number.isFinite);
+   const min=Math.min(...scores),max=Math.max(...scores);
+   const risk=el('small','IP 风控分 '+(!scores.length?'—':min===max?min:min+'–'+max));
+   risk.title='已评分组合 '+scores.length+' / '+paths.length;
+   titleBox.append(risk);
   }
   if(!names.has(k))titleBox.append(el('small','来源已失效','tree-out'));
   else if(!g.count)titleBox.append(el('small','预计移出','tree-out'));
@@ -342,14 +349,15 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
   if(!open)continue;
   const wrap=el('div',null,'tree-paths'),table=el('table'),thead=el('thead'),tr=el('tr'),body=el('tbody');
   table.setAttribute('aria-label',name+' 的前置组合');
-  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],...(reputation?[['ipRisk','IP 风控分']]:[]),['failureRate','失败率'],['p95','P95 毫秒'],['speed','均速 Mbps'],['','出口 IP'],['','出口地区'],['','组合操作']]){
+  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],['failureRate','失败率'],['p95','P95 毫秒'],['speed','均速 Mbps'],['speedCV','速度波动'],['','组合操作']]){
    const th=el('th');
+   if(key===sortBy)th.setAttribute('aria-sort',dir===1?'ascending':'descending');
    if(!key)th.textContent=text;
    else th.append(button(text+(sortBy===key?(dir===1?' ↑':' ↓'):''),()=>{dir=sortBy===key?-dir:key==='speed'?-1:1;sortBy=key;rebuild();},'tree-link'));
    tr.append(th);
   }
   thead.append(tr);table.append(thead,body);wrap.append(table);group.append(wrap);
-  const value=t=>sortBy==='speed'?speed?.value(t):t[sortBy];
+  const value=t=>sortBy==='speed'?speed?.value(t):sortBy==='speedCV'?variation?.value(t):t[sortBy];
   shown.sort((a,b)=>value(a)==null?(value(b)==null?0:1):value(b)==null?-1:dir*(value(a)-value(b)));
   for(const t of shown){
    const path=el('tr'),front=labelFor(fronts,t.frontKey),fixed=g.locked.includes(t.frontKey);
@@ -368,9 +376,8 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
    exclude.disabled=!editable||fixed||!g.count;
    actions.append(lock,exclude,button('加入导出',()=>exportPair(t),'tree-link'));
    path.append(td,el('td',stateText,outgoing||failed?'tree-out':stateText==='正式榜'?'tree-good':'tree-wait'),
-     el('td',fmt(t.riskScore,2)),...(reputation?[el('td',t.ipRisk??'—')]:[]),el('td',t.failureRate==null?'—':fmt(t.failureRate*100)+'%'),el('td',fmt(t.p95,0)),
-     el('td',fmt(speed?.value(t))),el('td',t.exit?.current&&!t.exit.manualExcluded?t.exit.ip:'待核验'),
-     el('td',t.exit?.manualExcluded?'—':finalRegion(t.exit)),actions);
+     el('td',fmt(t.riskScore,2)),el('td',t.failureRate==null?'—':fmt(t.failureRate*100)+'%'),el('td',fmt(t.p95,0)),
+     el('td',fmt(speed?.value(t))),el('td',variation?.format(variation.value(t))??'—'),actions);
    body.append(path);
   }
   const pending=g.locked.filter(key=>!paths.some(t=>t.frontKey===key));
@@ -379,7 +386,7 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
   if(candidate&&!pending.includes(candidate))pending.unshift(candidate);
   if(!filtering)for(let i=0;i<Math.max(vacancy,pending.length);i++){
    const key=pending[i],path=el('tr',null,'tree-gap'),info=el('td',key===candidate&&key?'预计轮入 · 待复核':key?'指定前置 · 等待资格及复核':'等待合格前置');
-   info.colSpan=reputation?8:7;
+   info.colSpan=tr.childElementCount-2;
    const control=el('td');
    if(key&&g.locked.includes(key))control.append(button('解除指定',()=>editGroup(g,n=>{n.locked=n.locked.filter(f=>f!==key); }),'tree-link'));
    else if(!key)control.append(button('指定前置',()=>chooseFront(g),'tree-link'));

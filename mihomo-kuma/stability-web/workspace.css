@@ -223,7 +223,9 @@ aside h3 { margin: 20px 0 8px; }
 .tree-main { display:grid; grid-template-columns:minmax(185px,1fr) 110px 68px 68px 138px 96px 56px; padding:var(--cell-space) 14px; align-items:center; gap:10px; text-align:center; border-top:1px solid var(--border); }
 .tree-label { font-size:12px; color:var(--muted); background:#f8f9fb; }
 .tree-label span:first-child { text-align:left; padding-left:8px; }
-.tree-title { min-width:0; text-align:left; }
+.tree-title { min-width:0; text-align:left; gap:4px 8px; }
+.tree-region { padding:2px 7px; border-radius:5px; font-size:12px; line-height:1.5; background:#eff3f7; color:#43566c; overflow-wrap:anywhere; }
+.tree-region.tree-wait { background:#fff2d8; color:#825000; }
 .tree-link,.tree-name { background:transparent; color:var(--accent); border:0; min-height:28px; padding:4px 7px; }
 .tree-name { text-align:left; font-weight:600; overflow-wrap:anywhere; white-space:normal; }
 .tree-name:hover,.tree-link:hover { text-decoration:underline; }
@@ -233,7 +235,7 @@ aside h3 { margin: 20px 0 8px; }
 .tree-step strong { min-width:28px; }
 .tree-step button { width:33px; padding:0; font-size:17px; }
 .tree-paths { overflow-x:auto; }
-.tree-paths table { min-width:900px; }
+.tree-paths table { min-width:850px; }
 .tree-paths th,.tree-paths td { text-align:right; padding:5px 10px; min-width:72px; height:36px; }
 .tree-paths th { position:static; background:#f8fafc; }
 .tree-paths :is(td,th):first-child { padding-left:38px; width:27%; text-align:left; position:relative; white-space:normal; overflow-wrap:anywhere; }
@@ -300,7 +302,7 @@ aside .more-info > summary:hover { color:var(--accent-hover); }
 .connectivity aside label { margin-top:16px; }
 #tree-board.view-only .tree-main > :is(.tree-step,.tree-pin,.tree-link),
 #tree-board.view-only .tree-paths tr > :last-child { display:none; }
-#tree-board.view-only .tree-paths table { min-width:700px; }
+#tree-board.view-only .tree-paths table { min-width:650px; }
 #tree-board.view-only .tree-paths td:nth-last-child(2) { padding-right:16px; }
 @media(min-width:861px){
  #tree-board.view-only .tree-main { grid-template-columns:minmax(200px,1fr) 130px 110px 110px 150px; }

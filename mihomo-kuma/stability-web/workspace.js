@@ -22,8 +22,8 @@ function saveColumns(key,changes){
  state.sort=null;
  render();
 }
-function chooseColumns(view,scope){
- const key=view+'-'+scope,cols=state.columns,choices=columnChoices[key]??{};
+function chooseColumns(view,scope,cols=state.columns){
+ const key=view+'-'+scope,choices=columnChoices[key]??{};
  const visible=tableColumns(cols.map(c=>c.key),view,scope,$('score').value,choices,previousColumns[key]);
  const opts=$('column-options');
  // Keep keyboard focus and scroll position while the dashboard refreshes.
@@ -257,13 +257,16 @@ function render(){
  $('help-title').textContent=labels[state.view]+' · '+($('scope').selectedOptions?.[0]?.textContent??'当前视图');
  $('tree-help').hidden=!useTree;
  manageTree=null;
- $('tree-board').hidden=!useTree;$('table-wrap').hidden=useTree;$('columns').hidden=useTree;
+ $('tree-board').hidden=!useTree;$('table-wrap').hidden=useTree;$('columns').hidden=false;
  if(useTree){
   $('clear-selection').hidden=true;
   qualityControls('chain','tree');filterSummary();
   const filtering=terms.length>0||$('chain-rank').value!=='all'||state.filtered.length!==state.rows.length;
   $('selection').textContent=filtering?'筛选后 '+state.filtered.length+' 条组合 · 组内统计含全部路径':'共 '+state.filtered.length+' 条组合';
-  manageTree=treeUI.renderTree({state,report:state.chain,advanced:()=>preferencePanel(),names:backLabels(state.chain),details,write,json,
+  const options=[c('subdivision','后置地区 · 州 / 省'),c('city','后置地区 · 城市')];
+  if(state.reputation?.enabled)options.push(c('ipRisk','后置 IP 风控分'));
+  const display=new Set(chooseColumns('chain','tree',options).map(col=>col.key));
+  manageTree=treeUI.renderTree({state,display,report:state.chain,advanced:()=>preferencePanel(),names:backLabels(state.chain),details,write,json,
     rebuild:()=>{if(state.view==='chain'&&state.chain?.batch)build();},exitFor,filtering});
   return;
  }

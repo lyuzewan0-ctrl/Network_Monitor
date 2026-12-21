@@ -132,6 +132,7 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
    for(const [p,other,label] of [[plan,base,'排除'],[base,plan,'恢复候选']])for(const [b,f] of p.omit)
     if(!omitted(other.omit,b,f))changes.append(el('li',label+' · '+labelFor(fronts,f)+' → '+labelFor(names,b)));
    if(base.client!==plan.client)changes.append(el('li','跟随选择 · '+({verge:'Clash Verge',flclash:'FlClash',manual:'关闭'})[plan.client]));
+   if(base.followGroup!==plan.followGroup)changes.append(el('li','跟随策略组 · '+(plan.followGroup||'自动识别')));
    d.append(el('p','总预算 '+base.budget+' → '+budget+' 条，保留 '+kept.size+' 条，待补 '+vacancies+' 条。'),changes);
    if(removed.length){
     const list=el('ul');for(const t of removed)list.append(el('li',t.name));
@@ -227,7 +228,7 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
    const spare=[...names].filter(([key])=>!byKey.has(key));
    const add=select('添加后置',[['','选择后置'],...spare],'',key=>{if(key){close();changeLimit({key},true);}});
    const client=select('跟随客户端',[['manual','不跟随'],['verge','Clash Verge'],['flclash','FlClash']],plan.client,v=>{
-    close();update(p=>{p.client=v;});
+    close();update(p=>{p.client=v;p.followGroup='';});
    });
    add.disabled=!editable||!spare.length;client.disabled=!editable;
    const budgetBtn=button('调整预算',go(adjustBudget));budgetBtn.disabled=!editable;
@@ -238,7 +239,17 @@ export function renderTree({state,report:r,advanced,names,details,write,json,reb
    const msg=el('p',exploration?'独立探索 · 后置每 '+(r.settings.backRotationDays??7)+' 天最多轮换 1 个，保护期 '+(r.settings.backProtectionDays??7)+' 个有效日。':
      r.settings.preferences?.enabled?'按权重分配':'均衡探索');
    if(plan.client!=='manual'){
-    msg.textContent+=' · '+({offline:'客户端离线',active:'正在跟随',observing:'等待稳定 15 分钟',unmatched:'未匹配出口组'}[r.focus?.status]??'等待客户端选择');
+    const live=plan.client===r.focus?.client?r.focus:null;
+    const current=plan.followGroup===base.followGroup?live:null;
+    const options=[...new Set([plan.followGroup,...(live?.options??[])])].filter(Boolean);
+    const auto=!plan.followGroup&&current?.group?'自动识别（'+current.group+'）':'自动识别';
+    const picker=select('跟随策略组',[['',auto],...options.map(n=>[n,n])],plan.followGroup,v=>{
+     close();update(p=>{p.followGroup=v;});
+    });
+    picker.disabled=!editable||!options.length;
+    field('跟随策略组',picker);
+    msg.textContent+=' · '+({offline:'客户端离线',active:'正在跟随',observing:'等待稳定 15 分钟',unmatched:'无法确定唯一出口，请检查当前选择或手动指定策略组'}[current?.status]??'应用后将在下一轮读取可选策略组');
+    if(current?.current)msg.textContent+=' · 当前出口 '+labelFor(names,current.current);
     if(!groups.some(movable))msg.textContent+=' · 没有可调剂的后置';
    }
    form.append(msg);

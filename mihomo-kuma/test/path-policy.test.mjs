@@ -55,8 +55,11 @@ test('each back gets its own scored list of full dialer paths with a stable mast
   data.sources.b.nodes[1].config.port=19111;
   const {config,errors,policies,aliases}=build();
   assert.deepEqual(errors,[]);
-  const [master,...groups]=config['proxy-groups'];
-  assert.deepEqual(master.proxies,groups.map(g=>g.name));
+  const [master,...rest]=config['proxy-groups'],auto=rest.pop(),groups=rest;
+  assert.equal(master.name,'节点选择');
+  assert.equal(auto.type,'url-test');
+  assert.deepEqual(auto.proxies,groups.map(g=>g.name));
+  assert.deepEqual(master.proxies,[...auto.proxies,auto.name]);
   assert.equal(master.type,'select');
   assert.equal(config.profile['store-selected'],true);
   assert.deepEqual(policies.map(g=>g.members.map(m=>m.id)),[
@@ -83,10 +86,10 @@ test('Smart priorities match each generated member exactly once despite duplicat
   const {data,build}=matrix();
   for(const n of [...data.sources.s.nodes,...data.sources.b.nodes])n.name='相同 [名];.*:9 \\ ( )$';
   const {config,policies}=build(smart);
-  for(const g of config['proxy-groups'].slice(1)){
+  for(const g of config['proxy-groups'].filter(g=>g.type==='smart')){
     const rules=g['policy-priority'].split(';');
     assert.equal(rules.length,g.proxies.length);
-    assert.ok(rules.every(s=>/^-[a-f0-9]{12}\$:[\d.]+$/.test(s)));
+    assert.ok(rules.every(s=>/^\^[^;:]+\$:[\d.]+$/.test(s)));
     for(const member of policies.find(p=>p.name===g.name).members){
       const matched=rules.map(r=>r.split(':')).filter(([pattern])=>new RegExp(pattern).test(member.name));
       assert.equal(matched.length,1);
@@ -118,14 +121,14 @@ test('custom policy overrides leave manual selection free of checks and pass onl
   }
 });
 
-test('weight quantization and aliases suppress churn on small changes, reordering and pure renames',()=>{
+test('weights and aliases are stable under reordering but mirror monitor renames',()=>{
   const {data,build,chain}=matrix(),before=build(smart);
   for(const r of chain.ranking.targets)if(r.riskScore!==null){r.riskScore+=0.001;r.samples++;r.coverage.ratio=0.96;}
   chain.ranking.targets.reverse();chain.batch.targets.reverse();
   data.sources.b.nodes.reverse();data.sources.s.nodes.reverse();
   assert.deepEqual(build(smart).config,before.config);
   for(const n of [...data.sources.s.nodes,...data.sources.b.nodes])n.name='新名称';
-  assert.deepEqual(build(smart,undefined,before.aliases).config,before.config);
+  assert.deepEqual(build(smart,undefined,before.aliases).config['proxy-groups'].slice(1,3).map(g=>g.name.split(' · ')[0]),['新名称','新名称']);
   const previous=build(smart,undefined,before.aliases);
   chain.ranking.targets.find(r=>r.frontKey==='f2'&&r.backKey==='b1').riskScore=50;
   const after=build(smart,undefined,before.aliases);

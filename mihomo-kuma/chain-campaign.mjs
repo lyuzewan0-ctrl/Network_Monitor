@@ -530,6 +530,7 @@ export class ChainCampaign{
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
       focus:s.focus?{plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
+        current:s.focus.follow?.key,group:s.focus.follow?.group,options:s.focus.follow?.options,
         lastActive:s.focus.follow?.lastActive,at:s.focus.follow?.at,scheduledBack:s.pending?.kind==='focus'?s.pending.backs[0]:null}:null,
       maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},
       frontQueue:(s.frontQueue??[]).map((q,i)=>({...q,position:i+1,name:s.fronts.find(n=>n.key===q.key)?.name??q.key,skipReason:batch.fronts.includes(q.key)?'current_member':(s.cooldown.front[q.key]??0)>now?'cooldown':!eligibleFrontSet.has(q.key)?'ordinary_unqualified':s.pending?.checks[q.key]&&!s.pending.checks[q.key].up&&now-s.pending.checks[q.key].at<=s.settings.recheckFreshMs?'recheck_failed':null})),

@@ -1,4 +1,4 @@
-// Network Monitor · 稳线助手 v1.0.0 | FlClash 扩展脚本
+// Network Monitor · 稳线助手 v1.1.0 | FlClash 扩展脚本
 // https://github.com/lyuzewan0-ctrl/Network_Monitor/tree/main/flclash
 // 改为 false 可关闭附加策略，只保留原策略和手选。
 const addAlternative = true;
@@ -16,24 +16,28 @@ function main(config) {
   }
   const byName = new Map(nodes.map(node => [node.name, node]));
   const master = groups[0];
-  const ordinary = master?.name === '节点选择';
-  const chain = /^链式出口(?:（\d+）)?$/.test(master?.name);
-  if ((!ordinary && !chain) || master.type !== 'select' || !staticMembers(master)) return config;
-
-  // buildExport emits the master, its policy groups, then any business groups.
-  // Ordinary exports also list all nodes in definition order, followed by DIRECT.
-  let count = master.proxies.length;
-  if (ordinary) {
-    count -= nodes.length + 1;
-    if (master.proxies[master.proxies.length - 1] !== 'DIRECT' ||
-        nodes.some((n, i) => n['dialer-proxy'] || master.proxies[count + i] !== n.name)) return config;
-  }
-  if (count < 1 || count >= groups.length) return config;
-  const policies = groups.slice(1, count + 1);
-  for (const [i, group] of policies.entries()) {
-    if (master.proxies[i] !== group.name || !staticMembers(group) ||
-        !group.proxies.every(name => byName.has(name))) return config;
-    if (ordinary ? !/优选(?:（\d+）)?$/.test(group.name) : !oneExit(group, byName)) return config;
+  let policies;
+  const paths = nodes.filter(n => n['dialer-proxy']);
+  if (paths.length) {
+    // A template need not have a master selector. Require an exact partition
+    // of all generated paths into groups, regardless of their display order.
+    const remaining = new Set(paths.map(n => n.name));
+    policies = groups.filter(g => g.proxies?.some?.(name => byName.get(name)?.['dialer-proxy']));
+    for (const group of policies) {
+      if (!staticMembers(group) || !oneExit(group, byName)) return config;
+      for (const name of group.proxies) if (!remaining.delete(name)) return config;
+    }
+    if (remaining.size) return config;
+  } else {
+    if (master?.name !== '节点选择' || master.type !== 'select' || !staticMembers(master)) return config;
+    const count = master.proxies.length - nodes.length - 1;
+    if (count < 1 || count >= groups.length || master.proxies[master.proxies.length - 1] !== 'DIRECT' ||
+        nodes.some((n, i) => master.proxies[count + i] !== n.name)) return config;
+    policies = groups.slice(1, count + 1);
+    for (const [i, group] of policies.entries()) {
+      if (master.proxies[i] !== group.name || !staticMembers(group) ||
+          !group.proxies.every(name => byName.has(name)) || !/优选(?:（\d+）)?$/.test(group.name)) return config;
+    }
   }
 
   const labels = new Map([
@@ -72,7 +76,8 @@ function main(config) {
     choices.push({name: group.name, type: 'select', proxies: [...options, ...group.proxies]});
   }
   if (!autos.length) return config;
-  return {...config, 'proxy-groups': [master, ...choices, ...groups.slice(count + 1), ...autos]};
+  const replacements = new Map(choices.map(g => [g.name, g]));
+  return {...config, 'proxy-groups': [...groups.map(g => replacements.get(g.name) ?? g), ...autos]};
 }
 
 function staticMembers(group) {
@@ -86,13 +91,14 @@ function staticMembers(group) {
 // All members must be complete paths through independent fronts to copies
 // of the same back. Never infer a back from a country or a display name.
 function oneExit(group, nodes) {
-  if (!/^出口｜.+-[a-f0-9]{12}$/.test(group.name)) return false;
+  const legacy = /^出口｜.+-[a-f0-9]{12}$/.test(group.name);
   let endpoint;
   for (const member of group.proxies) {
+    if (!nodes.has(member)) return false;
     const {name, 'dialer-proxy': via, ...back} = nodes.get(member);
     const front = nodes.get(via);
-    if (!/-[a-f0-9]{12}$/.test(name) || !front || front['dialer-proxy'] ||
-        !/^前置｜.+-[a-f0-9]{12}$/.test(via) || !back.server || !back.type) return false;
+    if (!front || front['dialer-proxy'] || !/^前置｜.+/.test(via) || !back.server || !back.type) return false;
+    if (legacy ? !/-[a-f0-9]{12}$/.test(name) : !name.includes(' · ')) return false;
     const current = JSON.stringify(back);
     if (endpoint !== undefined && endpoint !== current) return false;
     endpoint = current;

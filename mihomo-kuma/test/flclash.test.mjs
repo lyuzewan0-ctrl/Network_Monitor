@@ -78,7 +78,7 @@ for (const type of ['smart', 'url-test', 'fallback', 'load-balance']) {
     assert.deepEqual(groups.slice(4, 7), config['proxy-groups'].slice(4));
     assert.deepEqual(master, config['proxy-groups'][0]);
     assert.deepEqual({...output, 'proxy-groups': config['proxy-groups']}, config);
-    assert.equal(selectedBack({[master.name]: {all: master.proxies, now: master.proxies[1]}},
+    assert.equal(selectedBack(Object.fromEntries(groups.map(g=>[g.name,{type:g.type,all:g.proxies,now:g.proxies[g===master?1:0]}])),
       fixture().data.sources.b.nodes), 'b2');
     for (let i = 1; i <= master.proxies.length; i++) {
       const group = config['proxy-groups'][i];
@@ -97,7 +97,7 @@ for (const type of ['smart', 'url-test', 'fallback', 'load-balance']) {
 test('extra checks can be disabled without losing manual choices', () => {
   const config = chain();
   const groups = apply(config, false)['proxy-groups'];
-  assert.equal(groups.length, 7);
+  assert.equal(groups.length, 8);
   assert.deepEqual(groups[1].proxies.slice(1), config['proxy-groups'][1].proxies);
 });
 
@@ -158,4 +158,22 @@ test('real two-hop traffic stays on the same back when the first front fails', {
   await waitForPath(second);
   assert.equal(await wire.request(core), before === 'f1/b1' ? 'f2/b1' : 'f1/b1');
   assert.deepEqual(wire.unexpected, []);
+});
+
+test('helper recognizes old published names and compact template groups with no generated master', () => {
+  const {data, evidence} = fixture();
+  const selection = selectExport(data, evidence, {target:'concord', routingMode:'per-back', policy:{type:'smart'}}, now);
+  const doc = {'proxy-groups':[{name:'Primary',type:'select','include-all':true}],rules:['MATCH,Primary']};
+  for (const legacy of [true,false]) {
+    const {config,policies} = buildExport(data,selection,{doc},{},legacy);
+    const output = apply(config), groups = output['proxy-groups'];
+    assert.deepEqual(groups.find(g=>g.name==='Primary'),config['proxy-groups'].find(g=>g.name==='Primary'));
+    assert.equal(groups.some(g=>g.name==='链式出口'),legacy);
+    for (const policy of policies) {
+      const group = groups.find(g=>g.name===policy.name);
+      assert.equal(group.type,'select');
+      assert.deepEqual(group.proxies.slice(2),policy.members.map(m=>m.name));
+    }
+    assert.deepEqual(apply(output),output);
+  }
 });

@@ -99,8 +99,8 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
 export function updateFocus(c,s,b,now,choice){
   const pref=s.settings.preferences;
   const focus=s.focus??={next:{},cooldown:{},failures:{},plan:[],exploreAt:now};
-  if(pref.client!==focus.follow?.client)delete focus.follow;
-  if(choice&&pref.client===choice.client)focus.follow=trackChoice(focus.follow,choice,now);
+  if(pref.client!==focus.follow?.client||(pref.followGroup??'')!==(focus.follow?.requested??''))delete focus.follow;
+  if(choice&&pref.client===choice.client&&(choice.requested??'')===(pref.followGroup??''))focus.follow=trackChoice(focus.follow,choice,now);
   s.repair=null;s.expansion=null;
   const available=s.backs.map(n=>n.key);
   for(const key of Object.keys(focus.failures))if(now-focus.failures[key].at>s.settings.recheckFreshMs)delete focus.failures[key];

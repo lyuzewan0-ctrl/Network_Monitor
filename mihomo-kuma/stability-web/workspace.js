@@ -528,6 +528,14 @@ function preferencePanel(addKey){
  const client=field(form,'同时跟随',E('select'));
  for(const [key,label] of [['manual','仅手动指定'],['verge','Clash Verge'],['flclash','FlClash']])client.add(new Option(label,key));
  client.value=p.client;
+ const follow=field(form,'跟随策略组',E('select'));
+ function refreshFollow(){
+  const current=client.value===p.client;
+  follow.replaceChildren(new Option('自动识别',''));
+  if(current)for(const name of new Set([p.followGroup,...(r.focus?.options??[])]))if(name)follow.add(new Option(name,name));
+  follow.value=current?p.followGroup??'':'';
+ }
+ client.onchange=refreshFollow;refreshFollow();
  const budget=field(form,'每轮组合预算（2–120）',input(p.budget,'number'));
  const explore=field(form,'留给其他后置探索',input(p.explore,'number'));
  budget.min=2;budget.max=120;explore.min=0;explore.max=119;
@@ -544,10 +552,11 @@ function preferencePanel(addKey){
   summary.textContent='已选 '+selected.size+' 个 · 最低 '+min+' 条 · 探索 '+explore.value+' 条 · 剩余 '+(Number(budget.value)-min-Number(explore.value))+' 条';
   weights.hidden=mode.value!=='focus';
   for(const el of [budget,explore,client])el.parentElement.hidden=weights.hidden;
+  follow.parentElement.hidden=weights.hidden||client.value==='manual';
   if(p.groups)$('switch-allocation').parentElement.hidden=mode.value==='independent';
   hint.textContent=mode.value==='independent'?(p.groups?'在按后置分组表格中调整名额、固定和客户端跟随。':'切换后沿用当前在监组和名额。各后置自行优选前置，保护期结束且证据充分后才参与淘汰。'):mode.value==='balanced'?'均衡模式沿用原矩阵容量。已选偏好可保留备用。':
    client.value==='manual'?'只轮换同一后置的前置搭档。固定节点无法保证出口 IP 不变。':
-   '只读本机「链式出口」选择。连续选中 15 分钟后按近 7 天时长分配，手动最低名额优先。'+(client.value==='flclash'?'需先配置本机 FlClash 控制接口，详见使用说明。':'需已有 Verge 管道绑定。');
+   '只读本机策略组选择。首次启用后可在下一轮手动指定策略组。连续选中 15 分钟后按近 7 天时长分配，手动最低名额优先。'+(client.value==='flclash'?'需先配置本机 FlClash 控制接口，详见使用说明。':'需已有 Verge 管道绑定。');
  }
  function draw(){
   list.replaceChildren();
@@ -570,7 +579,7 @@ function preferencePanel(addKey){
  const save=action('保存监控偏好',async()=>{
   if(mode.value==='independent'&&p.groups){feedback.textContent='当前已启用独立探索。';return;}
   if(p.groups&&!$('switch-allocation').checked){feedback.textContent='请先确认切换分配方式。';return;}
-  const value={basis:r.tree?.basis,enabled:mode.value==='focus',budget:Number(budget.value),explore:Number(explore.value),client:client.value,items:[...selected.values()]};
+  const value={basis:r.tree?.basis,enabled:mode.value==='focus',budget:Number(budget.value),explore:Number(explore.value),client:client.value,followGroup:follow.value,items:[...selected.values()]};
   if(value.enabled&&!value.items.length&&value.client==='manual'){feedback.textContent='请至少选择一个后置或选择要跟随的客户端。';return;}
   save.disabled=true;
   try{

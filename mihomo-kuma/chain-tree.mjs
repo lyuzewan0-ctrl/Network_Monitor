@@ -1,4 +1,5 @@
 import {fillInitial,explorationView} from './chain-exploration.mjs';
+import {followGroup} from './chain-follow.mjs';
 import {digest} from './core.mjs';
 import {MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {assigned,movable,omitted} from './stability-web/tree-plan.mjs';
@@ -35,7 +36,7 @@ export function treeSettings(value,s){
   return {key:g.key,count:g.count,pinned:g.pinned,locked:[...g.locked]};
  });
  if(assigned(plan)>budget)bad();
- return {enabled,budget,client,groups:plan,omit:excluded,explore:0,items:plan.filter(g=>g.pinned).map(g=>({key:g.key,min:g.count,weight:1}))};
+ return {enabled,budget,client,followGroup:followGroup(value.followGroup,client),groups:plan,omit:excluded,explore:0,items:plan.filter(g=>g.pinned).map(g=>({key:g.key,min:g.count,weight:1}))};
 }
 
 export function exactPlan(s,available,now){

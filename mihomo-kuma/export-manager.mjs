@@ -10,7 +10,7 @@ import {configHash} from './source-catalog.mjs';
 import {digest} from './core.mjs';
 import {settings,selectExport,chainFrontIdentity,monitoredPins} from './export-selection.mjs';
 import {ordinarySettings,readSpeeds,selectOrdinary} from './ordinary-export.mjs';
-import {pathEvidence} from './path-policy.mjs';
+import {pathEvidence,pathSuffix} from './path-policy.mjs';
 import {buildExport} from './export-template.mjs';
 import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
@@ -129,7 +129,7 @@ export class ExportManager{
    lastSettings:last?publicSettings(this.normalize(last.settings)):null,
    templates:Object.values(this.templates()).map(({id,name,updatedAt,hash})=>({id,name,updatedAt,hash}))};
  }
- async prepare(input=this.current(),reviewed=null,{remember=true}={}){
+ async prepare(input=this.current(),reviewed=null,{remember=true,automatic=false}={}){
   const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
   const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,s,this.clock(),reviewed?.ids);
   if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
@@ -154,7 +154,11 @@ export class ExportManager{
    selection.settings=s;
   }
   if(s.templateId&&!template)selection.errors.push('所选模板快照已缺失，请重新选择或导入');
-  const last=this.state.last,built=buildExport(data,selection,template,last?.aliases);
+  const last=this.state.last;
+  const oldNames=Object.entries(last?.aliases??{}).some(([id,name])=>name.endsWith(pathSuffix(id)));
+  const built=buildExport(data,selection,template,last?.aliases,automatic&&oldNames);
+  if(!automatic&&oldNames&&this.state.automation?.enabled)
+   selection.warnings.push('自动发布沿用旧名称。手动发布后将改用简洁名称，客户端可能需要重新选择一次出口。');
   const {config,notes}=adaptExport(built.config,this.target),current=selection.selected;
   selection.counts.nodeDefinitions=config.proxies.length;
   const changes=differences(last,config,current);
@@ -275,7 +279,7 @@ export class ExportManager{
   }
   const output=changed?formatExport(config,s,selection.counts):old.output;
   await this.validateOutput(config,output);
-  const current=await this.prepare(s,reviewed,{remember:false});
+  const current=await this.prepare(s,reviewed,{remember:false,automatic});
   if(current.public.errors.length||current.public.token!==prepared.public.token)throw Error('EXPORT_PREVIEW_CHANGED');
   if(automatic){
    if(current.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
@@ -339,7 +343,7 @@ export class ExportManager{
    this.running=true;
    try{
     const s=this.normalize(this.state.last.settings);this.checkSources(s);
-    const p=await this.prepare(s,null,{remember:false});
+    const p=await this.prepare(s,null,{remember:false,automatic:true});
     const ids=new Set(p.selection.selected.map(n=>n.id));
     if(p.healthy!==false&&!p.public.errors.length&&s.mode==='follow'&&p.viable.some(n=>!ids.has(n.id))){
       this.checkExits(s,p.selection.selected);

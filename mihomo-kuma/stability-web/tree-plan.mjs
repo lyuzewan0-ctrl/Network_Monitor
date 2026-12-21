@@ -28,5 +28,5 @@ export function startingPlan(r){
  const groups=current?.length?current.map(g=>({key:g.key,count:g.count,pinned:g.pinned??(g.kind==='manual'),locked:[...(g.locked??[])]})):
   r.batch.backs.map(key=>({key,count:r.batch.targets.filter(t=>t.backKey===key).length||r.matrixPlan.fronts||1,pinned:false,locked:[]}));
  const budget=p?.enabled?p.budget:r.matrixPlan.combinations;
- return {enabled:true,budget:Math.max(budget,assigned(groups)),groups,client:p?.enabled?p.client:'manual',omit:exact?p.omit.map(p=>[...p]):[],basis:r.tree.basis};
+ return {enabled:true,budget:Math.max(budget,assigned(groups)),groups,client:p?.enabled?p.client:'manual',followGroup:p?.enabled?p.followGroup??'':'',omit:exact?p.omit.map(p=>[...p]):[],basis:r.tree.basis};
 }

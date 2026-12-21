@@ -66,7 +66,7 @@ export const pathSuffix=id=>'-'+digest(['path-policy-v1',id]).slice(0,12);
 export const comparePolicy=(a,b)=>b.policyWeight-a.policyWeight ||
   Number(a.policyScore==null)-Number(b.policyScore==null) || a.id.localeCompare(b.id);
 
-export function buildPolicyGroup(name,backKey,rows,pathNames,settings) {
+export function buildPolicyGroup(name,backKey,rows,pathNames,settings,legacy=false) {
   const p=settings.policy;
   const type=Object.hasOwn(p.overrides,backKey)?p.overrides[backKey]:p.type;
   const ranked=settings.independent&&Object.hasOwn(settings.pathRules,backKey)&&settings.pathRules[backKey].by==='latency';
@@ -87,9 +87,11 @@ export function buildPolicyGroup(name,backKey,rows,pathNames,settings) {
   if(type==='url-test'||type==='smart') group.tolerance=p.tolerance;
   if(type==='load-balance') group.strategy=p.strategy;
   if(type==='smart'){
-    // Concord splits on semicolons, parses a trailing :factor, and matches
-    // the first regex. No subscription text enters this expression.
-    group['policy-priority']=members.map(m=>pathSuffix('pair:'+m.id)+'$:'+m.weight).join(';');
+    // Concord splits on semicolons and colons before compiling the regex.
+    // Quote each literal name, including both separators, and match it in full.
+    const literal=name=>name.replace(/[.*+?^$(){}|[\]\\:;]/g,c=>
+      c===';'?'\\x3b':c===':'?'\\x3a':'\\'+c);
+    group['policy-priority']=members.map(m=>(legacy?pathSuffix('pair:'+m.id):'^'+literal(m.name))+'$:'+m.weight).join(';');
   }
   return {group,preview:{name,backKey,type,members}};
 }

@@ -680,11 +680,12 @@ function reputationSettings(root){
  const s=state.reputation;
  const box=section(root,'出口 IP 信誉 · '+(!s?'服务不可用':s.blocked?'已被拒绝，已停用':s.enabled?'已开启':'已关闭'));
  if(!s){box.append(E('p','暂时无法读取设置，请刷新后重试。'));return;}
- box.append(E('p','普通与链式监控共用。开启后，Web 服务会通过已核验的在线线路访问 IPPure，服务方可见出口 IPv4。每个 IP 缓存 24 小时，关闭后清除缓存。'),
+ box.append(E('p','普通与链式监控共用。开启后，Web 服务会通过已核验的在线线路访问 IPPure，服务方可见出口 IPv4。按去重后的在线出口数动态安排查询，预留 20% 时间提前刷新。评分有效期为 24 小时，关闭后清除缓存。'),
   E('p','IP 风控分越低越好，仅供参考，不影响线路评分、轮换或导出优选。普通节点需开启出口核验。'));
  const link=E('a','IPPure 使用条款');
  link.href='https://ippure.com/terms-privacy';link.target='_blank';link.rel='noopener noreferrer';box.append(link);
  if(s.blocked)box.append(E('p','IPPure 拒绝了访问。请确认权限后再重新开启。'));
+ if(s.enabled&&s.ipCount)box.append(E('p','可查询出口 '+s.ipCount+' 个 · 计划每 '+Number((s.intervalMs/60000).toFixed(1))+' 分钟查询一个 IP'+(s.ipCount>s.budget?' · 出口数超过每日上限，无法在 24 小时内全部覆盖。':'')));
  if(s.enabled)box.append(E('p','近 24 小时尝试 '+s.used+' / '+s.budget+' 次'+(s.next>Date.now()?' · 最早下次查询 '+date(s.next):'')));
  const toggle=field(box,'我已获准自动查询并在本机缓存结果，启用 IP 信誉检测',checkbox(s.enabled));
  const save=action('保存 IP 信誉设置',async()=>{

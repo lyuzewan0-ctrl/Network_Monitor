@@ -7,6 +7,8 @@ import {exitReputation,tableColumns} from '../stability-web/presentation.mjs';
 import {createRoutedJSON,IPPURE_URL} from '../geo-transport.mjs';
 
 const ip='192.0.2.1',other='192.0.2.2',day=86400000;
+const minute=60000,cycle=day*0.8;
+const exits=count=>Array.from({length:count},(_,i)=>({ip:'192.0.2.'+(i+1)}));
 function fixture(t){
   const db=new StabilityStore(':memory:');
   t.after(()=>db.close());
@@ -14,6 +16,7 @@ function fixture(t){
     result:{ip,fraudScore:0,isResidential:false,isBroadcast:true,asn:64500,asOrganization:'Example',token:'never-save'}};
   env.create=()=>new ReputationService(db,{clock:()=>env.now,load:()=>{env.loads++;return env.rows;},
     query:async n=>{env.hits.push(n.ip);if(env.error)throw env.error;return env.result;}});
+  env.seed=data=>db.meta('ipReputation',{enabled:true,entries:{},next:0,attempts:[],...data});
   return env;
 }
 
@@ -28,12 +31,85 @@ test('disabled by default, shared cache, minimum interval and settings survive r
   assert.equal(s.entries[ip].residential,false);
   assert.equal(s.entries[ip].asn,64500);
   assert.doesNotMatch(JSON.stringify(s),/never-save/);
-  env.now+=29999;await again.tick();assert.deepEqual(env.hits,[ip]);
+  env.now+=cycle/2-1;await again.tick();assert.deepEqual(env.hits,[ip]);
   env.now++;env.result={ip:other,fraudScore:9};await again.tick();
   assert.deepEqual(env.hits,[ip,other]);
   again.configure(false);env.now+=day;await again.tick();
   assert.deepEqual(env.create().status().entries,{});
   assert.equal(env.hits.length,2);
+});
+
+test('48 distinct exits across both pools rotate every 24 minutes and refresh before expiry',async t=>{
+  const env=fixture(t),svc=env.create();
+  env.rows=[...env.rows,...exits(48)];
+  const start=env.now;
+  svc.configure(true);
+  for(const row of exits(48)){
+    env.result={...row,fraudScore:1};
+    await svc.tick();
+    const s=svc.status();
+    assert.equal(s.ipCount,48);
+    assert.equal(s.intervalMs,24*minute);
+    assert.equal(s.next,env.now+24*minute);
+    env.now=s.next;
+  }
+  assert.deepEqual(env.hits,exits(48).map(n=>n.ip));
+  assert.equal(env.now,start+cycle);
+  assert.equal(svc.status().entries[ip].expires,start+day);
+  env.rows.reverse();
+  env.error=Error('temporary');
+  await svc.tick();
+  assert.equal(env.hits.at(-1),ip);
+  const entry=svc.status().entries[ip];
+  assert.equal(entry.score,1);
+  assert.equal(entry.expires,start+day);
+  assert.equal(entry.retryAt,env.now+60*minute);
+  // The first IP fails again on retry. Other IPs continue in order.
+  for(const expected of [other,'192.0.2.3',ip,'192.0.2.4']){
+    env.now+=24*minute;
+    env.error=expected===ip?Error('temporary'):null;
+    env.result={ip:expected,fraudScore:2};
+    await svc.tick();
+    assert.equal(env.hits.at(-1),expected);
+  }
+});
+
+test('a changing pool reschedules from the last start and never queries an empty pool',async t=>{
+  const env=fixture(t),svc=env.create();
+  env.rows=[];svc.configure(true);await svc.tick();
+  assert.equal(svc.status().ipCount,0);assert.equal(env.hits.length,0);
+  env.rows=[{ip}];env.now+=5*minute;await svc.tick();
+  const start=env.now;
+  assert.equal(svc.status().next,start+cycle);
+  env.now+=minute;await svc.tick();
+  env.rows=exits(48);env.now+=5*minute;await svc.tick();
+  assert.equal(svc.status().next,start+24*minute);
+  env.now=start+24*minute;env.result={ip:other,fraudScore:2};await svc.tick();
+  assert.deepEqual(env.hits,[ip,other]);
+  env.rows=exits(3);env.now+=24*minute;await svc.tick();
+  assert.equal(svc.status().next,start+24*minute+cycle/3);
+  assert.equal(env.hits.length,2);
+});
+
+test('existing scores wait for the refresh window, even when the global interval has elapsed',async t=>{
+  const env=fixture(t),at=env.now-cycle+minute;
+  env.seed({entries:{[ip]:{at,expires:at+day,score:99},[other]:{at:at+minute,expires:at+minute+day,score:12}}});
+  const svc=env.create();
+  await svc.tick();assert.equal(env.hits.length,0);
+  env.now+=minute;await svc.tick();
+  assert.deepEqual(env.hits,[ip]);
+  assert.equal(svc.status().entries[ip].score,0);
+  assert.equal(svc.status().entries[ip].expires,env.now+day);
+});
+
+test('legacy attempts at the old rate still enforce the rolling cap after restart',async t=>{
+  const env=fixture(t);
+  env.rows=exits(48);
+  env.seed({attempts:Array.from({length:240},(_,i)=>env.now-day+minute+i*40000)});
+  const svc=env.create();
+  await svc.tick();assert.equal(env.hits.length,0);
+  assert.equal(svc.status().next,env.now+minute);
+  env.now+=minute;await svc.tick();assert.deepEqual(env.hits,[ip]);
 });
 
 test('mismatched exits and malformed scores never replace a trusted score',async t=>{
@@ -45,7 +121,7 @@ test('mismatched exits and malformed scores never replace a trusted score',async
   assert.equal(stale.score,null);assert.equal(stale.record.score,0);assert.equal(stale.label,'出口不一致');
   env.now+=30000;await svc.tick();assert.equal(env.hits.length,2);
   for(const score of [null,'0',101,-1]){
-    env.now+=3600000;env.result={ip,fraudScore:score};await svc.tick();
+    env.now+=cycle;env.result={ip,fraudScore:score};await svc.tick();
     assert.equal(svc.status().entries[ip].error,'invalid');
   }
 });
@@ -53,18 +129,20 @@ test('mismatched exits and malformed scores never replace a trusted score',async
 test('provider backoff covers both pools and persists, rejection stops scheduling',async t=>{
   const env=fixture(t),svc=env.create();
   svc.configure(true);
-  env.error={geoCode:'http_rate_limited',retryAfter:'120'};await svc.tick();
-  assert.equal(svc.status().next,env.now+120000);
-  env.now+=60000;const again=env.create();await again.tick();assert.equal(env.hits.length,1);
-  env.now+=60000;env.error.retryAfter=new Date(env.now+90000).toUTCString();await again.tick();
-  assert.equal(again.status().next,env.now+90000);
-  env.now+=90000;env.error={geoCode:'http_unauthorized'};await again.tick();
+  env.rows=exits(48);
+  env.error={geoCode:'http_rate_limited',retryAfter:'1800'};await svc.tick();
+  assert.equal(svc.status().next,env.now+30*minute);
+  env.now+=24*minute;const again=env.create();await again.tick();assert.equal(env.hits.length,1);
+  env.now+=6*minute;env.error.retryAfter=new Date(env.now+40*minute).toUTCString();await again.tick();
+  assert.equal(again.status().next,env.now+40*minute);
+  env.now+=40*minute;env.error={geoCode:'http_unauthorized'};await again.tick();
   assert.equal(env.create().status().enabled,false);assert.equal(again.status().blocked,true);
   env.now+=day;await again.tick();assert.equal(env.hits.length,3);
 });
 
 test('rolling budget cannot be reset with the toggle and late results are discarded',async t=>{
   const env=fixture(t),svc=env.create();
+  env.rows=exits(241);
   svc.configure(true);
   const pending=Promise.withResolvers();
   env.result=pending.promise;
@@ -73,11 +151,12 @@ test('rolling budget cannot be reset with the toggle and late results are discar
   pending.resolve({ip,fraudScore:12});await done;
   assert.deepEqual(svc.status().entries,{});
   for(let i=1;i<svc.status().budget;i++){
-    env.now+=30000;env.rows=[{ip:'192.0.2.'+(i+1)}];env.result={...env.rows[0],fraudScore:42};await svc.tick();
+    env.now+=6*minute;env.result={...env.rows[i-1],fraudScore:42};await svc.tick();
   }
-  svc.configure(false);svc.configure(true);env.now+=30000;await svc.tick();
+  assert.equal(svc.status().intervalMs,6*minute);
+  svc.configure(false);svc.configure(true);env.now+=6*minute-1;await svc.tick();
   assert.equal(env.hits.length,svc.status().budget);
-  env.now+=day;await svc.tick();assert.equal(env.hits.length,svc.status().budget+1);
+  env.now++;await svc.tick();assert.equal(env.hits.length,svc.status().budget+1);
 });
 
 test('only online, enabled, verified current-version IPv4 exits become candidates',t=>{

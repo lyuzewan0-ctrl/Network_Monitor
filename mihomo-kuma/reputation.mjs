@@ -12,7 +12,8 @@ import {geoState} from './geolocation.mjs';
 import {trustedExit} from './admission.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 
-const HOUR=3600000,DAY=24*HOUR,INTERVAL=30000,BUDGET=240;
+const HOUR=3600000,DAY=24*HOUR,MIN_GAP=30000,BUDGET=240;
+const REFRESH_WINDOW=DAY/5,RECHECK=5*60000;
 const KEY='ipReputation';
 
 // Use indexed latest observations, never rescore the monitoring windows.
@@ -97,7 +98,12 @@ function parseResult(data,ip,at){
 }
 function retryTime(header,now){
   const until=/^\d+$/.test(header)?now+Number(header)*1000:Date.parse(header);
-  return Number.isSafeInteger(until)&&until>now?Math.max(now+INTERVAL,until):now+HOUR;
+  return Number.isSafeInteger(until)&&until>now?Math.max(now+MIN_GAP,until):now+HOUR;
+}
+
+// Space request starts across 80% of the day, within the rolling budget.
+function intervalFor(count){
+  return count?Math.ceil(Math.max((DAY-REFRESH_WINDOW)/count,DAY/BUDGET,MIN_GAP)):0;
 }
 
 // One owner (the Web listener), one in-flight request across both pools.
@@ -107,13 +113,17 @@ export class ReputationService{
     Object.assign(this,{store,clock,query,load});
     this.data=store.meta(KEY)??{enabled:false,entries:{},attempts:[],next:0};
     this.generation=0;
+    this.ipCount=0;
   }
   save(){this.store.meta(KEY,this.data);}
   status(){
     const {enabled,entries,blocked,next,attempts}=this.data,now=this.clock();
     const recent=attempts.filter(at=>at>now-DAY);
+    const intervalMs=intervalFor(this.ipCount);
     return {enabled,blocked:!!blocked,entries:enabled?entries:{},budget:BUDGET,used:recent.length,
-      next:Math.max(next,recent.length>=BUDGET?recent[0]+DAY:0)};
+      ipCount:this.ipCount,intervalMs,
+      next:Math.max(next,recent.length>=BUDGET?recent[0]+DAY:0,
+        recent.length?recent.at(-1)+intervalMs:0)};
   }
   configure(enabled){
     const next={...this.data,enabled};
@@ -122,6 +132,7 @@ export class ReputationService{
     this.store.meta(KEY,next);
     this.generation++;
     Object.assign(this.data,next);
+    if(!enabled)this.ipCount=0;
     this.idleUntil=0;
     this.save();
     return this.status();
@@ -139,7 +150,8 @@ export class ReputationService{
   }
   async tick(){
     const now=this.clock();
-    if(this.running||this.closed||!this.data.enabled||now<this.idleUntil||now<this.status().next)return;
+    // Only hard limits block a recount. A growing pool can shorten the interval.
+    if(this.running||this.closed||!this.data.enabled||now<this.idleUntil||now<this.data.next)return;
     const generation=this.generation;
     const enabled=()=>!this.closed&&this.data.enabled&&generation===this.generation;
     this.running=this.run(enabled);
@@ -149,29 +161,42 @@ export class ReputationService{
     const rows=await this.load(this.clock());
     if(!enabled())return;
     const now=this.clock(),d=this.data;
-    const target=rows.find(({ip})=>{
-      const e=d.entries[ip];
-      return !(e?.expires>now||e?.retryAt>now);
-    });
-    if(!target){this.idleUntil=now+300000;return;}
+    const paths=new Map();
+    for(const row of rows)if(!paths.has(row.ip))paths.set(row.ip,row);
+    this.ipCount=paths.size;
+    const {next}=this.status();
+    if(now<next){this.idleUntil=Math.min(next,now+RECHECK);return;}
+
+    // A failed refresh keeps its place once after cooldown. Further
+    // failures go to the back so a bad exit cannot monopolize the queue.
+    let target,oldest=Infinity,wake=now+RECHECK;
+    for(const row of paths.values()){
+      const e=d.entries[row.ip];
+      const due=Math.max(e?.retryAt??0,(e?.expires??0)-REFRESH_WINDOW);
+      if(due>now){wake=Math.min(wake,due);continue;}
+      const last=e?.retryRefresh?e.at:(e?.failedAt??e?.at??-Infinity);
+      if(last<oldest){target=row;oldest=last;}
+    }
+    if(!target){this.idleUntil=wake;return;}
     const {ip}=target;
     d.attempts=d.attempts.filter(t=>t>now-DAY);
     d.attempts.push(now);
-    d.next=now+INTERVAL;
+    d.next=now+MIN_GAP;
     for(const [key,e] of Object.entries(d.entries))if((e.at??e.failedAt)<now-7*DAY)delete d.entries[key];
     this.save();
     let result,error;
     try{result=await this.query(target,enabled);}catch(e){error=e;}
     const at=this.clock();
-    d.next=at+INTERVAL;
+    d.next=at+MIN_GAP;
     // Honor provider controls even if the setting changed while awaiting a response.
     if(error?.geoCode==='http_unauthorized'){
-      d.enabled=false;d.blocked=true;d.entries={};
+      d.enabled=false;d.blocked=true;d.entries={};this.ipCount=0;
     }else if(error?.geoCode==='http_rate_limited'){
       d.next=retryTime(error.retryAfter,at);
     }else if(enabled()){
-      const value=parseResult(result,ip,at);
-      d.entries[ip]=value??{...d.entries[ip],failedAt:at,retryAt:at+HOUR,
+      const value=parseResult(result,ip,at),previous=d.entries[ip];
+      d.entries[ip]=value??{...previous,failedAt:at,retryAt:at+HOUR,
+        retryRefresh:previous?.expires>at&&!previous.failedAt,
         error:error?'unavailable':result?.ip!==ip?'mismatch':'invalid'};
     }
     this.save();

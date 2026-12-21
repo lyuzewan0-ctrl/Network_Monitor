@@ -115,15 +115,16 @@
 
 <section id="publication"><h2>当前发布 · <span data-client></span></h2>
 <p id="publicationStatus" role="status" aria-live="polite">正在读取发布状态…</p>
-<div class="buttons"><button id="copyLocal" disabled>复制本机订阅链接</button><button id="copyTail" disabled>复制 Tailscale 订阅链接</button><a id="publishedDownload" href="/api/subscriptions/export-download" hidden download="network-monitor-chain.yaml">下载上次发布的配置</a></div>
+<div class="buttons"><button id="copyLocal" disabled>复制本机订阅链接</button><button id="copyTail" disabled>复制 Tailscale 私网链接</button><button id="copyFunnel" hidden disabled>复制公网订阅链接</button><a id="publishedDownload" href="/api/subscriptions/export-download" hidden download="network-monitor-chain.yaml">下载上次发布的配置</a></div>
+<p id="funnelHelp" class="subtle" hidden>公网链接通过 Tailscale Funnel 提供，手机无需开启 Tailscale。任何持有链接的人都能下载配置和节点凭据。</p>
 <p class="subtle">链接包含访问令牌，请勿分享。发布后请在客户端刷新订阅。</p>
 <details id="publishMore"><summary>客户端导入与订阅设置</summary><div class="controls" id="vergeImport"><label>导入地址<select id="importTarget"><option value="local">本机回环地址</option><option value="tailscale">Tailscale HTTPS（跨设备可用）</option></select></label><button id="importClash" disabled>一键导入 Clash</button><button id="checkImport">检查导入结果</button></div>
 <p id="importStatus" role="status" aria-live="polite"></p><p id="publicationError" role="alert"></p>
 <p id="flclashHelp" hidden>复制订阅链接，在 FlClash 的配置页添加 URL 订阅，使用支持对应策略的 Concord 内核。请在客户端确认导入结果。</p>
 
-<p>本机链接仅供这台电脑使用。其他设备连接同一 Tailscale 后使用 HTTPS 链接；管理页面仍仅本机可用。HTTPS 地址需发布电脑开机且 Tailscale 在线。</p>
+<p>本机链接和管理页面仅供这台电脑使用。私网链接要求设备连接同一 Tailscale 网络。跨设备更新时，发布电脑须开机且 Tailscale 在线。</p>
 <p id="vergeHelp">Clash Verge 2.5.8 已核验支持 clash://install-config。导入已有配置的客户端不会切换当前配置；空客户端可能激活首份配置。页面只在本机订阅记录中确认导入后显示成功，其他设备需在其客户端确认。</p>
-<details><summary>订阅直连设置与令牌重置</summary><p><span id="vergeDirect">Clash Verge 订阅卡片 → 编辑：关闭“使用系统代理”和“使用 Clash 代理”（with_proxy=false、self_proxy=false）。初次协议导入默认直连。</span>TUN 模式下，为 127.0.0.0/8、100.64.0.0/10 和 fd7a:115c:a1e0::/48 配置路由排除，避免 Tailscale 请求绕入代理。必要时在客户端规则顶部添加该 HTTPS 域名的 DIRECT 规则。本站不会更改正在使用的配置。</p><p>链接包含访问令牌，可读取节点凭据，请勿贴入公共聊天或日志。重置后当前目标的所有旧链接立即失效，各设备需要更新订阅地址。</p><button id="resetToken">重置订阅访问令牌</button></details></details>
+<details><summary>订阅直连设置与令牌重置</summary><p><span id="vergeDirect">Clash Verge 订阅卡片 → 编辑：关闭“使用系统代理”和“使用 Clash 代理”（with_proxy=false、self_proxy=false）。初次协议导入默认直连。</span>TUN 模式下，为 127.0.0.0/8、100.64.0.0/10 和 fd7a:115c:a1e0::/48 配置路由排除，避免 Tailscale 请求绕入代理。必要时在客户端规则顶部添加该 HTTPS 域名的 DIRECT 规则。本站不会更改正在使用的配置。</p><p>令牌仅对当前发布目标生效。重置后，请更新使用相应链接的设备。</p><div class="buttons"><button id="resetToken">重置本机和私网令牌</button><button id="resetFunnel" hidden>重置公网令牌</button></div></details></details>
 </section>
 
 <section id="automation"><div class="run-summary"><h2>自动发布</h2><span id="autoResult" class="badge"></span><span id="autoTime"></span></div>

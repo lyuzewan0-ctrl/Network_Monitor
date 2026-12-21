@@ -40,6 +40,16 @@ async function fixture(t){
  await fs.writeFile(process.env.NETWORK_MONITOR_CONFIG,JSON.stringify({ports}));
  const {config}=await import('../../network-monitor.config.cjs');
  assert.deepEqual(config.ports,ports);
+ const funnelHost='fixture.example.ts.net:10000';
+ const funnelSocket=sockets.funnel=http.createServer();
+ await new Promise((resolve,reject)=>{
+  funnelSocket.once('error',reject);
+  funnelSocket.listen(0,'127.0.0.1',resolve);
+ });
+ const funnelPort=funnelSocket.address().port;
+ await fs.writeFile(path.join(root,'publication-network.json'),JSON.stringify({
+  funnel:{baseUrl:'https://'+funnelHost,localPort:funnelPort}
+ }));
  const {kernelBinary}=await import('../kernel-policy.mjs');
  if(!['mihomo','concord'].every(name=>existsSync(kernelBinary(name)))){
   t.skip('Requires the two pinned Windows cores');return;
@@ -67,9 +77,11 @@ async function fixture(t){
  sockets.web.on('request',(req,res)=>web.emit('request',req,res));
  sockets.subscriptions.on('request',(req,res)=>service.server.emit('request',req,res));
  sockets.publication.on('request',(req,res)=>service.readonly.emit('request',req,res));
+ funnelSocket.on('request',(req,res)=>service.funnel.emit('request',req,res));
  async function restart(){
   await service?.close();
   service=await createSubscriptionService(root,options);
+  assert.equal(service.funnelPort,funnelPort);
  }
  await restart();
  async function request(port,route,{body,status=200,headers={}}={}){
@@ -100,6 +112,11 @@ async function fixture(t){
  return {feed,requests,node,control,yaml,restart,ports,request,kernelBinary,
   get service(){return service;},file:target=>exportFile(root,target),
   advance(ms=60000){time+=ms;return service.tick();},
+  readFunnel(link,status=200){
+   const url=new URL(link);
+   assert.equal(url.origin,'https://'+funnelHost);
+   return request(funnelPort,url.pathname+url.search,{status,headers:{host:funnelHost}});
+  },
   read:(route,status=200,headers)=>request(ports.publication,route,{status,headers})};
 }
 
@@ -131,8 +148,9 @@ test('HTTP + DPAPI dual publication follows scheduled refresh, isolates failures
   const raw=await control(path+'/export',{target,token:p.token});
   const doc=yaml.parse(raw),group=doc['proxy-groups'][0];
   assert.deepEqual(group.proxies.slice(-3),[...doc.proxies.map(n=>n.name),'DIRECT']);
-  const url=(await control(path+'/publication-state')).links.local;
+  const {local:url,funnel}= (await control(path+'/publication-state')).links;
   assert.equal((await read(url)).raw,raw);
+  assert.equal((await f.readFunnel(funnel)).raw,raw);
   assert.equal(await fs.readFile(f.file('ordinary-'+target),'utf8'),raw);
   assert.equal((await publication(target)).ready,false);
   ordinaryLinks.push({url,raw});
@@ -237,7 +255,13 @@ test('HTTP + DPAPI dual publication follows scheduled refresh, isolates failures
  assert.equal((await read(links.concord)).raw,first.concord);
  assert.equal((await read(links.mihomo)).raw,second.mihomo);
  assert.equal((await state('mihomo')).automation.enabled,true);
+ const previous=(await publication('concord')).links.funnel;
+ const publicReset=await control('/concord/publication-reset',{target:'concord',scope:'funnel'});
+ await f.readFunnel(previous,404);
+ assert.equal((await f.readFunnel(publicReset.links.funnel)).raw,first.concord);
+ assert.equal(publicReset.links.local,links.concord);
  const rotated=await control('/concord/publication-reset',{target:'concord'});
+ assert.equal(rotated.links.funnel,publicReset.links.funnel);
  await read(links.concord,404);
  assert.equal((await read(rotated.links.local)).raw,first.concord);
  await f.advance();

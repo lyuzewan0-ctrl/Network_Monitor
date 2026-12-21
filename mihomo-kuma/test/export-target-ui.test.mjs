@@ -11,7 +11,7 @@ const html=await read('export.html'),script=await read('export.js');
 
 // Exercise the page's event handlers and real manager without a browser profile,
 // OS clipboard, listener, disk vault or a connection to a running service.
-async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false,recent=false}={}){
+async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordinary=false,recent=false,funnel=false}={}){
  const ids=new Map(),calls=[],listeners={},links=[],labels=[];
  class Element{
   constructor(){this.options=[];this.children=[];this.value='';this.textContent='';this.disabled=false;}
@@ -68,7 +68,8 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
   if(url.startsWith('/api/chain?'))return {ok:true,json:async()=>({settings:{preferences:{enabled:true,items:[{key:'b1'}]}},focus:{plan:[{key:'b2',kind:'client'},{key:'b3',kind:'explore'}]}})};
   switch(url.split('/').at(-1)){
    case 'export-state':result=state();break;
-   case 'publication-state':result={target,ordinary,ready:!!manager.publishedLast,links:{local:target}};break;
+   case 'publication-state':result={target,ordinary,ready:!!manager.publishedLast,links:{local:target,funnel:funnel?'public-fixture':null}};break;
+   case 'publication-reset':result={};break;
    case 'export-preview':result=(await manager.prepare()).public;break;
    case 'export-draft':result=await manager.draft(body);break;
    case 'export':await manager.generate(body.token);break;
@@ -88,6 +89,22 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
  await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $=')).replace("const {ordinaryEditor}=await import('./ordinary-editor.mjs');",'')+'})()',context);
  return {$,calls,listeners,links,manager};
 }
+
+test('public copy and rotation are only offered for a configured Funnel',async()=>{
+ const disabled=await openPage('mihomo');
+ assert.equal(disabled.$('copyFunnel').hidden,true);
+ assert.equal(disabled.$('resetFunnel').hidden,true);
+ const {$,calls,links}=await openPage('concord',{funnel:true});
+ assert.equal($('copyFunnel').hidden,false);
+ assert.equal($('copyFunnel').disabled,true);
+ await $('generate').onclick();
+ assert.equal($('copyFunnel').disabled,false);
+ await $('copyFunnel').onclick();
+ assert.deepEqual(links,['public-fixture']);
+ await $('resetFunnel').onclick();
+ await $('resetToken').onclick();
+ assert.deepEqual(calls.filter(c=>c.url.endsWith('/concord/publication-reset')).map(c=>c.body.scope),['funnel','private']);
+});
 
 test('template controls follow the selected template without resetting hidden draft choices',async()=>{
  const {$,manager}=await openPage('mihomo');

@@ -659,12 +659,24 @@ async function refreshPublication(){
  publication=state;
  $('publicationStatus').textContent=publication.ready?'已发布 · '+time(publication.publishedAt)+' · 版本 '+publication.revision+' · 最近下载 '+time(publication.lastDownloadAt):'尚无成功发布版本，请先预览并生成。';
  $('copyTail').hidden=!publication.links?.tailscale;
+ $('copyFunnel').hidden=$('resetFunnel').hidden=$('funnelHelp').hidden=!publication.links?.funnel;
+ $('copyFunnel').disabled=!publication.ready||!publication.links?.funnel;
  $('copyLocal').disabled=!publication.ready;$('copyTail').disabled=!publication.ready||!publication.links.tailscale;
  $('importClash').disabled=concord||!publication.ready;$('publishedDownload').hidden=!publication.ready;
  return publication;
 }
-async function copyLink(kind){try{await refreshPublication();const link=publication.links[kind];if(!link)throw Error('Tailscale 订阅地址未配置。');await navigator.clipboard.writeText(link);$('publicationError').textContent='';$('publicationStatus').textContent='已复制'+(kind==='local'?'本机':'Tailscale')+'订阅链接。';}catch(e){publicationFail(Error('复制失败，请检查浏览器剪贴板权限；可重试。'));}}
-$('copyLocal').onclick=()=>copyLink('local');$('copyTail').onclick=()=>copyLink('tailscale');
+const linkNames={local:'本机',tailscale:'Tailscale 私网',funnel:'公网'};
+async function copyLink(kind){
+ try{
+  await refreshPublication();
+  const link=publication.links[kind];
+  if(!publication.ready||!link)return publicationFail(Error('当前订阅地址不可用，请检查发布状态。'));
+  await navigator.clipboard.writeText(link);
+  $('publicationError').textContent='';
+  $('publicationStatus').textContent='已复制'+linkNames[kind]+'订阅链接。';
+ }catch(e){publicationFail(Error('复制失败，请检查浏览器剪贴板权限；可重试。'));}
+}
+for(const [id,kind] of [['copyLocal','local'],['copyTail','tailscale'],['copyFunnel','funnel']])$(id).onclick=()=>copyLink(kind);
 async function checkImport(){
  await refreshPublication();const kind=$('importTarget').value;
  if(publication.client.imported[kind]){$('importStatus').textContent='导入成功：已在本机 Clash Verge 的远程订阅记录中确认。当前配置未由本站切换。';clearInterval(importTimer);return;}
@@ -682,7 +694,19 @@ $('importClash').onclick=()=>{
  const link=document.createElement('a');link.href='clash://install-config?name='+encodeURIComponent('Network Monitor 链式')+'&url='+encodeURIComponent(url);link.click();
  importDeadline=Date.now()+60000;clearInterval(importTimer);importTimer=setInterval(()=>checkImport().catch(()=>{$('importStatus').textContent='等待确认：本机状态暂时无法读取，请稍后检查导入结果。';if(Date.now()>importDeadline)clearInterval(importTimer);}),2000);
 };
-$('resetToken').onclick=async()=>{if(!confirm('重置后 '+clientName+' 的旧订阅链接立即失效，各设备都需更新此地址。继续？'))return;try{$('resetToken').disabled=true;await api('publication-reset',{});clearInterval(importTimer);await refreshPublication();$('importStatus').textContent='令牌已重置，请复制新地址并更新各设备订阅。';}catch(e){publicationFail(e);}finally{$('resetToken').disabled=false;}};
+async function resetToken(button,scope){
+ const label=scope==='funnel'?'公网':'本机和私网';
+ if(!confirm('重置后，当前 '+clientName+' 目标的旧'+label+'链接立即失效。继续？'))return;
+ try{
+  button.disabled=true;
+  await api('publication-reset',{scope});
+  if(scope==='private')clearInterval(importTimer);
+  await refreshPublication();
+  $('importStatus').textContent=label+'令牌已重置，请复制新地址并更新相应设备。';
+ }catch(e){publicationFail(e);}finally{button.disabled=false;}
+}
+$('resetToken').onclick=()=>resetToken($('resetToken'),'private');
+$('resetFunnel').onclick=()=>resetToken($('resetFunnel'),'funnel');
 
 let actionPending=false,autoDirty=false,probeDirty=false,polling=false,pollId=0;
 function renderProbe(probe){

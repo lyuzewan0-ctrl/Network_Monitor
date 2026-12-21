@@ -4,11 +4,63 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {Publication,authorized,freshToken} from '../publication.mjs';
+import {Publication,authorized,freshToken,funnelConfig} from '../publication.mjs';
 import {ExportManager} from '../export-manager.mjs';
 import {fixture,now} from './export-fixture.mjs';
 import {yaml} from '../subscription-model.mjs';
 const memory=()=>({value:{},async read(){return structuredClone(this.value);},async write(v){this.value=structuredClone(v);}});
+test('Funnel requires a separate port and a Tailscale HTTPS origin',()=>{
+ const baseUrl='https://device.example.ts.net:10000';
+ assert.equal(funnelConfig({}),null);
+ for(const origin of ['http://device.example.ts.net',baseUrl+'/path',baseUrl+'?x',baseUrl+'@example.com','https://other.example','https://device.example.ts.net:3012'])
+  assert.throws(()=>funnelConfig({funnel:{baseUrl:origin,localPort:3015}}),/FUNNEL_INVALID/);
+ for(const localPort of [0,3012,3013,3014,65536,'3015'])
+  assert.throws(()=>funnelConfig({funnel:{baseUrl,localPort}}),/FUNNEL_INVALID/);
+ assert.throws(()=>funnelConfig({baseUrl,funnel:{baseUrl,localPort:3015}}),/FUNNEL_INVALID/);
+});
+test('Funnel isolates listeners, hosts, targets and token rotation across restarts',async t=>{
+ const vault=memory(),exporter={publishedLast:{output:'test config'}};
+ const legacy=await new Publication('.',exporter,{vault}).init();
+ const old=legacy.links().local;
+ assert.equal(legacy.links().funnel,undefined);
+ assert.throws(()=>legacy.funnelServer(),/DISABLED/);
+ const network={baseUrl:'https://device.example.ts.net:8443',hosts:['device.example.ts.net:8443'],
+  funnel:{baseUrl:'https://device.example.ts.net:10000',localPort:3015}};
+ const pub=await new Publication('.',exporter,{vault,network}).init();
+ const ordinary=await new Publication('.',{ordinary:true,target:'concord'},{vault:memory(),network}).init();
+ const privateServer=pub.server(ordinary),publicServer=pub.funnelServer(ordinary);
+ for(const server of [privateServer,publicServer]){
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+ }
+ const request=(server,link,method='GET')=>new Promise((resolve,reject)=>{
+  const url=new URL(link);
+  http.request({hostname:'127.0.0.1',port:server.address().port,path:url.pathname+url.search,
+   method,headers:{host:url.host}},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));}).on('error',reject).end();
+ });
+ const {local,tailscale,funnel}=pub.links();
+ assert.equal(local,old);
+ assert.equal(await request(publicServer,funnel),200);
+ assert.equal(await request(publicServer,funnel,'HEAD'),200);
+ assert.equal(await request(publicServer,funnel,'POST'),405);
+ assert.equal(await request(publicServer,ordinary.links().funnel),503);
+ assert.equal(await request(publicServer,funnel.replace('chain.yaml','ordinary-concord.yaml')),404);
+ assert.equal(await request(privateServer,funnel),404);
+ assert.equal(await request(publicServer,tailscale),404);
+ assert.equal(await request(publicServer,tailscale.replace(':8443',':10000')),404);
+ assert.equal(await request(privateServer,funnel.replace(':10000',':8443')),404);
+ assert.equal(await request(publicServer,network.funnel.baseUrl+'/api/subscriptions'),404);
+ await assert.rejects(pub.reset('typo'),/SCOPE_INVALID/);
+ await pub.reset('funnel');
+ assert.equal(await request(publicServer,funnel),404);
+ assert.equal(await request(privateServer,tailscale),200);
+ const current=pub.links().funnel;
+ await pub.reset();
+ assert.equal(await request(privateServer,tailscale),404);
+ assert.equal(await request(publicServer,current),200);
+ const restarted=await new Publication('.',exporter,{vault,network}).init();
+ assert.equal(restarted.links().funnel,current);
+});
 async function setup(t){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'publication-test-')),{data,evidence}=fixture(),vault=memory(),access=memory();let validations=0,reads=0,reject=false,writeFail=false,gate;
  const options={vault,library:()=>data,evidence:()=>{reads++;return evidence;},clock:()=>now,validate:async()=>{validations++;if(gate)await gate;if(reject)throw Error('SECRET_CREDENTIAL');},publish:async()=>{if(writeFail)throw Error('disk full');}};

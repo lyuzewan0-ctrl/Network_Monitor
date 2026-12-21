@@ -14,6 +14,14 @@ const routes=new Map([['mihomo','/chain.yaml'],['concord','/concord.yaml'],
 const route=target=>routes.get(target);
 const fingerprint=raw=>createHash('sha256').update(raw).digest('hex');
 const valid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
+export function funnelConfig(network){
+ if(network.funnel===undefined)return null;
+ const {baseUrl,localPort}=network.funnel??{};
+ if(typeof baseUrl!=='string'||!/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::8443|:10000)?$/.test(baseUrl)
+   ||!Number.isInteger(localPort)||localPort<1||localPort>65535||Object.values(config.ports).includes(localPort)
+   ||network.baseUrl===baseUrl||network.hosts?.includes(new URL(baseUrl).host))throw Error('PUBLICATION_FUNNEL_INVALID');
+ return {baseUrl,localPort,host:new URL(baseUrl).host};
+}
 export function authorized(req,token,hosts,target='mihomo'){
  if(!routes.has(target)||!loopback(req.socket.remoteAddress)||!hosts.includes(req.headers.host)||req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return false;
  const prefix=route(target)+'?token=';
@@ -45,6 +53,7 @@ export class Publication{
  constructor(root,exporter,{vault,network={},target=exporter.target??'mihomo'}={}){
   if(!['mihomo','concord'].includes(target)||exporter.target&&exporter.target!==target)throw Error('EXPORT_INVALID_TARGET');
   Object.assign(this,{root,exporter,network,target});
+  this.funnel=funnelConfig(network);
   this.key=exporter.ordinary?'ordinary-'+target:target;
   this.queue=Promise.resolve();this.downloads=0;this.lastDownloadAt=null;
   this.vault=vault??new SourceVault(root,this.key==='mihomo'?'publication-token':'publication-'+this.key+'-token');
@@ -53,18 +62,33 @@ export class Publication{
   this.state=await this.vault.read();
   if(!this.state.token){const next={token:freshToken(),createdAt:Date.now()};await this.vault.write(next);this.state=next;}
   if(!valid(this.state.token))throw Error('PUBLICATION_TOKEN_INVALID');
+  if(this.funnel)try{
+   if(this.state.funnelToken===undefined){
+    const next={...this.state,funnelToken:freshToken()};
+    await this.vault.write(next);this.state=next;
+   }
+   if(!valid(this.state.funnelToken)||this.state.funnelToken===this.state.token)throw Error('PUBLICATION_TOKEN_INVALID');
+  }catch{
+   // A failed public token migration must not interrupt existing private links.
+   this.funnel=null;
+   console.error(JSON.stringify({event:'PUBLICATION_FUNNEL_TOKEN_UNAVAILABLE',target:this.key}));
+  }
   return this;
  }
- reset(){
+ reset(scope='private'){
   const task=this.queue.then(async()=>{
-   const next={token:freshToken(),createdAt:Date.now()};await this.vault.write(next);
+   if(scope!=='private'&&!(scope==='funnel'&&this.funnel))throw Error('PUBLICATION_SCOPE_INVALID');
+   const next=scope==='funnel'?{...this.state,funnelToken:freshToken()}:{...this.state,token:freshToken(),createdAt:Date.now()};
+   await this.vault.write(next);
    this.state=next;this.downloads=0;this.lastDownloadAt=null;return this.status();
   });
   this.queue=task.catch(()=>{});return task;
  }
  links(){
   const suffix=route(this.key)+'?token='+this.state.token;
-  return {local:'http://127.0.0.1:'+PUBLICATION_PORT+suffix,tailscale:this.network.baseUrl?this.network.baseUrl+suffix:null};
+  const links={local:'http://127.0.0.1:'+PUBLICATION_PORT+suffix,tailscale:this.network.baseUrl?this.network.baseUrl+suffix:null};
+  if(this.funnel)links.funnel=this.funnel.baseUrl+route(this.key)+'?token='+this.state.funnelToken;
+  return links;
  }
  async status(){
   const links=this.links(),last=this.exporter.publishedLast;
@@ -81,11 +105,18 @@ export class Publication{
   }catch{return unavailable;}
  }
  server(...others){
-  const all=new Map([this,...others].map(item=>[item.key,item]));
+  return this.readonlyServer(false,others);
+ }
+ funnelServer(...others){
+  if(!this.funnel)throw Error('PUBLICATION_FUNNEL_DISABLED');
+  return this.readonlyServer(true,others);
+ }
+ readonlyServer(publicAccess,others){
+  const all=new Map([this,...others].filter(item=>!publicAccess||item.funnel).map(item=>[item.key,item]));
   return createPublicationServer({
-   hosts:['127.0.0.1:'+PUBLICATION_PORT,...(this.network.hosts??[])],
+   hosts:publicAccess?[this.funnel.host]:['127.0.0.1:'+PUBLICATION_PORT,...(this.network.hosts??[])],
    snapshot:target=>all.get(target)?.exporter.publishedLast,
-   token:target=>all.get(target)?.state.token,
+   token:target=>publicAccess?all.get(target)?.state.funnelToken:all.get(target)?.state.token,
    intervalHours:target=>{
     const auto=all.get(target).exporter.automation?.();
     return auto?.enabled?Math.max(1,Math.ceil(auto.intervalMinutes/60)):24;

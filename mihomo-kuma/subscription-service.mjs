@@ -3,7 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Publication,PUBLICATION_PORT,createPublicationServer} from './publication.mjs';
+import {Publication,PUBLICATION_PORT,createPublicationServer,funnelConfig} from './publication.mjs';
 import {ROOT} from './local.mjs';
 import {SubscriptionManager} from './subscription-manager.mjs';
 import {ExportManager,exportTarget,TARGETS} from './export-manager.mjs';
@@ -18,6 +18,10 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  let network={};
  try{network=JSON.parse(await fs.readFile(path.join(root,'publication-network.json'),'utf8'));}
  catch(e){if(e.code!=='ENOENT')throw Error('PUBLICATION_NETWORK_INVALID');}
+ try{funnelConfig(network);}catch{
+  delete network.funnel;
+  console.error('PUBLICATION_FUNNEL_INVALID');
+ }
  function templatesOwner(){
   if(!exporters.mihomo)throw Error('EXPORT_TEMPLATES_UNAVAILABLE');
   return exporters.mihomo;
@@ -38,6 +42,8 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  }
  const [first,...others]=Object.values(publications);
  const readonly=first?first.server(...others):createPublicationServer({hosts:[],token:()=>null});
+ const [publicFirst,...publicOthers]=Object.values(publications).filter(p=>p.funnel);
+ const funnel=publicFirst?publicFirst.funnelServer(...publicOthers):null;
  const server=http.createServer(async(req,res)=>{
   const send=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
   const download=output=>{
@@ -77,7 +83,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    if(req.method==='POST'){
     if(route==='/settings'){const result=await manager.configure(input);await manager.writeExport();return send(200,result);}
     if(route==='/refresh')return send(202,await manager.request(input.id));
-    if(route==='/publication-reset')return send(200,await publication.reset());
+    if(route==='/publication-reset')return send(200,await publication.reset(input.scope));
     if(route==='/probe-kernel')return send(200,await setProbeKernel(root,input.kernel));
     if(route==='/export-draft')return send(200,await exporter.draft(input));
     if(route==='/export-preview'){
@@ -110,16 +116,23 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
   return active;
  }
  async function close(){
-  await Promise.all([server,readonly].map(s=>new Promise(resolve=>s.close(resolve))));
+  await Promise.all([server,readonly,funnel].filter(Boolean).map(s=>new Promise(resolve=>s.close(resolve))));
   await Promise.allSettled([active,...manager.locks.values()]);
   await manager.close();await reports.close();
  }
- return {manager,exporters,publications,readonly,server,tick,close};
+ return {manager,exporters,publications,readonly,funnel,funnelPort:network.funnel?.localPort,server,tick,close};
 }
 async function main(){
  const service=await createSubscriptionService();
  const listen=(s,port)=>new Promise((resolve,reject)=>{s.once('error',reject);s.listen(port,'127.0.0.1',resolve);});
  await listen(service.readonly,PUBLICATION_PORT);
+ if(service.funnel){
+  try{await listen(service.funnel,service.funnelPort);}
+  catch{
+   for(const publication of Object.values(service.publications))publication.funnel=null;
+   console.error('PUBLICATION_FUNNEL_LISTEN_FAILED');
+  }
+ }
  await listen(service.server,config.ports.subscriptions);
  await service.manager.writeExport();
  const tick=()=>service.tick().catch(()=>console.error('SUBSCRIPTION_TICK_FAILED'));

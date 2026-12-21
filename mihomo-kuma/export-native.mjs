@@ -1,19 +1,13 @@
-import {safeField} from './export-nodes.mjs';
+import {iniConfig,validateIni} from './export-ini.mjs';
+import {xrayConfig,validateXray} from './export-xray.mjs';
 import {isIP} from 'node:net';
 
 const fail=()=>{throw Error('EXPORT_INVALID_FORMAT');};
 const fields={DOMAIN:'domain','DOMAIN-SUFFIX':'domain_suffix','DOMAIN-KEYWORD':'domain_keyword','IP-CIDR':'ip_cidr','IP-CIDR6':'ip_cidr'};
 
-function surgeNode(n){
- const parts=[n.type==='http'&&n.tls?'https':n.type,n.server,n.port];
- if(n.type==='ss')parts.push('encrypt-method='+n.cipher);
- if(n.type==='ss'||n.type==='trojan')parts.push('password='+safeField(n.password));
- else if(n.username)parts.push(safeField(n.username),safeField(n.password));
- if(n.sni||n.servername)parts.push('sni='+(n.sni??n.servername));
- return safeField(n.name)+' = '+parts.join(', ');
-}
 function outbound(n){
  const item={type:({ss:'shadowsocks',socks5:'socks'})[n.type]??n.type,tag:n.name,server:n.server,server_port:n.port};
+ if(n['dialer-proxy'])item.detour=n['dialer-proxy'];
  if(n.type==='socks5')item.version='5';
  if(n.type==='ss')item.method=n.cipher;
  if(n.type==='vmess')Object.assign(item,{security:n.cipher??'auto',alter_id:n.alterId??0});
@@ -31,14 +25,16 @@ function outbound(n){
 }
 
 export function nativeConfig(plan,built){
- const {groups,definitions,config,rules,format}=plan,surge=format==='surge';
+ const {groups,definitions,config,rules,format,topology}=plan;
+ if(format==='xray')return xrayConfig(plan);
+ const ini=format!=='sing-box';
  const issues=built.errors,converted=[];
  const tags=new Set(['DIRECT','REJECT',...groups.map(g=>g.name),...definitions.map(p=>p.name)]);
  if(config.dns||config['sub-rules']||Object.keys(config['rule-providers']??{}).length)
   issues.push('不能等价转换 DNS、子规则或规则集，请先关闭继承或改用离线场景。');
  for(const g of groups){
-  if(g.type!=='select')issues.push('只支持手选组，请明确调整策略 · '+g.name);
-  if(!g.proxies.length||g.proxies.some(n=>!tags.has(n)||!surge&&n==='REJECT'))issues.push('策略组成员无法映射 · '+g.name);
+  if(!plan.client.policies.includes(g.type))issues.push('只支持手选组，请明确调整策略 · '+g.name);
+  if(!g.proxies.length||g.proxies.some(n=>!tags.has(n)||!ini&&n==='REJECT'))issues.push('策略组成员无法映射 · '+g.name);
  }
  for(const [index,rule]of rules.entries()){
   const parts=rule.split(','),noResolve=parts.at(-1)==='no-resolve';
@@ -54,32 +50,39 @@ export function nativeConfig(plan,built){
   converted.push({type,value,final,target,rule});
  }
  if(!converted.at(-1)?.final)issues.push('请在最后一条规则明确指定兜底出口。');
- if(surge){
-  try{
-   const lines=['[General]','dns-server = system','','[Proxy]',...definitions.map(surgeNode),'','[Proxy Group]',
-    ...groups.map(g=>safeField(g.name)+' = select, '+g.proxies.map(safeField).join(', ')),
-    '','[Rule]',...converted.map(x=>x.rule.replace(/^MATCH,/,'FINAL,'))];
-   return {format,body:lines.join('\n')+'\n'};
-  }catch{issues.push('Surge 名称或参数包含保留字符，请修改后重试。');return {format,body:''};}
+ if(ini){
+  try{return iniConfig(plan,converted);}
+  catch{issues.push('名称、连接参数或策略无法安全写入原生配置。检查保留字符和整秒超时。');return {format,body:''};}
  }
- const route={rules:[]};
+ const route={rules:topology?[{network:'udp',action:'reject'}]:[]};
  for(const {value,type,final,target} of converted){
   if(final&&target!=='REJECT'){route.final=target;continue;}
   const match=final?{}:{[fields[type]]:[value]};
   route.rules.push({...match,...target==='REJECT'?{action:'reject'}:{action:'route',outbound:target}});
  }
- const outbounds=[...groups.map(g=>({type:'selector',tag:g.name,outbounds:g.proxies})),
-  ...definitions.map(outbound),{type:'direct',tag:'DIRECT'}];
- return {format,body:JSON.stringify({outbounds,route},null,2)+'\n'};
+ // An omitted final falls back to the first outbound. Never put the raw
+ // entry selector first, including when the final action is reject.
+ const ordered=topology?.viaGroup?groups.filter(g=>g.name!==topology.viaGroup).concat(groups.filter(g=>g.name===topology.viaGroup)):groups;
+ const outbounds=[...ordered.map(g=>({type:'selector',tag:g.name,outbounds:g.proxies})),
+  ...definitions.map(outbound),...topology?[]:[{type:'direct',tag:'DIRECT'}]];
+ return {format,...topology?{topology}:{},body:JSON.stringify({outbounds,route},null,2)+'\n'};
 }
 export function validateNative(config,output){
  if(output!==config.body||!output)fail();
- if(config.format==='surge'){
-  if(!/^\[General\]\n[\s\S]*\n\[Proxy\]\n.+\n[\s\S]*\[Proxy Group\]\n.+\n[\s\S]*\[Rule\]\n[\s\S]*FINAL,[^,\n]+\n$/.test(output))fail();
-  return;
- }
+ if(config.format==='xray')return validateXray(JSON.parse(output));
+ if(config.format!=='sing-box')return validateIni(config,output);
  const {outbounds,route}=JSON.parse(output);
  const tags=new Set(outbounds.map(n=>n.tag));
+ if(config.topology){
+  const {edges,viaGroup}=config.topology;
+  const paths=new Set(edges.map(([name])=>name));
+  const valid=name=>paths.has(name)||name!==viaGroup&&outbounds.some(n=>n.type==='selector'&&n.tag===name);
+  if(!paths.size||!valid(outbounds[0]?.tag)||!route.final&&route.rules.at(-1)?.action!=='reject'||
+    route.rules[0]?.network!=='udp'||route.rules[0]?.action!=='reject'||outbounds.some(n=>n.type==='direct')||
+    edges.some(([exit,via])=>!tags.has(via)||via===exit||paths.has(via)||outbounds.find(n=>n.tag===exit)?.detour!==via)||
+    outbounds.some(n=>n.type==='selector'&&n.tag!==viaGroup&&n.outbounds.some(t=>!valid(t)))||
+    route.final&&!valid(route.final)||route.rules.some(r=>r.action!=='reject'&&!valid(r.outbound)))fail();
+ }
  if(tags.size!==outbounds.length||!route.rules||route.final&&!tags.has(route.final)||
     route.rules.some(r=>r.action!=='reject'&&!tags.has(r.outbound))||
     outbounds.some(n=>n.type==='selector'&&(!n.outbounds.length||n.outbounds.some(t=>!tags.has(t)))))fail();

@@ -45,7 +45,7 @@ export function ordinarySettings(target,input={}){
  for(const key of ['format','clientVersion','allowNewAdmissions','window','policy','templateId','inherit','local','regionFallback','allowExternal','pinFronts','excludeFronts'])
   if(Object.hasOwn(input,key))common[key]=input[key];
  if(!common.policy&&target==='concord')common.policy={type:'smart'};
- const s=settings(common);
+ const s=settings(common,true);
  return {...s,routingMode:'ordinary',mode:selectionMode==='manual'?'fixed':'follow',
   selectionMode,by,regionLimit,totalLimit,regionRules,globalGroup,regionGroups,
   manualNodes:[...new Set(manualNodes)]};

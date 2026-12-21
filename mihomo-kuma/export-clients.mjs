@@ -38,24 +38,71 @@ export const clients={
  generic:{...nodeFeed,label:'通用节点订阅',protocols:[...nodeFeed.protocols,'http','socks5','hysteria2']},
 };
 export const TARGETS=Object.keys(clients);
-export function clientFor(id){
+// A feed and a full configuration may use different syntax, MIME and protocols
+// even for the same application. Never infer the mode from a file extension.
+const textProfile={nodes:false,mime:'text/plain',extension:'conf',dns:['default'],rules:'有序域名、CIDR 和 FINAL',
+ transports:'TCP，严格 TLS',protocols:['ss','http','socks5','trojan'],policies:['select']};
+const xray={...textProfile,formats:['xray'],validator:'xray',version:'Xray 26.11.9',extension:'json',mime:'application/json',
+ chain:'sockopt.dialerProxy',rules:'单条完整路径，TCP，拒绝 UDP',protocols:['ss','http','socks5','trojan','vmess','vless'],
+ transports:'TCP、TLS、WS',single:true};
+const variants={
+ shadowrocket:{...textProfile,formats:['shadowrocket'],validator:'shadowrocket',version:'Shadowrocket 原生配置',
+  protocols:[...textProfile.protocols,'vmess','vless'],chain:'chain',policies:['select','fallback'],
+  importMode:'配置 → 添加远程 .conf，使用配置模式，更新时重新载入整份配置。「核对两跳」组初始拒绝，核实「代理通过」及断链拒绝后再切换'},
+ stash:{chain:'dialer-proxy',version:'Stash 主配置',importMode:'远程 YAML 配置，使用规则模式'},
+ surge:{chain:'underlying-proxy',importMode:'安装完整配置，使用规则模式。更新请从原地址重载'},
+ loon:{...textProfile,chain:'Proxy Chain',formats:['loon-conf'],validator:'loon-conf',extension:'lcf',
+  version:'Loon 完整配置',importMode:'导入完整 .lcf 配置，核对代理链顺序'},
+ singbox:{chain:'detour',importMode:'远程 JSON 配置，入站由客户端提供'},
+ v2rayn:{...xray,importMode:'下载 JSON 后添加 Xray 自定义配置，本地 SOCKS 10808，更新需重新导入'},
+ v2rayng:{...xray,importMode:'自定义 JSON 配置或完整配置订阅，本地 SOCKS 10808，先核对 App 导入结果'},
+ openclash:{chain:'dialer-proxy'},clashmi:{chain:'dialer-proxy'},cmfa:{chain:'dialer-proxy'}
+};
+// Evidence belongs to one tested target. Sharing a renderer or validator
+// does not automatically grant new applications the same verification.
+const mihomo='Mihomo 1.19.31',xrayBuild='Xray 26.11.9';
+const tested={
+ mihomo:{kernel:mihomo},concord:{kernel:'Concord 0.1.0+3'},
+ openclash:{kernel:mihomo,virtual:'OpenWrt 24.10.5 · OpenClash 0.48.002 订阅脚本与指定内核'},
+ cmfa:{kernel:mihomo,virtual:'Android 13 · CMFA 2.11.38'},
+ clashmi:{kernel:mihomo,partial:'Linux 1.0.34.2003 仅实测导入，应用内拨号待验'},
+ singbox:{kernel:'sing-box 1.12.14',virtual:'Ubuntu 24.04 · 命令行，测试补入站'},
+ v2rayn:{kernel:xrayBuild,virtual:'Ubuntu 24.04 · v2rayN 7.25.6 手动导入，内置 Xray 26.10.10'},
+ v2rayng:{kernel:xrayBuild,virtual:'Android 13 · v2rayNG 2.3.15 订阅'}
+};
+const chainClients={};
+for(const [id,base] of Object.entries(clients)){
+ const variant=variants[id];
+ if(variant)base.chain=variant.chain;
+ const merged={...base,...variant};
+ const {kernel=null,virtual=false,partial=''}=tested[id]??{};
+ const evidence={format:!!merged.chain,kernel,doubleHop:!!kernel,virtual,partial,device:false};
+ const level=!merged.chain?'暂不支持链式':[kernel?'双跳已验证 · '+kernel:'格式已验证',virtual||partial,'待真机验证'].filter(Boolean).join(' · ');
+ base.chainEvidence=evidence;
+ base.chainLevel=level;
+ chainClients[id]={...merged,chainEvidence:evidence,chainLevel:level,level,experimental:!!variant};
+}
+export const registryFor=ordinary=>ordinary?clients:chainClients;
+export function clientFor(id,ordinary=true){
  if(typeof id!=='string'||!Object.hasOwn(clients,id))throw Error('EXPORT_INVALID_TARGET');
- return clients[id];
+ return registryFor(ordinary)[id];
 }
 export function exportTarget(value='mihomo'){
  clientFor(value);
  return value;
 }
 export function clientSettings(target,ordinary,value={}){
- const c=clientFor(target),format=value.format??c.formats[0];
+ const c=clientFor(target,ordinary),format=value.format??c.formats[0];
  if(!ordinary&&!c.chain||!c.formats.includes(format)||value.clientVersion!==undefined&&value.clientVersion!==c.version)
   throw Error('EXPORT_INVALID_FORMAT');
  if(c.nodes&&(value.templateId||value.scene&&value.scene!=='legacy')||!c.legacy&&
    (value.local?.controller||value.local?.secret||value.local?.allowLan||value.local?.tun))throw Error('EXPORT_INVALID_SETTINGS');
+ if(!ordinary&&c.single&&(value.templateId||value.scene&&value.scene!=='fixed'||value.routingMode&&value.routingMode!=='per-back'||
+    Object.keys(value.business??{}).length))throw Error('EXPORT_INVALID_SETTINGS');
  return {format,clientVersion:c.version};
 }
 export function filenameFor(target,ordinary,profile=''){
  const name=ordinary?'ordinary-'+target:target==='mihomo'?'chain':target;
- return name+(profile?'-'+profile:'')+'.'+clientFor(target).extension;
+ return name+(profile?'-'+profile:'')+'.'+clientFor(target,ordinary).extension;
 }
-export const contentType=target=>clientFor(target).mime+'; charset=utf-8';
+export const contentType=(target,ordinary=true)=>clientFor(target,ordinary).mime+'; charset=utf-8';

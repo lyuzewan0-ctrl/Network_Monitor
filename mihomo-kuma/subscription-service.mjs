@@ -53,21 +53,22 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
  const existing=await fs.readdir(path.join(root,'runtime')).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
  for(const target of TARGETS){
   if(clientFor(target).legacy){await ensure(false,target);await ensure(true,target);}
-  else if(existing.includes('export-ordinary-'+target+'.dpapi')||existing.includes('publication-ordinary-'+target+'-token.dpapi'))await ensure(true,target);
+  if(!clientFor(target).legacy&&clientFor(target).chain&&(existing.includes('export-'+target+'.dpapi')||existing.includes('publication-'+target+'-token.dpapi')))await ensure(false,target);
+  if(!clientFor(target).legacy&&(existing.includes('export-ordinary-'+target+'.dpapi')||existing.includes('publication-ordinary-'+target+'-token.dpapi')))await ensure(true,target);
  }
  const profiles=await new ExportProfiles(root,{publications,exporters,network,options,clock}).init();
  const readonly=createPublicationServer(publications,network);
  const funnel=network.funnel?createPublicationServer(publications,network,true):null;
  const server=http.createServer(async(req,res)=>{
   const send=(code,value)=>{res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
+  const ordinary=req.url.startsWith('/ordinary/');
   const download=(output,target)=>{
    if(!output)return send(404,{error:'EXPORT_NOT_GENERATED'});
-   res.writeHead(200,{'Content-Type':contentType(target),'Cache-Control':'no-store'});res.end(output);
+   res.writeHead(200,{'Content-Type':contentType(target,ordinary),'Cache-Control':'no-store'});res.end(output);
   };
   if(req.headers.host!==SUBSCRIPTION_HOST||req.headers['x-subscription-control']!=='1'||req.headers.origin)return send(403,{error:'LOCAL_CONTROL_ONLY'});
   try{
    const url=new URL(req.url,'http://127.0.0.1');
-   const ordinary=url.pathname.startsWith('/ordinary/');
    const pathname=ordinary?url.pathname.slice('/ordinary'.length):url.pathname;
    const prefix=pathname.startsWith('/concord/'),resource=prefix?pathname.slice('/concord'.length):pathname;
    const named=resource.match(/^\/profiles\/([0-9a-f]{24})(\/[a-z-]+)$/);
@@ -116,7 +117,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
      }
      return send(200,preview);
     }
-    if(route==='/export-template')return send(200,await templatesOwner().importTemplate(input));
+    if(route==='/export-template')return send(200,await templatesOwner().importTemplate(input,ordinary));
     if(route==='/export')return download(await exporter.generate(input.token,input.confirm),target);
     if(route==='/export-automation'){await exporter.configureAutomation(input);return await state();}
     if(route==='/export-run'){await exporter.run();return await state();}

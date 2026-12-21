@@ -124,7 +124,9 @@ function modeControls(){
  const available=supported&&typeof draft.guided==='boolean';
  const guided=available&&draft.guided,mode=$('routingMode').value;
  const grouped=guided&&mode==='per-back',free=guided&&mode==='free',pairs=guided&&mode==='fixed-paths';
- $('modePicker').hidden=!available;
+ $('modePicker').hidden=!available||!!capability?.single;
+ $('chooseFree').disabled=$('choosePairs').disabled=draft.scene==='fixed';
+ $('chooseFree').hidden=!!capability?.experimental&&!['mihomo','stash','sing-box'].includes(capability.validator);
  for(const [key,id] of Object.entries(modes))$(id).setAttribute('aria-pressed',String(guided&&key===mode));
  $('legacyRecipe').hidden=!available||guided;
  $('legacyRecipe').textContent='正在沿用原有配置（'+({'per-back':'按后置分组',free:'自由搭配','fixed-paths':'固定组合'})[mode]+'）。选择上方方式可改用简化设置，只修改草稿。';
@@ -138,7 +140,8 @@ function modeControls(){
  $('pinFrontCard').hidden=$('pinBackCard').hidden=$('memberPicker').hidden=pairs;
  $('pickerTitle').textContent=pairs?'指定前置与后置':'固定前置、后置或指定组合';
  $('manualTools').hidden=!pairs;
- $('groupScopeField').hidden=$('groupDefault').hidden=!grouped;
+ $('groupScopeField').hidden=!grouped||draft.scene==='fixed';
+ $('groupDefault').hidden=!grouped||!!capability?.single;
  $('groupWindow').hidden=pairs;
  $('freeFrontField').hidden=$('freeBackField').hidden=!free;
  $('exitEditor').hidden=free;
@@ -193,9 +196,10 @@ function renderEditor(p,updated=false){
  const paths=p.monitoredPaths??[],pins=new Set(p.monitorPins??[]);
  const selected=new Set(p.selected.map(n=>n.id));
  const stats=new Map((p.monitoredBacks??[]).map(n=>[n.key,n]));
- const chosen=new Set(s.groupScope==='custom'?s.selectedBacks:s.groupScope==='pinned'?pins:stats.keys());
+ const locked=s.scene==='fixed';
+ const chosen=new Set(locked?[s.fixedBack]:s.groupScope==='custom'?s.selectedBacks:s.groupScope==='pinned'?pins:stats.keys());
  const hard=new Set([...s.pinBacks,...s.pinPairs.map(id=>id.split('::')[1])]);
- const included=k=>!s.excludeBacks.includes(k)&&(chosen.has(k)||hard.has(k));
+ const included=k=>!s.excludeBacks.includes(k)&&(chosen.has(k)||!locked&&hard.has(k));
  const fixed=new Set(s.fixedPairs);
  const keys=new Set([...stats.keys(),...pins,...(grouped?[...hard,...(s.groupScope==='custom'?s.selectedBacks:[])]:s.fixedPairs.map(id=>id.split('::')[1]))]);
  const rows=[...paths];
@@ -204,6 +208,7 @@ function renderEditor(p,updated=false){
  }
  hint.textContent=grouped?({all:'预览或自动发布时，按每个在监后置分别选前置。',pinned:'每次读取监控中固定的后置和固定组合所在组。取消固定后，下次更新移除。',custom:'仅优选勾选的后置。'}[s.groupScope]+
   ' 只使用有正式成绩的在监组合。'+(p.monitoredPaths?.some(n=>n.awaitingRotation)&&!$('allowNewAdmissions').checked?' 待轮换的组合暂不优选。':'')+(s.groupScope!=='custom'?' 勾选调整会切换为自定义。':'')+(hard.size?' 手动固定的成员额外保留，可在下方解除。':'')):'展开后置勾选具体组合，名单不会随监控池轮换。';
+ if(locked)hint.textContent=capability?.single?'每轮根据正式成绩选一条完整路径。客户端更新前，失效连接将被阻断。':'在上方指定后置。仅在该后置内按正式成绩选前置，切换后置需要重新预览。';
  if(!grouped&&!updated)count.textContent='已指定 '+fixed.size+' 条组合';
  editor.replaceChildren();
  if(!keys.size){editor.append(E('p','暂时没有在监组合。请在链式监控中添加后置。'));return;}
@@ -222,9 +227,9 @@ function renderEditor(p,updated=false){
   });
   title.className='recipe-name';title.title=name;title.setAttribute('aria-expanded',String(!body.hidden));
   if(grouped){
-   const check=E('input');check.type='checkbox';check.checked=included(key);check.disabled=hard.has(key);
+   const check=E('input');check.type='checkbox';check.checked=included(key);check.disabled=locked||hard.has(key);
    check.setAttribute('aria-label','导出 '+name);
-   if(check.disabled)check.title='请先在手动固定与排除中解除固定';
+   if(check.disabled)check.title=locked?'仅在上方指定后置':'请先在手动固定与排除中解除固定';
    check.onchange=()=>{
     if(s.groupScope!=='custom'){
      s.selectedBacks=[...keys].filter(k=>included(k)&&!hard.has(k));
@@ -243,7 +248,7 @@ function renderEditor(p,updated=false){
    for(const delta of [-1,1]){
     const btn=button(delta<0?'−':'＋',()=>adjust(delta));
     btn.setAttribute('aria-label',name+(delta<0?' 减少':' 增加')+'导出名额');
-    btn.disabled=!check.checked||(delta<0?limit<=1:limit>=100);
+    btn.disabled=!!capability?.single||!check.checked||(delta<0?limit<=1:limit>=100);
     if(delta===1)step.append(E('strong',limit));
     step.append(btn);
    }
@@ -675,7 +680,7 @@ $('generate').onclick=async()=>{
   if(downloadUrl)URL.revokeObjectURL(downloadUrl);
   downloadUrl=URL.createObjectURL(blob);const a=$('download');a.href=downloadUrl;a.download=filename;a.hidden=false;a.click();
   $('status').textContent=clientName+' 配置已校验并发布。';
-  $('actionStatus').textContent='发布成功，已发起浏览器下载。各设备可刷新原订阅链接，无需重新导入。';
+  $('actionStatus').textContent=capability?.experimental?'已发布实验性配置并发起下载。'+capability.importMode:'发布成功，已发起浏览器下载。各设备可刷新原订阅链接，无需重新导入。';
   previewData=null;
  }catch(e){
   if(['EXPORT_PREVIEW_CHANGED','EXPORT_PREVIEW_BLOCKED'].includes(e.code))previewData=null;
@@ -943,21 +948,40 @@ function setupClient(s){
  if(!capability){$('outputControls').hidden=$('scenarioPanel').hidden=$('sceneField').hidden=true;return;}
  const c=capability;
  for(const [id,item]of Object.entries(registry))if(!item.legacy){
-  const opt=new Option(item.label+(!ordinary&&!item.chain?' · 仅普通代理':''),id);
+  const opt=new Option(item.label+(ordinary?'':' · '+(item.chain?item.chainEvidence?.doubleHop?'双跳已验证':'实验性':'暂不支持')),id);
   opt.disabled=!ordinary&&!item.chain;$('target').add(opt);
  }
  $('target').value=target;
  if(extended){
   clientName=c.label;
-  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+' · 普通代理';
-  filename='network-monitor-ordinary-'+target+(profileId?'-'+profileId:'')+'.'+c.extension;
+  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理');
+  filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
   $('publishedDownload').download=filename;
  }
  for(const f of c.formats)$('outputFormat').add(new Option((c.nodes?'仅节点 · ':'完整配置 · ')+f,f));
  $('outputFormat').onchange=changed;
  $('compatibility').textContent=c.importMode+' · '+c.level+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
-  (!ordinary?'。未经双跳验证的客户端仅开放普通代理。':'');
- $('templateField').hidden=$('importTemplate').hidden=!!c.nodes;
+  (c.experimental?'。实验性发布，请先验证断链拒绝。':'');
+ const rows=$('evidenceRows');
+ for(const [id,item] of Object.entries(registry)){
+  const e=item.chainEvidence;
+  if(!e)continue;
+  const row=E('div'),label=E('strong',item.label);
+  row.className='evidence-row'+(id===target?' current':'');
+  row.append(label);
+  if(!e.format)row.append(E('span','暂不支持 · 节点订阅无法保存链路'));
+  else{
+   const badges=E('div');
+   for(const [key,name] of [['format','格式'],['kernel','内核'],['doubleHop','双跳'],['virtual','虚拟机客户端'],['device','真机']]){
+    const badge=E('span',name+(e[key]?'已验证':'待验证'));
+    badge.className=e[key]?'evidence-ok':'evidence-todo';
+    badges.append(badge);
+   }
+   row.append(badges,E('small',[item.chain,e.kernel,e.virtual||e.partial].filter(Boolean).join(' · ')));
+  }
+  rows.append(row);
+ }
+ $('templateField').hidden=$('importTemplate').hidden=!!c.nodes||!!c.single;
  $('localOptions').hidden=!c.legacy;
 }
 async function start(){

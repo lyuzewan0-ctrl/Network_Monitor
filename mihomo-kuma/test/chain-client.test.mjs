@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fixture} from './export-fixture.mjs';
+import {chainClient,chainTargets,monitored} from './chain-client-fixture.mjs';
+import {clientFor,clientSettings,filenameFor} from '../export-clients.mjs';
+import {verifyFormat} from '../export-plan.mjs';
+import {yaml} from '../subscription-model.mjs';
+
+for(const target of chainTargets)test(target+' fixed exit, preview consent, rotation, changed IP, failure and rollback',async()=>{
+ const {m,data,evidence,restart,advance}=await chainClient(target);
+ const c=clientFor(target,false);
+ assert.ok((await m.prepare()).public.errors.length);
+ assert.throws(()=>clientSettings(target,false,{format:'base64'}));
+ await m.draft({settings:{fixedBack:'b1',verifiedOnly:true}});
+ const preview=await m.prepare(),p=preview.public;
+ assert.deepEqual(p.errors,[]);
+ assert.equal(p.counts.pairs,c.single?1:2);
+ assert.ok(p.risks.some(text=>text.includes('实验性')));
+ assert.doesNotMatch(JSON.stringify(p),/fixture-private/);
+ await assert.rejects(m.generate(p.token),/CONFIRM_REQUIRED/);
+ await assert.rejects(m.generate(p.token,'other'),/CONFIRM_REQUIRED/);
+ assert.equal(m.publishedLast,null);
+ const first=await m.generate(p.token,p.token);
+ await assert.rejects(m.generate(p.token,p.token),/PREVIEW_CHANGED/);
+ assert.doesNotMatch(first,/\bDIRECT\b|freedom/);
+ const name=p.policies[0].members[0].name;
+ if(c.formats[0]==='clash'){
+  const profile=yaml.parse(first);
+  const path=profile.proxies.find(n=>n.name===name);
+  assert.equal(path['dialer-proxy'],'前置｜前置 f1');
+  assert.ok(!profile['proxy-groups'].some(g=>g.proxies.includes(path['dialer-proxy'])));
+ }else{
+  const corrupt=first.replace(/chain=|underlying-proxy=|dialerProxy|detour|\[Proxy Chain\]/,'missing');
+  assert.notEqual(corrupt,first);
+  assert.throws(()=>verifyFormat({...preview.config,body:corrupt},corrupt,c));
+ }
+ if(target==='shadowrocket'){
+  assert.match(first,/close-if-proxy-chain-missing = true/);
+  assert.match(first,/udp-policy-not-supported-behaviour = REJECT/);
+  assert.match(first,/chain=前置｜前置 f1/);
+  assert.match(first,/核对两跳 · 节点选择 = select, REJECT, 节点选择/);
+  assert.match(first,/FINAL,核对两跳 · 节点选择\n$/);
+  const unsafe=first.replace('select, REJECT, 节点选择','select, 节点选择');
+  assert.throws(()=>verifyFormat({...preview.config,body:unsafe},unsafe,c));
+  assert.equal(filenameFor(target,false),'shadowrocket.conf');
+  assert.equal(filenameFor(target,true),'ordinary-shadowrocket.txt');
+ }
+ const missing=structuredClone(m.publishedLast);
+ if(c.formats[0]==='clash')missing.output=missing.output.replace(/dialer-proxy:/,'missing:');
+ else delete missing.config.topology;
+ assert.throws(()=>m.checkRecord(missing),/INVALID_RECORD/);
+ assert.throws(()=>m.checkRecord({...m.publishedLast,accepted:[]}),/INVALID_RECORD/);
+ const resumed=await restart();
+ assert.equal(resumed.publishedLast.output,first);
+ await resumed.configureAutomation({enabled:true,intervalMinutes:1});
+ data.sources.s.nodes[0].name='新名称';
+ await resumed.run();
+ assert.equal(resumed.publishedLast.output,first);
+ evidence.chain.ranking.targets[0].riskScore=12;
+ await resumed.run();
+ const second=resumed.publishedLast.output;
+ assert.notEqual(second,first);
+ assert.equal(resumed.publishedLast.selected[0].frontKey,'f2');
+ for(const proof of evidence.chain.exits)proof.ip='192.0.2.9';
+ await assert.rejects(resumed.run(),/EXIT_CHANGED/);
+ assert.equal(resumed.publishedLast.output,second);
+ evidence.chain.ranking.targets.length=0;
+ await assert.rejects(resumed.run(),/BLOCKED/);
+ assert.equal(resumed.publishedLast.output,second);
+ await resumed.rollback();
+ assert.equal(resumed.publishedLast.output,first);
+ assert.equal(resumed.automation().enabled,false);
+ const stale=await m.prepare();advance(900001);
+ await assert.rejects(m.generate(stale.public.token,stale.public.token),/PREVIEW_CHANGED/);
+});
+test('unsupported feeds, broken paths, unsafe fields and front bypass are refused',async()=>{
+ for(const id of ['generic','quantumultx'])assert.throws(()=>clientSettings(id,false));
+ for(const target of ['shadowrocket','surge','stash','singbox','loon','v2rayng']){
+  const {m,data}=await chainClient(target);
+  const recipe={...m.current(),fixedBack:'b1'};
+  for(const p of [data.sources.s.nodes[0],data.sources.b.nodes[0]]){
+   p.config.plugin='private-value';
+   const result=await m.prepare(recipe);
+   assert.ok(result.public.errors.length);
+   assert.doesNotMatch(JSON.stringify(result.public),/private-value/);
+   delete p.config.plugin;
+  }
+  if(clientFor(target,false).single)continue;
+  assert.ok((await m.prepare({...recipe,scene:'minimal',business:{final:'DIRECT'}})).public.errors.length);
+  assert.ok((await m.prepare({...recipe,fixedBack:'b2'})).public.errors.length);
+ }
+});
+test('Shadowrocket native SS to authenticated SOCKS with fallback and reserved value refusal',async()=>{
+ const {m,data}=await chainClient('shadowrocket');
+ data.sources.s.nodes[0].config={type:'ss',name:'ss',server:'::1',port:9001,cipher:'aes-128-gcm',password:'synthetic'};
+ const b=data.sources.b.nodes[0];Object.assign(b.config,{type:'socks5',udp:false});
+ await m.draft({settings:{fixedBack:'b1',policy:{type:'fallback'}}});
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ const body=await m.generate(p.token,p.token);
+ assert.match(body,/ss, ::1, 9001, method=aes-128-gcm, password=synthetic/);
+ assert.match(body,/socks5, 127.0.0.1, 19000, fixture, fixture-private, chain=/);
+ assert.match(body,/ = fallback, .+interval=300, timeout=5, url=https:/);
+ b.config.password='injected,chain=other';
+ assert.ok((await m.prepare()).public.errors.length);
+});
+test('Shadowrocket conversion keeps the original template and guards every business rule',async()=>{
+ const {m}=await chainClient('shadowrocket');
+ const raw='proxy-groups:\n  - {name: App, type: select, proxies: [__PROXY_NODES__]}\nrules: ["DOMAIN,example.test,App", "MATCH,App"]\n';
+ const source=await m.importTemplate({name:'example',raw});
+ const copy=await m.importTemplate({action:'convert',id:source.id,destination:'shadowrocket'});
+ assert.equal(m.templates()[source.id].raw,raw);
+ assert.notEqual(source.id,copy.id);
+ await m.draft({settings:{scene:'minimal',templateId:copy.id}});
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ const body=await m.generate(p.token,p.token);
+ assert.match(body,/核对两跳 · App = select, REJECT, App/);
+ assert.match(body,/DOMAIN,example.test,核对两跳 · App\nFINAL,核对两跳 · App/);
+});
+test('a lost proof cannot silently unpin a verified fixed exit',async()=>{
+ const {m,evidence}=await chainClient('shadowrocket');
+ await m.draft({settings:{fixedBack:'b1'}});
+ const p=(await m.prepare()).public;
+ const initial=await m.generate(p.token,p.token);
+ evidence.chain.exits=[];
+ await assert.rejects(m.run(),/EXIT_CHANGED|PREVIEW_BLOCKED/);
+ assert.equal(m.publishedLast.output,initial);
+ assert.equal(m.publishedLast.exitPins.b1,'192.0.2.8');
+});
+test('native names are allocated once before escaping, credentials retain strict validation',async()=>{
+ const {m,data}=await chainClient('shadowrocket');
+ for(const n of data.sources.s.nodes)n.name='[US] Seattle/1';
+ await m.draft({settings:{fixedBack:'b1'}});
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ const body=await m.generate(p.token,p.token);
+ assert.equal(new Set([...body.matchAll(/chain=(.+)/g)].map(m=>m[1])).size,2);
+ assert.doesNotMatch(body,/\[US\]/);
+});
+for(const target of chainTargets.filter(id=>!clientFor(id,false).single)){
+ test(target+' explicit pairs, multiple exits and free selector boundaries',async()=>{
+  const {m,data,evidence,restart}=await chainClient(target);
+  data.sources.b.nodes.push(fixture().data.sources.b.nodes[1]);
+  Object.assign(evidence,monitored(data));
+  const fixedPairs=['f1::b2','f2::b1'];
+  for(const routingMode of ['fixed-paths','per-back','free']){
+   await m.draft({settings:{scene:'minimal',routingMode,fixedPairs,frontLimit:2,backLimit:2}});
+   const p=(await m.prepare()).public;
+   if(routingMode==='free'&&['shadowrocket','surge','loon'].includes(target)){
+    assert.match(p.errors.join(' '),/前置选择器/);
+    continue;
+   }
+   assert.deepEqual(p.errors,[]);
+   assert.equal(p.counts.pairs,routingMode==='fixed-paths'?2:4);
+   const text=await m.generate(p.token,p.token);
+   assert.equal((await restart()).publishedLast.output,text);
+   assert.doesNotMatch(text,/\bDIRECT\b/);
+   if(routingMode==='fixed-paths')assert.deepEqual(m.publishedLast.selected.map(n=>n.id).sort(),fixedPairs);
+   if(routingMode==='free'){
+    if(target==='singbox')assert.notEqual(JSON.parse(text).outbounds[0].tag,'前置选择');
+    const restricted=await m.prepare({...m.current(),excludePairs:['f2::b2']});
+    const {fronts,backs,pairs}=restricted.public.counts;
+    assert.equal(pairs,fronts*backs);
+    assert.ok(pairs<4&&!restricted.selection.selected.some(n=>n.id==='f2::b2'));
+   }
+  }
+ });
+}

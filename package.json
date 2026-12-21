@@ -14,6 +14,10 @@
     "chain": "node mihomo-kuma/chain-service.mjs",
     "connectivity": "node proxy-sync/proxy-sync.mjs",
     "test": "node --test --test-concurrency=3 test/*.test.mjs mihomo-kuma/test/*.test.mjs proxy-sync/test/*.test.mjs webshare-sync/test/*.test.mjs",
+    "lab:prepare": "node lab/prepare.mjs",
+    "lab:profiles": "node lab/profiles.mjs",
+    "lab:windows": "node lab/windows.mjs",
+    "lab:android": "node lab/android-run.mjs cmfa && node lab/android-run.mjs v2rayng",
     "test:platform": "node --test test/*.test.mjs"
   },
   "dependencies": {

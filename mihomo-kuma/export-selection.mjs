@@ -7,7 +7,7 @@ import {excludedAt,proofAllowed} from './manual-exclusions.mjs';
 import {DEFAULT_POLICY,normalizePolicy,pathEvidence,comparePolicy} from './path-policy.mjs';
 export const DEFAULT_EXPORT={allowNewAdmissions:false,guided:false,groupScope:'all',selectedBacks:[],independent:false,perBackLimit:5,pathRules:{},diverse:false,confirmChanges:false,scope:'pool-first',mode:'follow',routingMode:'fixed-paths',target:'mihomo',policy:DEFAULT_POLICY,frontLimit:9,backLimit:5,pairLimit:45,window:'24h',verifiedOnly:false,pinFronts:[],pinBacks:[],pinPairs:[],excludeFronts:[],excludeBacks:[],excludePairs:[],fixedPairs:[],templateId:'',inherit:{rules:true,dns:true,hosts:true,sniffer:true,ipv6:true,geo:true,connections:true},local:{port:7890,allowLan:false,controller:'',secret:'',tun:false},regionFallback:'chain',allowExternal:false};
 export const pairId=(f,b)=>f+'::'+b;
-export function settings(value={}){
+export function settings(value={},ordinary=false){
  const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
  const bad=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
  if(typeof s.guided!=='boolean'||!['all','pinned','custom'].includes(s.groupScope))bad();
@@ -24,7 +24,7 @@ export function settings(value={}){
   if(!key||key.length>200||!rule||!['risk','latency'].includes(rule.by)||
      (rule.limit!==undefined&&(!Number.isInteger(rule.limit)||rule.limit<1||rule.limit>100))||Object.keys(rule).some(k=>!['limit','by'].includes(k)))bad();
  }
- s.policy=normalizePolicy(s.target,s.policy);
+ s.policy=normalizePolicy(s.target,s.policy,ordinary);
  for(const [k,max] of [['frontLimit',100],['backLimit',100],['pairLimit',1000]])if(!Number.isInteger(s[k])||s[k]<1||s[k]>max)bad();
  for(const k of ['pinFronts','pinBacks','pinPairs','excludeFronts','excludeBacks','excludePairs','fixedPairs','selectedBacks']){if(!Array.isArray(s[k])||s[k].length>2000||s[k].some(x=>typeof x!=='string'||x.length>200))bad();s[k]=[...new Set(s[k])];}
  for(const v of [s.verifiedOnly,s.allowExternal,...Object.values(s.inherit),s.local.allowLan,s.local.tun])if(typeof v!=='boolean')bad();

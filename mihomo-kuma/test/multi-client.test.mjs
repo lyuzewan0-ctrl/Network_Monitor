@@ -149,7 +149,7 @@ test('unsupported fields never silently dropped, confirm only this preview, pinn
  assert.ok(failed.public.errors.length);
  assert.doesNotMatch(JSON.stringify(failed.public),/secret-info/);
  await assert.rejects(m.draft({settings:{templateId:'bad'}}));
- assert.throws(()=>clientSettings('shadowrocket',false),/FORMAT/);
+ assert.throws(()=>clientSettings('shadowrocket',false,{format:'base64'}),/FORMAT/);
 });
 test('Stash uses a local-settings-free YAML subset',async()=>{
  const {m}=await isolated('stash');
@@ -171,7 +171,7 @@ for(const target of ['openclash','clashmi','cmfa'])test(target+' omits local set
  assert.deepEqual(p.public.errors,[]);
  const raw=await m.generate(p.public.token);
  assert.doesNotMatch(raw,/mixed-port|allow-lan|external-controller|tun:|secret:|dns:/);
- assert.throws(()=>clientSettings(target,false));
+ assert.throws(()=>clientSettings(target,false,{format:'uri'}));
  if(target==='openclash')await assert.rejects(m.draft({settings:{dnsMode:'fake-ip'}}));
 });
 

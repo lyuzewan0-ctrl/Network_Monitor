@@ -16,7 +16,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   library=list;
   const pick=$('templateId');
   pick.replaceChildren(new Option('使用内置场景',''));
-  const convert=['surge','sing-box','stash'].includes(client.validator);
+  const convert=['surge','sing-box','stash','shadowrocket','loon-conf'].includes(client.validator);
   for(const [label,items]of [['我的模板',list.filter(t=>t.format==='converted'||!convert&&t.format==='clash')],
     ['可转换模板 · Clash',list.filter(t=>convert&&t.format==='clash')]]){
    if(!items.length)continue;
@@ -42,7 +42,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  }
  function renderBusiness(){
   const s=getDraft(),box=$('business'),fixed=s.scene==='fixed';
-  const items=[['off','关闭'],['proxy','代理'],...fixed?[]:[['DIRECT','直连']],['REJECT','拒绝'],
+  const items=[['off','关闭'],['proxy','代理'],...fixed||client.experimental?[]:[['DIRECT','直连']],['REJECT','拒绝'],
    ...(latest?.policies??[]).map(g=>['exit:'+g.backKey,g.name])];
   box.replaceChildren();
   for(const [index,item] of state.catalog.entries()){
@@ -57,13 +57,14 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  }
  function render(){
   const s=getDraft(),custom=!!s.templateId;
-  $('sceneField').hidden=client.nodes||custom;
+  $('sceneField').hidden=client.nodes||custom||client.single;
+  $('libraryPanel').hidden=!!client.single;
   $('scenarioPanel').hidden=!!client.nodes;
   if(client.nodes)return;
   if(custom&&!library.some(t=>t.id===s.templateId))$('templateId').add(new Option('绑定的模板已缺失',s.templateId));
   $('templateId').value=s.templateId;
   $('scene').value=s.scene;
-  $('businessPanel').hidden=custom||s.scene==='legacy';
+  $('businessPanel').hidden=!!client.single||custom||s.scene==='legacy';
   $('fixedField').hidden=s.scene!=='fixed'||custom;
   const choices=[['','请选择后置'],...(latest?.members??[]).filter(n=>n.kind==='back'&&n.available).map(n=>[n.key,n.name])];
   if(s.fixedBack&&!choices.some(([k])=>k===s.fixedBack))choices.push([s.fixedBack,'原后置已失效']);
@@ -94,9 +95,11 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  function useScene(scene){
   const s=getDraft();s.scene=scene;s.business={};
   if(scene==='fixed'&&s.routingMode!=='per-back')chooseMode('per-back');
+  $('groupScopeField').hidden=scene==='fixed'||s.routingMode!=='per-back';
+  if(!ordinary)$('chooseFree').disabled=$('choosePairs').disabled=scene==='fixed';
   render();changed();
  }
- menu($('scene'),[['legacy','原有简洁模式'],...Object.entries(state.scenes).filter(([k])=>!ordinary||k!=='fixed')],'legacy');
+ menu($('scene'),[['legacy','原有简洁模式'],...Object.entries(state.scenes).filter(([k])=>ordinary?k!=='fixed':!client.experimental||['fixed','minimal'].includes(k))],'legacy');
  $('recommended').onclick=()=>useScene(recommended);
  $('scene').onchange=()=>useScene($('scene').value);
  $('fixedBack').onchange=()=>{getDraft().fixedBack=$('fixedBack').value;changed();};

@@ -28,6 +28,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  for(const k of localKeys)if(doc[k]!==undefined)note('未采用',k,'使用本次本机设置，来源监听器与密钥不复制');
  if(doc.profile)note('未采用','profile','来源运行状态与选择缓存不复制');
  const ordinary=s.routingMode==='ordinary';
+ const extendedChain=!ordinary&&!['mihomo','concord'].includes(s.target);
  // Keep imported rule references to 节点选择 pointing to the actual node picker.
  const selector=ordinary?groups.findIndex(g=>g.name==='节点选择'):-1;
  if(selector>=0){
@@ -55,6 +56,12 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  if(free)for(const key of backKeys){const b=byKey.get(key);entries.push({id:'back:'+key,base:b.name,source:b.sourceName});}
  else if(!ordinary)for(const p of rows){const f=byKey.get(p.frontKey),b=byKey.get(p.backKey);entries.push({id:'pair:'+p.id,tag:tags.get(b.key),base:perBack&&!legacy?f.name+' · '+tags.get(b.key):f.name+' → '+b.name,source:f.sourceName+' → '+b.sourceName});}
  if(perBack)for(const key of backKeys)entries.push({id:'exit:'+key,base:(legacy?'出口｜':'')+byKey.get(key).name});
+ // Escape display labels before allocating aliases so groups, rules and
+ // preview all use the same unique name. Credentials are never rewritten.
+ if(!ordinary&&['shadowrocket','surge','loon-conf'].includes(s.format)){
+  const label=str=>str.replace(/[,;#=\[\]"'\\/\u2028\u2029]/gu,'·');
+  for(const e of entries)for(const key of ['base','tag','source'])if(e[key])e[key]=label(e[key]);
+ }
  const stable=perBack||ordinary&&(s.policy.type==='smart'||Object.values(s.policy.overrides).includes('smart'));
  const names=stable&&legacy?legacyNames(entries,occupied,previousAliases):stable?policyNames(entries,occupied,previousAliases,inventory):readableNames(entries,occupied);
  const fNames=new Map(),pairNames=new Map(),proxies=[],naming=[],exitGroups=[],policies=[];
@@ -89,6 +96,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
   pairNames.set(p.id,name);
   if(emitted.has(name))continue;
   emitted.add(name);
+  if(extendedChain&&b.config['dialer-proxy'])errors.push('后置已带有其他拨号依赖，请先核对来源。');
   proxies.push({...structuredClone(b.config),name,'dialer-proxy':dialer});
   naming.push({kind:free?'出口':'固定组合',name,source:free?b.sourceName:f.sourceName+' → '+b.sourceName,dialer});
  }
@@ -118,7 +126,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
   for(const key of ['use','include-all','include-all-proxies','include-all-providers','filter','exclude-filter','exclude-type'])if(g[key]!==undefined){delete g[key];note('已调整',g.name+'.'+key,'已按所选具体链路展开，防止重新引入全部节点');}
   if(g['dialer-proxy']){delete g['dialer-proxy'];note('未采用',g.name+'.dialer-proxy','拨号关系由具体链式节点定义');}
   if(g['selected']){delete g.selected;note('未采用',g.name+'.selected','重新选择具体链路');}
-  if(!supportedType(s.target,g.type))errors.push('不兼容的策略组类型：'+g.name);
+  if(!supportedType(s.target,g.type,ordinary))errors.push('不兼容的策略组类型：'+g.name);
   if(g.type!=='select')note('已继承',g.name+'.type','保留来源业务策略类型；使用导出文件时按原参数健康检查，本次生成不发起探测');
   const compatible=new Set(['name','type','proxies','url','interval','timeout','tolerance','lazy','max-failed-times','strategy','expected-status','disable-udp','hidden','icon']);
   for(const k of Object.keys(g))if(!compatible.has(k)){delete g[k];note('未采用',g.name+'.'+k,'未知或不兼容策略组字段');}
@@ -152,7 +160,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  cycle(graph,'策略组');cycle(subEdges,'子规则');
  const picker={name:master,type:'select',proxies:ordinary?[...exitGroups.map(g=>g.name),...paths,'DIRECT']:paths.length?[...paths]:['REJECT']};
  const extra=[];
- if(standalone&&paths.length>1){
+ if(standalone&&paths.length>1&&['mihomo','concord'].includes(s.target)){
   const {url,interval,timeout,tolerance}=s.policy;
   const auto=unique('自动选择');
   // Keep a fixed exit as the initial choice. Cross-exit testing is opt-in.
@@ -167,5 +175,5 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  if(s.local.tun)note('已调整','tun','独立启用 TUN；使用该文件时可能需要管理员权限与系统路由授权');
  if(out['geox-url']||out['geo-auto-update'])dependencies.push('GEO 数据下载／自动更新');
  const deps=[...new Set(dependencies)];if(deps.length&&!s.allowExternal)errors.push('模板含外部依赖；请检查依赖清单并启用“保留外部依赖”，或调整模板／继承选项');
- return {master,config:out,notes,naming,policies,aliases:stable?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
+ return {master,config:out,notes,naming,policies,aliases:stable||extendedChain?Object.fromEntries(names):{},pathNames:Object.fromEntries(pairNames),possiblePairs:free?combinations:selection.selected.length,dependencies:deps,errors:[...new Set(errors)],template:template?{id:template.id,name:template.name,updatedAt:template.updatedAt,hash:template.hash}:null};
 }

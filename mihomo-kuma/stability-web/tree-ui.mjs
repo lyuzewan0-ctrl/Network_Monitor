@@ -111,7 +111,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
     const prefix='/api/subscriptions/'+(target==='concord'?'concord/':'')+(id?'profiles/'+id+'/':'');
     add.disabled=true;
     try{
-     await json(prefix+'export-draft',{target,action:'pin-monitored',frontKey:t.frontKey,backKey:t.backKey,version:t.version});
+     await json(prefix+'export-draft?target='+target,{target,action:'pin-monitored',frontKey:t.frontKey,backKey:t.backKey,version:t.version});
      close();showMessage('已加入所选导出草稿。已打开的配置页请刷新后再编辑。');
     }catch{status.textContent='加入失败，请核对组合版本、指定后置、排除设置和订阅状态。';add.disabled=false;}
    });
@@ -119,8 +119,10 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
     const target=client.value;
     add.disabled=true;profile.replaceChildren();
     try{
-     const state=await json('/api/subscriptions/'+(target==='concord'?'concord/':'')+'export-state');
+     const state=await json('/api/subscriptions/'+(target==='concord'?'concord/':'')+'export-state?target='+target);
      if(client.value!==target||state.target!==target)return;
+     for(const [id,c] of Object.entries(state.clients??{}))if(c.chain&&![...client.options].some(o=>o.value===id))
+      client.add(new Option(c.label+(c.legacy?'':' · 实验性'),id));
      for(const item of state.profiles??[{id:'',name:'默认订阅'}])profile.add(new Option(item.name,item.id));
      add.disabled=!profile.options.length;status.textContent='';
     }catch{status.textContent='无法读取订阅列表，请重试。';}

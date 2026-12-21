@@ -7,7 +7,7 @@ import path from 'node:path';
 
 // Keep the ports bound throughout the test, including subscription service
 // restarts. Nothing can take their place during DPAPI or core validation.
-export async function fixture(t){
+export async function fixture(t,{evidence}={}){
  const root=await fs.mkdtemp(path.join(os.tmpdir(),'nm-dual-publication-'));
  const saved=process.env.NETWORK_MONITOR_CONFIG;
  const sockets={},ports={};
@@ -63,7 +63,7 @@ export async function fixture(t){
  const feed={front:[node('前置甲',19101),node('前置乙',19102)],back:[node('固定后置',19103)]};
  let time=1792400000000;
  const options={
-  clock:()=>time,evidence:()=>({healthy:true,ordinary:[],chain:{}}),
+  clock:()=>time,evidence:()=>evidence?evidence(service.manager.data):({healthy:true,ordinary:[],chain:{}}),
   subscriptions:{fetch:async url=>{
    assert.equal(url.hostname,'fixtures.invalid');
    const kind=url.pathname.slice(1);

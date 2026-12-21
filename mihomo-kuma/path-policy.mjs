@@ -1,4 +1,4 @@
-import {clients} from './export-clients.mjs';
+import {clients,clientFor} from './export-clients.mjs';
 import {digest} from './core.mjs';
 import {RANKING_POLICY} from './stability-analysis.mjs';
 
@@ -8,16 +8,16 @@ export const DEFAULT_POLICY = Object.freeze({
   minWeight:0.5, maxWeight:1.5, weightStep:0.05, overrides:Object.freeze({})
 });
 
-export const supportedType = (target,type) =>
-  Object.hasOwn(clients,target) && clients[target].policies.includes(type);
+export const supportedType = (target,type,ordinary=false) =>
+  Object.hasOwn(clients,target) && clientFor(target,ordinary).policies.includes(type);
 
-export function normalizePolicy(target,input={}) {
+export function normalizePolicy(target,input={},ordinary=false) {
   const invalid = () => { throw Error('EXPORT_INVALID_SETTINGS'); };
   const record = o => o && typeof o==='object' && !Array.isArray(o);
   if(!Object.hasOwn(clients,target) || !record(input) ||
      Object.keys(input).some(key=>!Object.hasOwn(DEFAULT_POLICY,key))) invalid();
   const p={...DEFAULT_POLICY,...input};
-  if(!supportedType(target,p.type) ||
+  if(!supportedType(target,p.type,ordinary) ||
      !['consistent-hashing','round-robin','sticky-sessions'].includes(p.strategy)) invalid();
   if(typeof p.url!=='string' || p.url.length>2048 || !/^https?:\/\/[^\s\\]+$/i.test(p.url)) invalid();
   let url;
@@ -32,7 +32,7 @@ export function normalizePolicy(target,input={}) {
   if(p.weightStep>Number((p.maxWeight-p.minWeight).toFixed(3))) invalid();
   if(!record(p.overrides) || Object.keys(p.overrides).length>2000) invalid();
   for(const [key,type] of Object.entries(p.overrides)){
-    if(!key || key.length>200 || /[\x00-\x1f]/.test(key) || !supportedType(target,type)) invalid();
+    if(!key || key.length>200 || /[\x00-\x1f]/.test(key) || !supportedType(target,type,ordinary)) invalid();
   }
   return {...p,overrides:{...p.overrides}};
 }

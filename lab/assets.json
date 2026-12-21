@@ -1,0 +1,310 @@
+{
+  "windows": {
+    "Xray-windows-64.zip": [
+      "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
+      "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d"
+    ],
+    "sing-box-1.12.14-windows-amd64.zip": [
+      "https://github.com/SagerNet/sing-box/releases/download/v1.12.14/sing-box-1.12.14-windows-amd64.zip",
+      "aa57fe949c34bcb8f48cc9335e9af0f0f78c94e5bbe542ee00a26c7e3a3d7cd1"
+    ]
+  },
+  "linux": {
+    "sing-box_1.12.14_linux_amd64.deb": [
+      "https://github.com/SagerNet/sing-box/releases/download/v1.12.14/sing-box_1.12.14_linux_amd64.deb",
+      "c5dbbab14879414466265c2fe8d74498c8e63fd67bbf11d87feff9382599c714"
+    ],
+    "v2rayN-linux-64.deb": [
+      "https://github.com/2dust/v2rayN/releases/download/7.25.6/v2rayN-linux-64.deb",
+      "b7220c636d17b925814804d4171cba9b3aa1f771baae8b570403f2c8850406e8"
+    ],
+    "clashmi_1.0.34.2003_linux_amd64.deb": [
+      "https://github.com/KaringX/clashmi/releases/download/v1.0.34.2003/clashmi_1.0.34.2003_linux_amd64.deb",
+      "9a8df13cfe69f3a0f65301597db03de86383940ccf277afd2c954936751a7d5e"
+    ],
+    "desktop/libxdo3.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdotool/libxdo3_3.20160805.1-5build1_amd64.deb",
+      "3506c2824a74255439813f824a1629387452d52c6efd6d7916b8b54e458175e8"
+    ],
+    "desktop/xdotool.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdotool/xdotool_3.20160805.1-5build1_amd64.deb",
+      "58a202c74bce31ca2d72d4d514942a5ab6191932696adc5d21d909c9216b13cb"
+    ],
+    "desktop/xvfb.deb": [
+      "https://archive.ubuntu.com/ubuntu/pool/universe/x/xorg-server/xvfb_21.1.12-1ubuntu1.5_amd64.deb",
+      "fe29208e58785efdda1f5c49dad7923c70403f76f9b559c045248921033e193f"
+    ]
+  },
+  "android": {
+    "v2rayNG_2.3.15_x86_64.apk": [
+      "https://github.com/2dust/v2rayNG/releases/download/2.3.15/v2rayNG_2.3.15_x86_64.apk",
+      "6c5276597d913c1330334b99d03b273201834cf475ab6aa709f7413097613bd5"
+    ],
+    "cmfa-2.11.38-meta-x86_64-release.apk": [
+      "https://github.com/MetaCubeX/ClashMetaForAndroid/releases/download/v2.11.38/cmfa-2.11.38-meta-x86_64-release.apk",
+      "24880b9b776097e2c302c41b05d56d8c629a688fb103de1615eaa929dc46ef4d"
+    ],
+    "emulator-windows_x64-16970787.zip": [
+      "https://dl.google.com/android/repository/emulator-windows_x64-16970787.zip",
+      "d069eab462ea1da4a18e21b0887c4f95ea240ffba26a1760db056a6f1b0c0338"
+    ],
+    "platform-tools_r37.0.3-win.zip": [
+      "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip",
+      "89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d"
+    ],
+    "x86_64-33_r02.zip": [
+      "https://dl.google.com/android/repository/sys-img/android/x86_64-33_r02.zip",
+      "297a7384ceb7a3d050d78c98c11e166dd3985ccb72bfa6d13b56b71a4aa5bc22"
+    ]
+  },
+  "openwrt": {
+    "mihomo-linux-amd64-v1-v1.19.31.gz": [
+      "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.31/mihomo-linux-amd64-v1-v1.19.31.gz",
+      "d4304c546c3cddcb6fafd4b4fddb0ba1a95ffa36606fda56d75db2e59ad24114"
+    ],
+    "luci-app-openclash_0.48.002_all.ipk": [
+      "https://github.com/vernesong/OpenClash/releases/download/v0.48.002/luci-app-openclash_0.48.002_all.ipk",
+      "f3f0d0514553aea8d542c62dc52ac26d1f79dbda24204280f1cb8ea7fff71e9e"
+    ],
+    "openwrt-24.10.5-x86-64-generic-ext4-rootfs.img.gz": [
+      "https://downloads.openwrt.org/releases/24.10.5/targets/x86/64/openwrt-24.10.5-x86-64-generic-ext4-rootfs.img.gz",
+      "276facc5a3251940399cab9880305afe62c225825e73e093d8c3df090dd3220b"
+    ],
+    "openwrt-24.10.5-x86-64-generic-kernel.bin": [
+      "https://downloads.openwrt.org/releases/24.10.5/targets/x86/64/openwrt-24.10.5-x86-64-generic-kernel.bin",
+      "2453476e27bcc5716e84ece27630c3e494e3d45a4d3240d55b7c3d630d3289c8"
+    ],
+    "ipk/ruby-yaml_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-yaml_3.3.14-r2_x86_64.ipk",
+      "367ae3bf130d165a2b9e64bdbfbe7631d8df64ba06ed45c7a5dc2e7ff966c346"
+    ],
+    "ipk/ruby_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby_3.3.14-r2_x86_64.ipk",
+      "b9db1957c62e32893c74f5d73549c0d274e91f4f3578822fb76ba607b42a6a84"
+    ],
+    "ipk/libruby3.3_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/libruby3.3_3.3.14-r2_x86_64.ipk",
+      "ba2ea4c28517bfee6d38a38aed66b371553a8a371e52bf425a3617c00deae523"
+    ],
+    "ipk/libgmp10_6.3.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libgmp10_6.3.0-r1_x86_64.ipk",
+      "8fdb46259972526e56908dceaaefcee25740db9d0fdefbe25a2a19dd7f993f3e"
+    ],
+    "ipk/zlib_1.3.2-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/zlib_1.3.2-r2_x86_64.ipk",
+      "b6c6f0e68d6a1a8be999086c8d6a4d635e73317dc1456e5514667db170aef764"
+    ],
+    "ipk/ruby-pstore_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-pstore_3.3.14-r2_x86_64.ipk",
+      "c6776a26ae42bb9230a31810fa8716890bb391d5f2e0013bbe9d9cffa10f8337"
+    ],
+    "ipk/ruby-digest_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-digest_3.3.14-r2_x86_64.ipk",
+      "fb45955dbc45e13fa524caf55ef79a7a00b057d4babe9777c12fddaae95a83af"
+    ],
+    "ipk/ruby-enc_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-enc_3.3.14-r2_x86_64.ipk",
+      "adb04478de2b7dec23ff90201bfde1f3d79c4bb09133bfa1af96bab56c9a63f9"
+    ],
+    "ipk/ruby-psych_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-psych_3.3.14-r2_x86_64.ipk",
+      "4a5357d83486caf8b1902c600b70861780598ae15188becd44045a2842b67e7f"
+    ],
+    "ipk/ruby-bigdecimal_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-bigdecimal_3.3.14-r2_x86_64.ipk",
+      "090fb3ee422d530079cc1e4d72fbef6d778ae64a17604d5fa2c81b1a016b58cd"
+    ],
+    "ipk/ruby-date_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-date_3.3.14-r2_x86_64.ipk",
+      "56c4541040d9ff9bc7408aa7e9474be6b64d366be57f64b40301440849c84bf6"
+    ],
+    "ipk/ruby-stringio_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-stringio_3.3.14-r2_x86_64.ipk",
+      "0cbc0fe4c5a718efc3ef57cfb601c6937b7d596e8ee3650d0c4de4a1a86097d2"
+    ],
+    "ipk/libyaml_0.2.5-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/libyaml_0.2.5-r1_x86_64.ipk",
+      "846140b608379d70c731a41e52c8a23b5674909c9e3981ae122e8790a3964c62"
+    ],
+    "ipk/bash_5.2.37-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/bash_5.2.37-r1_x86_64.ipk",
+      "10600f4861a9b447e959e1d6869a9ba8829b871c31b22f0d10fcb59ba7095793"
+    ],
+    "ipk/libncurses6_6.4-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libncurses6_6.4-r2_x86_64.ipk",
+      "55cd5c252579b0d96656efe840222f70a6fd92532067e470d9c060d642a4577e"
+    ],
+    "ipk/terminfo_6.4-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/terminfo_6.4-r2_x86_64.ipk",
+      "b66087925682e5810bdb6653107c9a987c5c6f024f85236eb8659bffa559d77e"
+    ],
+    "ipk/libreadline8_8.2-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libreadline8_8.2-r2_x86_64.ipk",
+      "e14fd9f47d733b723947285eb9d6ab91d67e81bcad71d526940d02db0236960f"
+    ],
+    "ipk/curl_8.23.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/curl_8.23.0-r1_x86_64.ipk",
+      "125949c6e8c61bf77635b10081b1ddcda8d8701e587f12e653986060c4d62999"
+    ],
+    "ipk/libcurl4_8.23.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/libcurl4_8.23.0-r1_x86_64.ipk",
+      "dc794d8ded4bac2769b043615225d4f820ce24462324b1fe40c7323a9a3fcc58"
+    ],
+    "ipk/libmbedtls21_3.6.8-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libmbedtls21_3.6.8-r1_x86_64.ipk",
+      "cd2446d42fa291d93572f6d7360be08e2c63de2d34d9b90277a252817e4d9fae"
+    ],
+    "ipk/libnghttp2-14_1.70.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/libnghttp2-14_1.70.0-r1_x86_64.ipk",
+      "44391f91e0f0f08a9e3cb2f2adab7a422232752fae2cf303677f43582a753063"
+    ],
+    "ipk/unzip_6.0-r9_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/unzip_6.0-r9_x86_64.ipk",
+      "7fe7c9480cfb47480b45214b07d54836dd39ef9c4c13f03ed4554f0f1f11b844"
+    ],
+    "ipk/ip-full_6.11.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/ip-full_6.11.0-r1_x86_64.ipk",
+      "b07c45215a6e75523df8e5c0ab3e3d8f94ad01356b93a7bc33609e7882f2faec"
+    ],
+    "ipk/libbpf1_1.5.0-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libbpf1_1.5.0-r1_x86_64.ipk",
+      "179eabc6d5471f201b44ee8b3543ecf88027745124ccd63b85688023d94a87bc"
+    ],
+    "ipk/libelf1_0.192-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libelf1_0.192-r1_x86_64.ipk",
+      "0912553efa61b11c136c0fb88253f08e70510c9d5515e41269ba1fb5c73d0bf4"
+    ],
+    "ipk/libmnl0_1.0.5-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libmnl0_1.0.5-r1_x86_64.ipk",
+      "6c182b2e8956adbbf2006dc6160c60e35d93b977c1f7141eca89fc9c1b08a788"
+    ],
+    "ipk/ruby-json_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-json_3.3.14-r2_x86_64.ipk",
+      "0eb078d0cebc90e4069842ad975886fa0eeabf65453a6776afb0b44c702ca03c"
+    ],
+    "ipk/ruby-ostruct_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-ostruct_3.3.14-r2_x86_64.ipk",
+      "865291fb74915df232231f1c9c6382a7946f052a414a812ebb7970a65ee7d378"
+    ],
+    "ipk/ruby-fileutils_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-fileutils_3.3.14-r2_x86_64.ipk",
+      "92c6027a3184ff2930d77e41c024aadf4c355bbcd5ea5ff543f0664ae600d56a"
+    ],
+    "ipk/ruby-etc_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-etc_3.3.14-r2_x86_64.ipk",
+      "50c6a238c6b88f01833b0b62713e22c1a49393fe7e9797caa44fed17372d1344"
+    ],
+    "ipk/ruby-rbconfig_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-rbconfig_3.3.14-r2_x86_64.ipk",
+      "d2e1c0a6d4562674ce7923d7590163b9e80a36a5f8d65d919e6e18017e9d244e"
+    ],
+    "ipk/ruby-socket_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-socket_3.3.14-r2_x86_64.ipk",
+      "0e6c0dcf92af5bc0f53ad0e494f373bae8764cc499e0d28bcdc1be941d92adb8"
+    ],
+    "ipk/ruby-io-wait_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-io-wait_3.3.14-r2_x86_64.ipk",
+      "8c4a4679d83c2a1f5ca35e82479d4f1e66c4650f8cbf2a9145f039b77bc3f10c"
+    ],
+    "ipk/ruby-base64_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-base64_3.3.14-r2_x86_64.ipk",
+      "5846821b6231d48150bb933bc03452c060228cb02914308caed362a85c8b968f"
+    ],
+    "ipk/ruby-open-uri_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-open-uri_3.3.14-r2_x86_64.ipk",
+      "cdf6ad3855fb92bf8a3a7368ebe313571b2c40afe3266cc2b9aeca18dee0c082"
+    ],
+    "ipk/ruby-net-ftp_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-net-ftp_3.3.14-r2_x86_64.ipk",
+      "d7324e18d9b440a478828b24c80e675814f9ed7629de7d27130f8a7f81e05fe8"
+    ],
+    "ipk/ruby-monitor_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-monitor_3.3.14-r2_x86_64.ipk",
+      "cd3cd3bb905102716dbb74fd2590711e43be4c79f4e52afefb1caf2347bf4c35"
+    ],
+    "ipk/ruby-net-protocol_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-net-protocol_3.3.14-r2_x86_64.ipk",
+      "e7d7d2dca795739bc3aead7d888d105f2a3985776173423010e969b4e6e9540f"
+    ],
+    "ipk/ruby-timeout_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-timeout_3.3.14-r2_x86_64.ipk",
+      "8a2b3df7cf170eb7fdbe1d9938e31bf9508c970621323c051cf7f500e98b1426"
+    ],
+    "ipk/ruby-openssl_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-openssl_3.3.14-r2_x86_64.ipk",
+      "a191a0ff8d08ec5c341ac5a7d57133ccc9f67ddb27a2669454ad5777c74a1a71"
+    ],
+    "ipk/ruby-io-nonblock_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-io-nonblock_3.3.14-r2_x86_64.ipk",
+      "912b584654138a20127a7e9cc49402b0776a9394f183c606011bc6b8e6f02c18"
+    ],
+    "ipk/ruby-ipaddr_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-ipaddr_3.3.14-r2_x86_64.ipk",
+      "d84df3f1290213c0fbe27be2c31ea3df629b229a1c5ad25fa961a074c4b07d60"
+    ],
+    "ipk/libopenssl3_3.0.22-r1_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base/libopenssl3_3.0.22-r1_x86_64.ipk",
+      "65aeef2eb0653ba77385d822866cd054b96d4bacfcb392c38773eac39aad49cc"
+    ],
+    "ipk/ruby-time_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-time_3.3.14-r2_x86_64.ipk",
+      "1e7207bad17aa8a4d60c7ee1a7d23426217bd83dbe4d2827e840c57c55bfcdac"
+    ],
+    "ipk/ruby-net-http_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-net-http_3.3.14-r2_x86_64.ipk",
+      "9a6b243174b192c2ff38caadd204552c3e0ea578893f052d142d236cf9be28ee"
+    ],
+    "ipk/ruby-cgi_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-cgi_3.3.14-r2_x86_64.ipk",
+      "3060f8d8e5176cc515ded27025d9c8d14c07044faabdf93179112542cc6b64cd"
+    ],
+    "ipk/ruby-securerandom_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-securerandom_3.3.14-r2_x86_64.ipk",
+      "35b91a7c9a61c8ef61d9ecfe2230c09fd18eec3d7835043def1c6d57f215065c"
+    ],
+    "ipk/ruby-random_formatter_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-random_formatter_3.3.14-r2_x86_64.ipk",
+      "19c10942a6365fb4024e6a5289b882fbb75f67693e5dead413d4201a36514609"
+    ],
+    "ipk/ruby-shellwords_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-shellwords_3.3.14-r2_x86_64.ipk",
+      "1231d08e71076d05f16e4e73d24379ae7bd1ec36a77d1db213b977779fa84239"
+    ],
+    "ipk/ruby-tempfile_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-tempfile_3.3.14-r2_x86_64.ipk",
+      "549f584ddb59c81cb227ce0f24ab11badc0829184cfc23ce0e3ced1866df18e3"
+    ],
+    "ipk/ruby-delegate_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-delegate_3.3.14-r2_x86_64.ipk",
+      "d5614eeab7001278bfa988f2787058f64531b4f7f991387f1ad19bec74d50dd1"
+    ],
+    "ipk/ruby-tmpdir_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-tmpdir_3.3.14-r2_x86_64.ipk",
+      "e81eedcf0fe6791b7703f5e23ae46ff137b1644c0de7d1c376e173893b8e32b4"
+    ],
+    "ipk/ruby-resolv_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-resolv_3.3.14-r2_x86_64.ipk",
+      "601ff35604b2c59b7333d8e6f0776025cabcf0d7e4597950a0033c9e77a6138b"
+    ],
+    "ipk/ruby-strscan_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-strscan_3.3.14-r2_x86_64.ipk",
+      "00d813aa910e319fc8160e8c75b9cba4a12ddc4b8bd49856b0aab85673ab8b45"
+    ],
+    "ipk/ruby-uri_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-uri_3.3.14-r2_x86_64.ipk",
+      "ea664a88eb8bc566b72c5a8ed6fd39b415f98609c76b4bd7a52d4a59e51e70a0"
+    ],
+    "ipk/ruby-zlib_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-zlib_3.3.14-r2_x86_64.ipk",
+      "e40b3657436cf10f4995393a77a49184bacc15c14092e6ea0df03d826005c39b"
+    ],
+    "ipk/ruby-set_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-set_3.3.14-r2_x86_64.ipk",
+      "1e1753683f8dcf70dcbc9f944b2d56bc0a6d55af985e0c094d5648f05863b031"
+    ],
+    "ipk/ruby-tsort_3.3.14-r2_x86_64.ipk": [
+      "https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/packages/ruby-tsort_3.3.14-r2_x86_64.ipk",
+      "6feff44387a2895d7553d0bdcda310cf1ca8837e667724d577060c9f02993f0e"
+    ]
+  }
+}

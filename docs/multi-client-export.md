@@ -1,11 +1,11 @@
 # 多客户端订阅使用与兼容性
 
-[返回使用说明](../使用说明.md) · [测试记录](multi-client-report.md) · [双内核运维](../mihomo-kuma/DUAL-PUBLICATION.md)
+[返回使用说明](../使用说明.md) · [链式测试记录](chain-lab.md) · [普通客户端历史记录](multi-client-report.md) · [双内核运维](../mihomo-kuma/DUAL-PUBLICATION.md)
 
 ## 第一次使用
 
 1. 在[订阅管理](http://127.0.0.1:3012/subscriptions)确认来源已验证，等待监控产生正式成绩。刚添加的线路可先用「指定节点」。不要把订阅、令牌或含节点的配置发到转换站、问题单或公共日志。
-2. 打开[配置导出](http://127.0.0.1:3012/chain-export?kind=ordinary)，先选普通或链式，再选客户端和发布订阅。原来的四个默认目标保持原名、路径和设置。新客户端需要新版 Web 与订阅服务同时生效。链式页只开放有双跳证据的两个目标。
+2. 打开[配置导出](http://127.0.0.1:3012/chain-export?kind=ordinary)，先选普通或链式，再选客户端和发布订阅。原来的四个默认目标保持原名、路径和设置。新客户端需要新版 Web 与订阅服务同时生效。链式页在每个目标旁标明验证程度。新增链式配置需明确确认后才提供下载与订阅。
 3. 「新建订阅」从初始设置开始。「复制当前配置」会复制当前选线、已保存的草稿和本机设置，独立产生令牌，不复制历史或自动发布计划。不同设备建议分开建。切换时页面等待草稿保存。多窗口同时编辑遇到变更提示，请先保留未保存内容，刷新后再核对。
 4. **仅节点**按客户端选择 Base64、逐行 URI 或原生节点资源。只更新成员，分流、策略、DNS 在客户端管理。**完整配置**可直接用内置场景，或选择个人模板与转换副本。第一次使用普通配置推荐日常分流，链式推荐固定出口。原有两目标提供显式推荐按钮，旧订阅不会自动切换场景。
 5. 先核对排名窗口、地区名额、指定成员、排除和上轮留存条件。自动优选沿用历史评分、正式样本门槛和轮换规则，服务端排序不等于客户端探测。先按原条件选线，再过滤无法无损转换的协议，出现缺额不自动放宽门槛。固定或明确指定的成员无法转换会阻止发布。
@@ -28,22 +28,61 @@
 
 按后置优选、指定组合与自由搭配保持原语义。自由搭配仅在所有交叉组合均被允许时生成，切换前置会影响后续连接。固定后置不保证服务商 IP 不变。需要验证具体 IP 时勾选「仅选择核验有效的路径」，发生变化先核查供应商与探测记录。客户端改为全局模式、本地覆写或绕过分流可能改变最终路由。
 
-## 客户端兼容性矩阵
+## 链式客户端兼容性
 
-下表限定为本轮测过的生成、下载及校验范围。**全部客户端的真机首次导入、更新及真实公网流量均待复验**。内核测试使用项目固定 Windows 构建，不能代表客户端自带的其他版本。所有新增客户端只开放普通代理。订阅 URL 按客户端和实例隔离。
+先分清用途。手机首页的普通节点列表不含链路。需要固定出口时打开[链式配置](http://127.0.0.1:3012/chain-export)，在目标客户端下新建独立订阅。选择「固定出口」和一个在监后置，建议勾选「仅选择核验有效的路径」。预览检查历史窗口、风险分、组合数量、后置、实测出口和最终规则。固定后置失效、出口证据变化或新增风险会阻止自动替换。已下载的旧配置不会被远程停用。
+
+表中“格式”指本项目生成、回读、引用检查及服务端下载。“内核双跳”表示在指定内核上记录了两跳 TCP 连接。虚拟机一栏说明哪些应用入口也已实测。**所有客户端均待物理真机验证**。实际证据、未测部分与复跑命令见[链式实验室](chain-lab.md)。只有原有两个目标继续沿用原有发布机制，另外 10 项均为需逐次手动确认的实验功能。已确认配置可以按原设置自动发布。
+
+| 客户端 | 链式格式与策略 | 已验证范围 | 导入与限制 |
+| --- | --- | --- | --- |
+| Shadowrocket | .conf，chain，手选或 Fallback | 格式 | 远程完整配置。初始拒绝，见下方教程 |
+| Clash Verge Rev | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳 | 手选、Fallback、URL-Test、Load-Balance。未测桌面外壳 |
+| FlClash | YAML，dialer-proxy | Concord 0.1.0+3 内核双跳 | 同上，含 Smart，未测桌面外壳 |
+| Stash | YAML，dialer-proxy | 格式 | 完整配置，手选、Fallback、URL-Test。超时、延迟检查和响应判定由客户端决定 |
+| OpenClash | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，OpenWrt 24.10.5 虚拟机 | 0.48.002 脚本拉取，测试入口补端口，未测 LuCI 和透明网关 |
+| Clash Mi | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，Linux 客户端仅导入 | 1.0.34.2003 远程配置。应用内启动要求 sudo，未授予 |
+| Clash Meta for Android | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，Android 13 模拟器 App 双跳 | 2.11.38 选中 URL 配置，停止服务后更新再启动，实测 Fallback |
+| sing-box | JSON，detour，selector | 1.12.14 Windows 和 Linux 双跳，手选切换 | 客户端另提供入站。UDP 拒绝。切换仅影响新连接 |
+| Surge | .conf，underlying-proxy | 格式 | 完整配置，手选。需确认托管刷新是否重新加载全部节点 |
+| Loon | .lcf，[Proxy Chain] | 格式 | 导入完整配置，前置在前、后置在后。只选链，勿选择原始节点 |
+| v2rayN | 自定义 Xray JSON | Xray 26.11.9 内核双跳，Ubuntu 虚拟桌面 App 双跳 | 7.25.6 导入完整 JSON，选中后重载。实测分别导入三个版本，自动订阅待验 |
+| v2rayNG | 自定义 Xray JSON | Xray 26.11.9 内核双跳，Android 13 模拟器 App 双跳 | 2.3.15 添加完整 JSON 订阅，选中 CUSTOM。停止服务后更新再启动 |
+| Quantumult X | 暂不支持 | 无 | 已有 server_remote 仅提供服务器资源，未确认可保留两跳的语法 |
+| 通用节点 | 暂不支持 | 无 | URI 与 Base64 无跨客户端链式语义 |
+
+### Shadowrocket 固定出口操作
+
+1. 在[Shadowrocket 链式页](http://127.0.0.1:3012/chain-export?target=shadowrocket)新建测试实例。选定唯一后置，至少保留两条已通过监测的路径再测试切换。默认手选。选择 Fallback 时使用客户端可达、由自己控制的健康检查地址，超时填写整秒对应的毫秒数。
+2. 保存草稿并预览，查验每条完整路径里的前置和后置。确认提示只绑定当前预览及实例。取消则原版本不变。点击生成后保存 .conf，或复制本实例 HTTPS 链接。未确认的新实例没有可下载内容。配置内不写入更新令牌。
+3. 在停用代理的测试设备进入「配置」添加远程配置，填入该链接。选择配置分流模式。勿用首页 Subscribe、兼容 YAML 或系统全局单节点模式。静态文件仅用于离线检查。
+4. 保持所有「核对两跳」组为 REJECT。逐条检查后置的「代理通过」确实指向指定前置，检查 `close-if-proxy-chain-missing = true`、不支持 UDP 时拒绝及 FINAL 规则。目标版本如果没有识别 `chain=`、组首项或断链保护，**停止使用该配置**。不要把缺失引用改成直连或给后置另挑一个前置。
+5. 只在隔离测试网中把「核对两跳 · 节点选择」切到「节点选择」，选择完整路径。对照两台测试代理的连接记录。关停首个前置，手选应失败，Fallback 应在检测后切到同一后置的其他前置。再关掉所有前置，请求应失败且后置收不到新连接。仅检查公网 IP 无法证明经过了指定前置。
+6. 服务端启用「自动发布」后，手机还需从原地址**更新整份配置**。先手动更新并检查新路径及「代理通过」。部分版本后台刷新仅更新规则集，或保留已有组选择。只有在确认会完整重载、保留拒绝行为后才启用客户端周期刷新。每次更新与回滚都要复核，不能假设 REJECT 一定覆盖设备缓存。应用内行为、刷新周期和首次导入仍待 iOS 实测。
+
+### 新链式目标的边界
+
+- 固定出口只在同一后置内按正式成绩筛选。若需多个后置，明确切换到极简场景后再选择按后置优选或指定组合。自由搭配限可保真表示前置选择器的 YAML 和 sing-box，交叉组合必须全部可用。模板不得把原始前置、直连、子规则或外部规则集带入新链式业务出口。
+- Xray 客户端只保留一条动态优选的固定后置路径，TCP 使用 `sockopt.dialerProxy`，本地 SOCKS 监听 127.0.0.1:10808，UDP 禁用并拒绝。导入前确认端口可用。前置失效后连接失败，直到服务端选出新路径且客户端成功重载。没有客户端自动 Fallback 或 Smart。v2rayN 导入时可使用自定义配置文件，虚拟桌面实测为完整 JSON 粘贴、选中、回车、Reload。剪贴板可能记录凭据。
+- Shadowrocket 仅接受 SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS 的标准 TCP 子集。Surge、Loon 限前四种。Stash 沿用下表子集。sing-box 和 Xray 在以上六种基础上允许部分 WS 参数，Xray 的 VMess 要求 AEAD。含无法保真转换的插件、认证、TLS 或传输字段会阻止整份链式配置。未实测所有协议组合。DNS、UDP、TUN 和系统绕过需按实际客户端另验。
+- 不支持的链式选项无法发布。既有普通订阅、原目标的自定义分流和旧地址保持原义。请勿把普通配置或改名后的节点列表当作双跳替代品。
+
+## 普通客户端兼容性矩阵
+
+下表仅列普通代理。订阅 URL 按客户端、普通或链式和实例隔离。
 
 | 客户端 / 标识 | 输出和客户端入口 | 本轮证据 | 主要限制 |
 | --- | --- | --- | --- |
 | Clash Verge Rev / mihomo | YAML，远程配置 URL | Mihomo 1.19.31 校验和隔离双跳 | 手选、Fallback、URL-Test、Load-Balance。旧一键导入按原条件保留 |
 | FlClash / concord | YAML，配置页添加 URL | Concord 0.1.0+3 校验和隔离双跳 | 同上，另有 Smart 和长期权重。不可把其他策略当成 Smart |
-| Shadowrocket / shadowrocket | Base64 节点，首页添加 Subscribe | URI 解码、浏览器刷新、二维码解码 | SS、VMess、VLESS、Trojan 子集。未开放兼容 Clash YAML、原生 .conf 或链式 |
+| Shadowrocket / shadowrocket | Base64 节点，首页添加 Subscribe | URI 解码、浏览器刷新、二维码解码 | SS、VMess、VLESS、Trojan 子集。普通仅节点，链式 .conf 见上表 |
 | Stash / stash | YAML，远程配置 | YAML 回读、组引用和规则子集 | SS、VMess、Trojan、HTTP、SOCKS5。手选、Fallback、URL-Test。无来源 DNS 和远程规则集 |
 | 通用 / generic | 逐行 URI 或整份 Base64 | UTF-8、IPv6、重名、TLS、WS 和反向解码 | 四种通用协议加 HTTP(S)、SOCKS5、Hysteria2 子集。接收端需支持相应 URI |
 | OpenClash / openclash | YAML，路由器配置订阅 | Mihomo 1.19.31 校验 | 路由器负责 DNS、端口、TUN 和管理接口，检查覆写设置 |
 | Clash Mi / clashmi | YAML，添加配置 URL | Mihomo 1.19.31 校验 | 保留 App 的端口和 TUN，内置内核版本待核对 |
 | Clash Meta for Android / cmfa | YAML，新建 URL 配置 | Mihomo 1.19.31 校验 | 检查 Android VPN、DNS 和 App 覆写 |
-| Surge / surge | 原生 .conf，配置 URL 或文件 | 分节、引用与 FINAL 顺序，参照 Surge 5 语法 | SS、HTTP(S)、SOCKS5、Trojan TCP，手选组。未验证托管自动刷新及 underlying-proxy |
-| sing-box / singbox | 原生 JSON，远程配置 | 1.12.14 官方 check 校验合成样例，发布时做结构校验 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS。selector、路由动作，客户端补入站。未开放 detour |
+| Surge / surge | 原生 .conf，配置 URL 或文件 | 分节、引用与 FINAL 顺序，参照 Surge 5 语法 | SS、HTTP(S)、SOCKS5、Trojan TCP，手选组。托管自动刷新待验 |
+| sing-box / singbox | 原生 JSON，远程配置 | 1.12.14 官方 check 校验合成样例，发布时做结构校验 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS。selector、路由动作，客户端补入站。普通配置无 detour |
 | Loon / loon | 原生节点资源，节点订阅 URL | 逐行语法和固定样例 | Shadowsocks、Trojan TCP，无完整配置 |
 | Quantumult X / quantumultx | 原生节点资源，server_remote | 逐行语法和固定样例 | SS、HTTP(S)、SOCKS5、Trojan TCP，无完整配置 |
 | v2rayN / v2rayn | Base64 或 URI，订阅分组 | 节点编码、下载、回读 | 同通用四协议，客户端路由另设 |
@@ -54,7 +93,7 @@
 - Mihomo 与 Concord 保留原始节点参数，由目标内核验证。协议目录涵盖 ss、ssr、vmess、vless、trojan、socks5、http、snell、hysteria、hysteria2、tuic、wireguard、mieru、anytls、ssh。目录表示可尝试输入，不能保证每个内核接受全部组合。
 - 通用四协议为 SS 的 SIP002、VMess v2 JSON、VLESS 与 Trojan URI。SS 仅支持 aes-128-gcm、aes-256-gcm、chacha20-ietf-poly1305。支持标准 TCP，后三种可用 WS 路径和 Host。保留支持的 SNI、TLS、ALPN 和认证。跳过关闭证书验证、插件、Reality、gRPC、额外 UDP 选项或其他不能准确映射的字段。名称与认证独立编码，IPv6 URI 使用方括号。
 - INI 和原生文本资源限制更严。保留字符、换行或不能无歧义表达的认证参数会阻止转换。无法转换的节点按原因汇总，不展示节点密码。没有可用成员时保留旧发布。需要完整语义时优先用原 YAML 目标。
-- Surge 的 underlying-proxy 指向上游策略。sing-box 的 detour 引用上游出站且会改变其他拨号字段的生效方式。两者均缺少本项目的真实双跳证据。节点格式也无法保持链式关系，禁止拆成前后两个独立节点。
+- Surge 的 underlying-proxy 指向上游策略。sing-box 的 detour 引用上游出站且会改变其他拨号字段的生效方式。Surge 尚待实测，sing-box 已通过独立双跳测试。节点格式也无法保持链式关系，禁止拆成前后两个独立节点。
 
 ## 模板、转换和缓存
 
@@ -95,6 +134,6 @@ rules:
 
 1. 在已授权的维护窗口，核对原账户、代码分支、桌面集成、PM2 会话和已配置入口。保留本地未发布功能，先在独立源码目录合并差异。备份源代码、锁文件、配置、内核、runtime 下所有 DPAPI 密文、生成目录和 SQLite 在线一致备份，保留原 ACL。详见[已有安装升级](../mihomo-kuma/DUAL-PUBLICATION.md#已有安装升级)。
 2. 在独立副本使用 Node.js 24+ 和 `npm ci --ignore-scripts`，测试及新装检查前不要连接生产库。正式切换时仅由原运行会话协调更新 Web 与订阅服务，避免混用新旧版本。无需新探测内核、数据库迁移、开公网、重置令牌或重新发布。检查旧 URL、响应摘要、草稿、计划、历史和桌面助手。
-3. 新客户端默认记录在 `runtime/export-ordinary-<标识>.dpapi`，令牌在 `publication-ordinary-<标识>-token.dpapi`，首次使用时创建。命名订阅沿用 `export-profile-<编号>.dpapi`。新目标直接从密文服务，不覆盖桌面默认文件。模板版本保存在共享的 `export-settings.dpapi`。保留这些文件及配套访问权限。
+3. 新链式实例的默认密文为 `runtime/export-<标识>.dpapi` 和 `publication-<标识>-token.dpapi`。普通实例默认记录在 `runtime/export-ordinary-<标识>.dpapi`，令牌在 `publication-ordinary-<标识>-token.dpapi`，首次使用时创建。命名订阅沿用 `export-profile-<编号>.dpapi`。新目标直接从密文服务，不覆盖桌面默认文件。模板版本保存在共享的 `export-settings.dpapi`。保留这些文件及配套访问权限。
 4. **只回滚内容**可点「自动发布 → 版本回滚」。系统复核上一版，成功后交换版本，保留链接和草稿，暂停自动发布。客户端需刷新。重置令牌会另行使对应范围旧链接失效。
 5. **回滚应用**前记录计划并暂停使用新场景、模板或新目标的自动任务，另存当前全部密文与历史。旧版无法处理新目标、版本绑定和固定出口约束。旧目标先恢复兼容的已确认版本，核对实际策略后才可恢复旧程序和锁文件。新目标回退期间停止服务，保留对应密文以便重新升级。不要让旧服务写入带新功能的记录。必要时按同一恢复点恢复匹配的导出密文、令牌和文件，确认不会复活已撤销的令牌。不要用旧历史库覆盖新增采样。部署及回滚均需另行授权。

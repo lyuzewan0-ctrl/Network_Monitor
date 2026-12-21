@@ -1,0 +1,137 @@
+[Windows / npm test]
+✔ loon fixed exit, preview consent, rotation, changed IP, failure and rollback (29.2071ms)
+✔ v2rayn fixed exit, preview consent, rotation, changed IP, failure and rollback (9.5082ms)
+✔ v2rayng fixed exit, preview consent, rotation, changed IP, failure and rollback (6.9998ms)
+✔ surge fixed exit, preview consent, rotation, changed IP, failure and rollback (6.8893ms)
+✔ singbox fixed exit, preview consent, rotation, changed IP, failure and rollback (8.567ms)
+✔ openclash fixed exit, preview consent, rotation, changed IP, failure and rollback (21.0715ms)
+✔ clashmi fixed exit, preview consent, rotation, changed IP, failure and rollback (13.1441ms)
+✔ cmfa fixed exit, preview consent, rotation, changed IP, failure and rollback (10.8381ms)
+✔ shadowrocket fixed exit, preview consent, rotation, changed IP, failure and rollback (7.9481ms)
+✔ stash fixed exit, preview consent, rotation, changed IP, failure and rollback (11.3342ms)
+✔ Shadowrocket conversion keeps the original template and guards every business rule (5.677ms)
+✔ a lost proof cannot silently unpin a verified fixed exit (2.2864ms)
+  ✔ Shadowrocket mobile conf, consent, update and rollback (5320.0153ms)
+✔ isolated chain publication, confirmation, named profiles, ETags, restart, browser and rollback (51787.1611ms)
+✔ openclash real core loads exported bytes, front outage, replacement and rollback (6237.9047ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6425.2294ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ cmfa real core loads exported bytes, front outage, replacement and rollback (5957.8058ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ singbox real core loads exported bytes, front outage, replacement and rollback (931.3879ms)
+ℹ selector switched f1/b1 → f2/b1 → f1/b1
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ v2rayn real core loads exported bytes, front outage, replacement and rollback (4617.1052ms)
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ v2rayng real core loads exported bytes, front outage, replacement and rollback (4604.8254ms)
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ mihomo per-back select sends traffic through both hops of each selected path (543.947ms)
+✔ mihomo per-back fallback sends traffic through both hops of each selected path (5482.2807ms)
+✔ mihomo per-back url-test sends traffic through both hops of each selected path (960.938ms)
+✔ mihomo per-back load-balance sends traffic through both hops of each selected path (494.8854ms)
+✔ concord per-back select sends traffic through both hops of each selected path (998.7037ms)
+✔ concord per-back fallback sends traffic through both hops of each selected path (5032.4916ms)
+✔ concord per-back url-test sends traffic through both hops of each selected path (1475.7319ms)
+✔ concord per-back load-balance sends traffic through both hops of each selected path (995.8646ms)
+✔ concord per-back smart sends traffic through both hops of each selected path (1628.7903ms)
+✔ concord per-back smart (equal risk) sends traffic through both hops of each selected path (1521.0941ms)
+ℹ tests 673
+ℹ pass 673
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 149520.8722
+
+[Windows / npm run lab:windows]
+ℹ tests 92
+ℹ pass 92
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 67666.4222
+
+[Android 13 / npm run lab:android]
+download cmfa initial
+traffic f1/b1 rejected [ 0, 0 ] unexpected 0 externalBlocked 0
+traffic f2/b1 rejected [ 4, 0 ] unexpected 0 externalBlocked 0
+traffic blocked rejected [ 14, 4 ] unexpected 0 externalBlocked 0
+download cmfa updated
+traffic f2/b1 rejected [ 15, 5 ] unexpected 0 externalBlocked 0
+download cmfa rollback
+traffic f1/b1 rejected [ 15, 5 ] unexpected 0 externalBlocked 0
+download v2rayng initial
+traffic f1/b1 rejected [ 0, 0 ] unexpected 0 externalBlocked 0
+traffic blocked rejected [ 24, 0 ] unexpected 0 externalBlocked 0
+download v2rayng updated
+traffic f2/b1 rejected [ 25, 0 ] unexpected 0 externalBlocked 0
+download v2rayng rollback
+traffic f1/b1 rejected [ 25, 0 ] unexpected 0 externalBlocked 0
+
+[Ubuntu WSL2 / bash lab/linux.sh]
+NM_DESKTOP initial
+NM_CLASHMI_IMPORT
+sing-box version 1.12.14
+X-Test-Route: f1/b1
+NM_ALL_DOWN
+Xray 26.10.10 (Xray, Penetrates Everything.) 701af60 (go1.27.2 linux/amd64)
+X-Test-Route: f1/b1
+NM_ALL_DOWN
+NM_DOWNLOAD
+NM_TRAFFIC f1/b1
+NM_TRAFFIC f1/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS initial
+NM_DESKTOP updated
+NM_CLASHMI_IMPORT
+sing-box version 1.12.14
+X-Test-Route: f2/b1
+Xray 26.10.10 (Xray, Penetrates Everything.) 701af60 (go1.27.2 linux/amd64)
+X-Test-Route: f2/b1
+NM_DOWNLOAD
+NM_TRAFFIC f2/b1
+NM_TRAFFIC f2/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS updated
+NM_DESKTOP rollback
+NM_CLASHMI_IMPORT
+sing-box version 1.12.14
+X-Test-Route: f1/b1
+Xray 26.10.10 (Xray, Penetrates Everything.) 701af60 (go1.27.2 linux/amd64)
+X-Test-Route: f1/b1
+NM_DOWNLOAD
+NM_TRAFFIC f1/b1
+NM_TRAFFIC f1/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS rollback
+
+[OpenWrt guest / sh lab/openwrt.sh / uniq -c]
+      1 Ruby 3.3.14
+      1 Mihomo Meta v1.19.31 linux amd64 with go1.26.8 Mon Sep 14 13:23:45 UTC 2026
+      1 NM_SUBSCRIBE initial
+      1 NM_EXPECT 1 X-Test-Route: f1/b1
+      1 NM_EXPECT 2 X-Test-Route: f2/b1
+      1 NM_ALL_DOWN
+      1 NM_SUBSCRIBE updated
+      1 NM_EXPECT 2 X-Test-Route: f2/b1
+      1 NM_SUBSCRIBE rollback
+      1 NM_EXPECT 1 X-Test-Route: f1/b1
+      1 NM_WITNESS_READY
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f1/b1
+      4 NM_REJECT f1
+      1 NM_TRAFFIC f2/b1
+      5 NM_REJECT f2
+      1 NM_REJECT f1
+      1 NM_REJECT f2
+      5 NM_REJECT f1
+      1 NM_REJECT f2
+      1 NM_REJECT f1
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f2/b1
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f1/b1
+      1 NM_ROUTER_PASS
+      1 NM_ROUTER_END 0

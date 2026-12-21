@@ -1,3 +1,4 @@
+import {inspectChain} from './export-chain.mjs';
 import {nativeConfig,validateNative} from './export-native.mjs';
 import {nodeConfig,validateNodes} from './export-nodes.mjs';
 import {yaml} from './subscription-model.mjs';
@@ -7,16 +8,20 @@ import {adaptExport} from './export-validation.mjs';
 
 // Internal only. Secrets are confined to definitions and never spread into preview.
 export function exportPlan(built,selection){
- const {settings:s,selected}=selection,client=clientFor(s.target);
+ const {settings:s,selected}=selection,client=clientFor(s.target,s.routingMode==='ordinary');
  const {config,notes}=adaptExport(built.config,client.validator==='concord'?'concord':'mihomo');
  const paths=selected.map(({id,frontKey,backKey,region})=>({
   id,frontKey,backKey,region,name:built.pathNames[id]
  }));
- return {client,format:s.format,paths,definitions:config.proxies,groups:config['proxy-groups'],
+ return {client,ordinary:s.routingMode==='ordinary',free:s.routingMode==='free',format:s.format,paths,definitions:config.proxies,groups:config['proxy-groups'],
   rules:config.rules,dns:config.dns,dependencies:built.dependencies,config,notes};
 }
 export function encodePlan(plan,built){
  const {client,config,groups,rules}=plan;
+ if(!plan.ordinary&&client.experimental){
+  try{plan.topology=inspectChain(plan);}
+  catch(e){built.errors.push(e.message);return {};}
+ }
  if(client.legacy)return config;
  if(client.nodes)return nodeConfig(plan);
  if(client.validator==='mihomo'){
@@ -25,12 +30,14 @@ export function encodePlan(plan,built){
   built.notes.push({status:'已调整',field:'本地覆写',detail:client.importMode});
   return config;
  }
- if(['sing-box','surge'].includes(client.validator))return nativeConfig(plan,built);
+ if(['sing-box','surge','shadowrocket','loon-conf','xray'].includes(client.validator))return nativeConfig(plan,built);
  const clean={mode:'rule',proxies:plan.definitions,'proxy-groups':groups,rules};
  if(client.validator==='stash'){
   const tags=new Set(['DIRECT','REJECT',...groups.map(g=>g.name),...plan.definitions.map(n=>n.name)]);
   for(const group of groups){
    if(!group.proxies.length||group.proxies.some(n=>!tags.has(n)))built.errors.push('Stash 存在无法映射的组成员');
+   if(plan.topology&&['expected-status','lazy','timeout'].some(k=>group[k]!==undefined))
+    built.notes.push({status:'已调整',field:group.name,detail:'Stash 使用客户端默认的超时、延迟检测和响应判定，保留检测地址和间隔。'});
    for(const key of ['expected-status','lazy','timeout'])delete group[key];
    if(!client.policies.includes(group.type))built.errors.push('Stash 不支持此策略');
   }
@@ -47,8 +54,9 @@ export function encodePlan(plan,built){
  throw Error('EXPORT_INVALID_FORMAT');
 }
 export function verifyFormat(config,output,client){
+ if(client.experimental&&client.formats[0]!=='clash'&&!config.topology?.edges?.length)throw Error('EXPORT_INVALID_FORMAT');
  if(!client.formats.includes(config.format??'clash'))throw Error('EXPORT_INVALID_FORMAT');
- if(['sing-box','surge'].includes(client.validator))return validateNative(config,output);
+ if(['sing-box','surge','shadowrocket','loon-conf','xray'].includes(client.validator))return validateNative(config,output);
  if(client.nodes)return validateNodes(config,output);
  if(client.validator==='stash'){
   if(!isDeepStrictEqual(yaml.parse(output),config)||!config.proxies.length)throw Error('EXPORT_INVALID_FORMAT');

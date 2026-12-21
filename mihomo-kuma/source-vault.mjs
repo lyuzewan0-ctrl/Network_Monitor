@@ -9,6 +9,7 @@ const names = new Set(['sources', 'chain-sources', 'subscriptions', 'export-sett
   'export-concord', 'publication-token', 'publication-concord-token','webshare-api']);
 import {clients} from './export-clients.mjs';
 for(const [id,c] of Object.entries(clients))if(!c.legacy){
+ if(c.chain){names.add('export-'+id);names.add('publication-'+id+'-token');}
  const key='ordinary-'+id;
  names.add('export-'+key);names.add('publication-'+key+'-token');
 }

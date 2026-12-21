@@ -17,10 +17,11 @@ import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
 import {validateExport} from './export-validation.mjs';
 
-import {clientFor,clients,clientSettings,exportTarget} from './export-clients.mjs';
+import {clientFor,clients,registryFor,clientSettings,exportTarget} from './export-clients.mjs';
 import {applyScene,catalog,scenes,scenario,defaultsFor} from './export-scenes.mjs';
 import {conversionCopy,rebuildTemplate,parseTemplate,fetchTemplate,revision,describeTemplate,withVersion,convertIni,cacheRules,editableCopy,diffTemplate} from './template-library.mjs';
 import {selectCompatible} from './export-nodes.mjs';
+import {inspectChain} from './export-chain.mjs';
 import {exportPlan,encodePlan,verifyFormat} from './export-plan.mjs';
 // Desktop preflight and legacy UI fixtures iterate only the two chain targets.
 export const TARGETS=Object.keys(clients).filter(id=>clients[id].legacy);
@@ -83,6 +84,8 @@ function legacyRoutes(config){
  });
 }
 const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOCKED','EXPORT_PREVIEW_CHANGED','EXPORT_PUBLICATION_FAILED','EXPORT_GEO_DATA_MISSING','EXPORT_EVIDENCE_UNAVAILABLE','EXPORT_SOURCE_UNAVAILABLE','EXPORT_EXIT_CHANGED']);
+const experimentalWarning=c=>'实验性链式配置 · '+c.label+' · '+c.version+'。客户端可能忽略链路字段，须先在隔离环境核对两跳和全部失效行为。确认后开启本实例的配置下载和订阅。'+
+ (c.validator==='shadowrocket'?'「核对两跳」组首项为 REJECT，每次导入或刷新后先核对「代理通过」，勿直接启用。':'');
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
  constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
@@ -103,7 +106,8 @@ export class ExportManager{
    if(!last.config||(last.settings?.routingMode==='ordinary')!==this.ordinary||(last.settings?.target??'mihomo')!==this.target)throw Error('EXPORT_INVALID_RECORD');
    last.output??=yaml.stringify(last.config);last.configHash??=configHash(last.config);
    if(configHash(last.config)!==last.configHash)throw Error('EXPORT_INVALID_RECORD');
-   const c=clientFor(this.target);
+   const c=clientFor(this.target,this.ordinary);
+   this.checkRecord(last);
    if(!c.legacy&&c.validator!=='mihomo')verifyFormat(last.config,last.output,c);
    await this.publish(this.root,Buffer.from(last.output),this.publicationKey);
   }
@@ -114,8 +118,9 @@ export class ExportManager{
  serial(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
  normalize(value){
   if(value?.target!==undefined&&value.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
-  const client=clientFor(this.target);
-  if(!client.legacy)value={policy:{type:'select'},scene:client.nodes?'legacy':'daily',...value};
+  const client=clientFor(this.target,this.ordinary);
+  if(!client.legacy)value={policy:{type:'select'},...this.ordinary?{scene:client.nodes?'legacy':'daily'}:
+   {scene:'fixed',guided:true,routingMode:'per-back',...client.single?{perBackLimit:1}:{}},...value};
   const output={...clientSettings(this.target,this.ordinary,value),...scenario({...value,target:this.target})};
   if(this.ordinary)return {...ordinarySettings(this.target,value),...output};
   const defaults=this.target==='concord'?{routingMode:'per-back',policy:{type:'smart'}}:{};
@@ -132,11 +137,15 @@ export class ExportManager{
   if(Buffer.byteLength(JSON.stringify(templates))>64*1024*1024)throw Error('EXPORT_TEMPLATE_LIMIT');
   await this.persist({...this.state,templates});
  });}
- async importTemplate({action='import',id,name,raw,url,hash,format,destination,allowExternal=false}){
+ async importTemplate({action='import',id,name,raw,url,hash,format,destination,allowExternal=false},ordinary=this.ordinary){
   const templates=this.state.templates,prior=revision(templates,id,hash);
   const fail=()=>{throw Error('EXPORT_INVALID_TEMPLATE');};
   if(action!=='import'&&!prior)fail();
-  if(action==='convert')return this.saveTemplate(conversionCopy(prior,destination,clientFor(destination)));
+  if(action==='convert'){
+   const client=clientFor(destination,ordinary);
+   if(client.single)fail();
+   return this.saveTemplate(conversionCopy(prior,destination,client));
+  }
   if(action==='edit')return {raw:editableCopy(prior)};
   if(action==='diff')return {fields:diffTemplate(templates[id],prior)};
   if(action==='rollback')return this.serial(async()=>{
@@ -192,7 +201,7 @@ export class ExportManager{
  }
  status(){
   const last=this.state.last;
-  return {clients,scenes,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
+  return {clients:registryFor(this.ordinary),scenes,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
    previousAt:this.state.previous?.at??null,automation:this.automation(),editVersion:this.editVersion(),
    publishedPaths:(last?.selected??[]).flatMap(({id,version})=>{
     const name=last.aliases?.['pair:'+id];
@@ -218,7 +227,7 @@ export class ExportManager{
    const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
    viable=this.state.last.selected.filter(n=>eligible.has(n.id));
   }
-  const skipped=selectCompatible(selection,data);
+  const skipped=this.ordinary?selectCompatible(selection,data):[];
   const bound=s.templateId?revision(this.templates(),s.templateId,s.templateHash):null;
   const template=bound&&bound.format!=='ini'?rebuildTemplate(bound,s):null;
   if(template?.destination&&template.destination!==this.target)selection.errors.push('该转换副本属于其他客户端，请使用原模板重新转换。');
@@ -254,6 +263,7 @@ export class ExportManager{
    if(plan.rules.length>500)selection.warnings.push('业务出口摘要仅展示前 500 条规则，生成时保留完整顺序。');
   }
   const risks=skipped.map(({reason,count})=>'跳过 '+count+' 个节点 · '+reason);
+  if(client.experimental)risks.push(experimentalWarning(client));
   if(template?.changes.length)risks.push('模板转换会重建绑定关系，请核对业务出口。');
   if(template&&!client.legacy&&client.validator!=='mihomo')risks.push('转换仅保留可映射的节点、策略组和分流规则，DNS 和本地设置交由客户端。');
   if(template?.format==='converted')risks.push('请确认转换副本的有序规则和策略组。');
@@ -263,6 +273,8 @@ export class ExportManager{
   if(template?.raw&&built.notes.some(n=>n.status==='未采用'&&n.field==='rules'))risks.push('关闭规则继承会改变流量去向，请核对兜底规则。');
   if(template&&built.notes.some(n=>n.detail.includes('无有效匹配'))&&template.raw)risks.push('地区没有匹配成员，请核对改用的出口或拒绝策略。');
   if(template?.raw&&built.dependencies.length)risks.push('模板将使用外部依赖，请核对来源和用途。');
+  if(!automatic&&last&&s.scene==='fixed'&&current.some(n=>last.exitPins?.[n.backKey]&&last.exitPins[n.backKey]!==n.exitIP))
+   risks.push('已记录的固定出口 IP 已变化或缺少有效核验，请先核实后置和出口。');
   const changes=differences(last,config,current);
   const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
   const token=configHash({nonce,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
@@ -332,10 +344,10 @@ export class ExportManager{
   else {
    const value=input.settings??input;
    if(value.templateId!==undefined&&value.templateId!==s.templateId){
-    s.templateHash='';s.dnsMode=value.templateId&&clientFor(this.target).dns.includes('inherit')?'inherit':'default';
+    s.templateHash='';s.dnsMode=value.templateId&&clientFor(this.target,this.ordinary).dns.includes('inherit')?'inherit':'default';
    }
    // Older clients submit partial settings without a layout discriminator.
-   if(!this.ordinary&&!this.state.draft&&!this.state.last?.settings&&value.guided!==true)s=this.normalize();
+   if(!this.ordinary&&clientFor(this.target).legacy&&!this.state.draft&&!this.state.last?.settings&&value.guided!==true)s=this.normalize();
    s=this.normalize({...s,...value,policy:{...s.policy,...value.policy},local:{...s.local,...value.local}});
   }
   if(input.action==='freeze'){
@@ -348,11 +360,31 @@ export class ExportManager{
   this.previews.clear();
   return this.status();
  });}
+ checkRecord(record){
+  const c=clientFor(this.target,this.ordinary);
+  if(!c.experimental)return;
+  clientSettings(this.target,false,record.settings);
+  if(!record.accepted?.includes(experimentalWarning(c))||record.settings.format!==(record.config.format??'clash')||
+     !record.selected?.length||record.settings.scene==='fixed'&&(!record.settings.fixedBack||
+      record.selected.some(n=>n.backKey!==record.settings.fixedBack)))throw Error('EXPORT_INVALID_RECORD');
+  const {config,settings,selected,aliases}=record,free=settings.routingMode==='free';
+  try{
+   const paths=selected.map(n=>({...n,name:aliases[free?'back:'+n.backKey:'pair:'+n.id]}));
+   let graph=config.topology;
+   if(settings.format==='clash'){
+    if(configHash(yaml.parse(record.output))!==record.configHash)throw Error();
+    graph=inspectChain({client:c,config,definitions:config.proxies,groups:config['proxy-groups'],rules:config.rules,paths,free});
+   }
+   const via=new Map(graph.edges);
+   if(via.size!==new Set(paths.map(n=>n.name)).size||paths.some(n=>!n.name||!via.get(n.name)||
+      via.get(n.name)!==(free?graph.viaGroup:aliases['front:'+n.frontKey])))throw Error();
+  }catch{throw Error('EXPORT_INVALID_RECORD');}
+ }
  async validateOutput(config,output){
   try{
-   const c=clientFor(this.target);
+   const c=clientFor(this.target,this.ordinary);
    if(!['mihomo','concord'].includes(c.validator))return verifyFormat(config,output,c);
-   await this.validate(config,{target:clientFor(this.target).validator,raw:Buffer.from(output)});}
+   await this.validate(config,{target:clientFor(this.target,this.ordinary).validator,raw:Buffer.from(output)});}
   catch(e){throw Error(e.message==='EXPORT_GEO_DATA_MISSING'?e.message:'EXPORT_KERNEL_INCOMPATIBLE');}
  }
  async commit(next,changed){
@@ -418,6 +450,7 @@ export class ExportManager{
   const confirmed=s.templateId?{...s,templateHash:prepared.public.template.hash}:s;
   const regionFallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
   next.last={at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
+  this.checkRecord(next.last);
   if(!automatic){delete next.draft;delete next.draftAt;}
   await this.commit(next,changed);
   return output;
@@ -461,7 +494,7 @@ export class ExportManager{
   // stale upstream may only refresh verified paths for the same set of exits.
   for(const row of rows){
    const prior=before.get(row.backKey);
-   if(prior&&row.exitIP&&row.exitIP!==prior)throw Error('EXPORT_EXIT_CHANGED');
+   if(prior&&(row.exitIP&&row.exitIP!==prior||s.scene==='fixed'&&!row.exitIP))throw Error('EXPORT_EXIT_CHANGED');
    if(cached&&(!row.verified||!prior||row.exitIP!==prior))throw Error('EXPORT_SOURCE_UNAVAILABLE');
   }
   if(cached&&new Set(rows.map(n=>n.backKey)).size!==before.size)throw Error('EXPORT_SOURCE_UNAVAILABLE');
@@ -509,6 +542,7 @@ export class ExportManager{
   const previous=this.state.previous;
   if(!previous?.output||!this.state.last)throw Error('EXPORT_NO_PREVIOUS');
   if((previous.settings.routingMode==='ordinary')!==this.ordinary||(previous.settings.target??'mihomo')!==this.target||configHash(previous.config)!==previous.configHash)throw Error('EXPORT_INVALID_RECORD');
+  this.checkRecord(previous);
   await this.validateOutput(previous.config,previous.output);
   const at=this.clock();
   const next={...this.state,previous:this.state.last,last:{...previous,at},

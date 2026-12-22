@@ -290,7 +290,7 @@ export function chainWindowText(report){
 export function matrixProgressText(report){
  const b=report.batch,p=report.matrixPlan;
  if(!b)return '';
- if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?'独立探索 · ':'权重分配 · ')+b.targets.length+' / '+(report.settings.preferences?.budget??'—')+' 条组合 · 全池按组合风险轮换';
+ if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?'独立探索 · ':'权重分配 · ')+b.targets.length+' / '+(report.settings.preferences?.budget??'—')+' 条组合 · 按后置组内风险轮换';
  const current=`当前 ${b.fronts.length}×${b.backs.length}（${b.targets.length} 个组合），目标 ${p?.fronts??9}×5`;
  if(p?.expanding)return `${current}；还缺 ${Math.max(0,(p?.fronts??9)-b.fronts.length)} 个前置、${Math.max(0,5-b.backs.length)} 个后置；已有组合继续采样，前置逐个复核入场`;
  if(report.capacityPlan?.excess)return `${current}；待缩减 ${report.capacityPlan.excess} 个前置，完整观察及覆盖达标后在自然轮次边界生效`;

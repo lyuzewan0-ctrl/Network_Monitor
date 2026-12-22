@@ -37,6 +37,7 @@ export function syncResidencies(s,plan,now,revision){
   if(!live.has(k)||current.get(k)!==e.version){
    x.history[k]={version:e.version,left:now,tested:testedCount(e),best:e.best};
    delete x.active[k];delete s.focus.next[k];
+   if(s.focus.normalUsed)delete s.focus.normalUsed[k];
   }
  }
  if(x.revision!==revision){

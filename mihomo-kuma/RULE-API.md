@@ -21,7 +21,7 @@ GET 返回 `{schema,book,history,basic}`。使用当前 `schema` 的字段、动
 
 GET `?forecast=ordinary` 或 `?forecast=chain` 只读估算已保存方案。返回 mode、next、due、capacity、count、settings、rows 及暂缓原因。rows 为建议轮出的成员和预计替补。当前没有名单时返回 null。模拟有独立任务时，内置质量建议另列在 quality 中。
 
-每个方案的 normalPercent 和 chainNormalPercent 分别设置普通池和链式分组常规轮出比例。范围 0.1–100，步长 0.1，默认均为 3。旧方案缺少这两个字段时读取默认值。batch 只限制普通池独立自定义轮换。模拟结果的 normal 包含 percent、quota、out 和 into，链式分组还返回 used、remaining 和 next。均衡矩阵保持整轴交换。
+每个方案的 normalPercent 和 chainNormalPercent 分别设置普通池和链式分组常规轮出比例。范围 0.1–100，步长 0.1，默认均为 3。旧方案缺少这两个字段时读取默认值。batch 只限制普通池独立自定义轮换。模拟结果的 normal 包含 percent、quota、out 和 into，链式分组的 normal.groups 逐组返回 key、name、capacity、percent、quota、used、remaining 和 next。各组的容量、名额及期限分别计算。顶层 quota、used 和 remaining 仅为逐组求和，不用于跨组分配。均衡矩阵保持整轴交换。
 
 每个方案的 ordinary 与 chain 独立保存相同结构。percent 的 5 表示 5%，按容量四舍五入且至少 1 条，与自定义动作的百分比取法不同。公式变量见 schema.qualityNames，结果越高越好。
 

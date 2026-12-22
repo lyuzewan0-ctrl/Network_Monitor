@@ -163,40 +163,54 @@ async function chainFixture(t){
   book.plans[0].chain.mode='auto';book.revision=1;store.meta('ruleBook',book);
   f.batch=batch;return f;
 }
-test('chain regular quota ranks all due paths, charges verified replacements only and survives restart',async t=>{
+test('regular quotas round independently using each back target, ignoring unused pool budget and the old shared counter',()=>{
+  const s={backs:[],settings:{preferences:{budget:90}},focus:{next:{},normal:{used:3,until:NOW+DAY},
+    plan:[12,12,12,12,18].map((count,i)=>({key:'b'+i,count}))}};
+  const p=defaultBook().plans[0],result=focusQuota(s,p,NOW);
+  assert.equal(result.quota,5);
+  assert.deepEqual(result.groups.map(g=>g.remaining),[1,1,1,1,1]);
+  s.focus.plan=[49,50,21].map((count,i)=>({key:'b'+i,count}));
+  assert.deepEqual(focusQuota(s,p,NOW).groups.map(g=>g.quota),[1,2,1]);
+});
+test('each back rotates its own worst path, successful rechecks alone spend its seats, with separate deadlines after restart',async t=>{
   const f=await chainFixture(t),p=f.book.plans[0],s=f.c.state();
   p.normal=true;p.chain.mode='off';f.store.meta('ruleBook',f.book);
-  const rules=currentRules(f.store);
-  s.settings.preferences.budget=90;
-  assert.equal(focusQuota(s,p,NOW).quota,3);
-  s.settings.preferences.budget=15;
-  const report=f.c.evaluation(f.batch,NOW),worst=report.targets.at(-1);
+  const rules=currentRules(f.store),report=f.c.evaluation(f.batch,NOW);
+  const worst=s.focus.plan.map(g=>report.targets.filter(n=>n.backKey===g.key).at(-1));
   const expected=forecastFocus(f.c,s,f.batch,NOW,rules,report);
-  assert.deepEqual(expected.out,[worst.name]);
+  assert.equal(expected.quota,5);
+  assert.deepEqual(expected.out.sort(),worst.map(n=>n.name).sort());
   f.reject=true;await f.run();assert.equal(f.c.batch().id,f.batch.id);
   assert.equal(focusQuota(f.c.state(),p,f.now).used,0);
   f.reject=false;await f.run();
-  const current=f.c.batch();
-  assert.ok(!current.targets.some(t=>t.key===worst.key));
-  assert.equal(current.targets.length,15);
-  assert.equal(current.targets.filter(t=>t.backKey===worst.backKey).length,3);
   const restarted=new ChainCampaign(f.store,{clock:()=>f.now});
   const quota=restarted.report().focus.normal;
-  assert.equal(quota.used,1);assert.equal(quota.remaining,0);
-  assert.equal(focusQuota(restarted.state(),p,quota.next).remaining,1);
-  for(let i=0;i<4;i++)await f.run();
-  assert.equal(f.c.batch().id,current.id);
-});
-test('chain regular quota spans several verification rounds independently of quality and custom limits',async t=>{
-  const f=await chainFixture(t),p=f.book.plans[0];
-  p.normal=true;p.chain.mode='off';p.chainNormalPercent=20;p.batch=1;
-  f.store.meta('ruleBook',f.book);
+  assert.equal(quota.used,1);assert.equal(quota.remaining,4);
+  const first=quota.groups.find(g=>g.used);
+  assert.equal(first.remaining,0);
   for(let i=0;i<6;i++)await f.run();
-  const r=f.c.report();
-  assert.equal(r.focus.normal.quota,3);
-  assert.equal(r.focus.normal.used,3);
-  assert.equal(r.logs.filter(e=>e.normal&&e.kind==='rotation').length,3);
-  assert.equal(r.batch.targets.filter(n=>!f.batch.targets.some(t=>t.key===n.key)).length,3);
+  const current=f.c.batch(),done=restarted.report().focus.normal;
+  assert.equal(done.used,5);assert.equal(done.remaining,0);
+  assert.equal(new Set(done.groups.map(g=>g.next)).size,5);
+  assert.equal(focusQuota(restarted.state(),p,first.next).remaining,1);
+  assert.equal(current.targets.length,15);
+  for(const n of worst){
+    assert.ok(!current.targets.some(t=>t.key===n.key));
+    assert.equal(current.targets.filter(t=>t.backKey===n.backKey).length,3);
+  }
+});
+test('multiple seats in a single due group are verified separately and cannot borrow from other groups',async t=>{
+  const f=await chainFixture(t),p=f.book.plans[0],s=f.c.state(),key=s.focus.plan[0].key;
+  p.normal=true;p.chain.mode='off';p.chainNormalPercent=50;p.batch=1;
+  f.store.meta('ruleBook',f.book);
+  for(const g of s.focus.plan)if(g.key!==key)s.focus.next[g.key]=NOW+DAY;
+  f.c.save(s);
+  for(let i=0;i<5;i++)await f.run();
+  const r=f.c.report(),events=r.logs.filter(e=>e.normal&&e.kind==='rotation');
+  assert.deepEqual(r.focus.normal.groups.map(g=>g.used),[2,0,0,0,0]);
+  assert.equal(events.length,2);
+  assert.ok(events.every(e=>e.backKey===key&&e.normal.key===key&&e.normal.quota===2));
+  assert.equal(r.batch.targets.filter(n=>!f.batch.targets.some(t=>t.key===n.key)).length,2);
 });
 test('chain quota uses configured capacity even when not all slots are assigned',async t=>{
   const f=await chainFixture(t),s=f.c.state();

@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {defaultBook} from '../rule-model.mjs';
 import {ChainCampaign} from '../chain-campaign.mjs';
 import {ChainPool} from '../chain-pool.mjs';
 import {ChainStore} from '../chain-store.mjs';
@@ -39,6 +40,15 @@ function simulation(t){
  return f;
 }
 
+test('weighted groups independently finish multi-seat rotation while new paths remain protected',async t=>{
+ const f=simulation(t);
+ const book=defaultBook();book.plans[0].chainNormalPercent=50;f.store.meta('ruleBook',book);
+ await f.run(62);const before=f.c.batch();
+ await f.run(10);
+ const after=f.c.report();
+ assert.deepEqual(after.focus.normal.groups.map(g=>[g.capacity,g.quota,g.used]),[[3,2,2],[2,1,1]]);
+ assert.equal(after.batch.targets.filter(n=>!before.targets.some(t=>t.key===n.key)).length,3);
+});
 test('manual guarantees, weighted seats, exploration and strict validation',()=>{
  const backs=nodes('b',7),keys=backs.map(b=>b.key);
  const p=preferences({...pref,budget:25,explore:5},backs);

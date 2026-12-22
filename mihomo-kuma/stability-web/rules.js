@@ -91,7 +91,7 @@ function drawPools(){
     title('链式分组常规轮出（%）',input(p,'chainNormalPercent','链式分组常规轮出比例',[.1,100,.1])),
     title('普通池自定义轮换上限',input(p,'batch','自定义轮换上限',[1,5,1])),
     title('提前轮出连续失败次数',input(p,'minFailures','连续失败次数',[30,1440,1])));
-  $('policy').append(params,E('small','常规轮换按容量四舍五入，至少 1 条。链式分组按组合预算计算，保留后置。均衡矩阵按整行整列轮换。'),formula(p,'risk','风险公式（riskScore 指系统原始分）',schema.riskNames));
+  $('policy').append(params,E('small','常规轮换按容量四舍五入，至少 1 条。链式按每个后置组容量分别计算，在组内排名并更换前置。均衡矩阵按整行整列轮换。'),formula(p,'risk','风险公式（riskScore 指系统原始分）',schema.riskNames));
 }
 const condition=()=>({field:'p95',op:'gt',value:500});
 const group=(...items)=>({join:'all',items:items.length?items:[condition()]});
@@ -395,8 +395,9 @@ function show(review,replay){
   }
   if(review.normal){
     const box=E('details'),r=review.normal;
-    box.append(E('summary',pools[review.pool]+'常规轮换预估 · '+r.percent+'% · 每周期 '+r.quota+' 条 · '+(r.enabled?'沿用原周期':'已暂停')),
-      E('p','按当前证据预估，实际轮次会重新核对。轮出 '+(r.out.join('、')||'无')+'。轮入 '+(r.into.join('、')||'无')+'。'+(r.early?'提前轮出 '+(r.early.join('、')||'无')+'。':'本周期剩余 '+r.remaining+' 条。')));
+    box.append(E('summary',pools[review.pool]+'常规轮换预估 · '+r.percent+(r.groups?'% · 各后置组独立计时':'% · 每周期 '+r.quota+' 条')+' · '+(r.enabled?'沿用原周期':'已暂停')),
+      E('p','按当前证据预估，实际轮次会重新核对。轮出 '+(r.out.join('、')||'无')+'。轮入 '+(r.into.join('、')||'无')+'。'+(r.early?'提前轮出 '+(r.early.join('、')||'无')+'。':'')));
+    for(const g of r.groups??[])box.append(E('p',g.name+' · 容量 '+g.capacity+' · 每周期 '+g.quota+' 条 · 剩余 '+g.remaining+' 条'));
     $('normal').append(box);
   }
   const body=$('decisions').tBodies[0];body.replaceChildren();

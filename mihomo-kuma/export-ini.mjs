@@ -50,7 +50,7 @@ export function iniConfig({definitions,groups,format,topology},converted){
  const guarded=new Map();
  const rules=converted.map(({rule,target})=>{
   const parts=rule.replace(/^MATCH,/,'FINAL,').split(',');
-  if(rocket&&target!=='REJECT'){
+  if(rocket&&topology&&target!=='REJECT'){
    if(!guarded.has(target)){
     const gate=label('核对两跳 · '+target);
     if(names.has(gate.normalize('NFKC').toLowerCase()))fail();
@@ -61,7 +61,7 @@ export function iniConfig({definitions,groups,format,topology},converted){
   }
   return parts.join(',');
  });
- const lines=[...general,'','[Proxy]',...nodes,...loon?['','[Proxy Chain]',...chains]:[],
+ const lines=[...general,'','[Proxy]',...nodes,...chains.length?['','[Proxy Chain]',...chains]:[],
   '','[Proxy Group]',...policies,'','[Rule]',...rules];
  return {format,body:lines.join('\n')+'\n',...topology?{topology}:{}};
 }
@@ -113,7 +113,7 @@ export function validateIni({format,topology},output){
   const parts=rule.split(',');
   const target=parts.at(-1)==='no-resolve'?parts.at(-2):parts.at(-1);
   if(!policies.has(target))fail();
-  if(format==='shadowrocket'&&target!=='REJECT'){
+  if(topology&&format==='shadowrocket'&&target!=='REJECT'){
    const gate=groups.get(target);
    if(gate?.length!==3||gate[0]!=='select'||gate[1]!=='REJECT'||target!=='核对两跳 · '+gate[2])fail();
   }

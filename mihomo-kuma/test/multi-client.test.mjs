@@ -6,6 +6,9 @@ import {fixture,now} from './export-fixture.mjs';
 
 export async function isolated(target,ordinary=true,state={}){
  const {data,evidence}=fixture();
+ // These fixtures exercise the existing node resources, including old
+ // drafts whose clientVersion and format were absent.
+ if(ordinary&&clientFor(target).nodes&&!state.last&&!state.draft)state={...state,draft:{}};
  evidence.ordinary=data.sources.s.nodes.map((n,i)=>({key:n.key,active:true,configVersion:'v1',effectiveRegion:i<2?'JP':'US',
   samples:150,rankingEligible:true,riskScore:i,failureRate:0,p95:20}));
  evidence.chain.ranking.targets[0].rankingEligible=true;
@@ -156,7 +159,8 @@ test('Stash uses a local-settings-free YAML subset',async()=>{
  const p=await m.prepare();
  assert.deepEqual(p.public.errors,[]);
  assert.deepEqual(Object.keys(p.config),['mode','proxies','proxy-groups','rules']);
- assert.match(await m.generate(p.public.token),/MATCH,节点选择/);
+ await assert.rejects(m.generate(p.public.token),/CONFIRM_REQUIRED/);
+ assert.match(await m.generate(p.public.token,p.public.token),/MATCH,节点选择/);
 });
 
 
@@ -181,7 +185,8 @@ test('Surge native sections, ordered final and blocked unsupported strategies',a
  const {m}=await isolated('surge');
  const p=await m.prepare();
  assert.deepEqual(p.public.errors,[]);
- const text=await m.generate(p.public.token);
+ await assert.rejects(m.generate(p.public.token),/CONFIRM_REQUIRED/);
+ const text=await m.generate(p.public.token,p.public.token);
  assert.match(text,/\[Proxy\]\n前置 f1 = http, 127.0.0.1, 19000, fixture, fixture-private/);
  assert.ok(text.endsWith('FINAL,节点选择\n'));
  await assert.rejects(m.draft({settings:{policy:{type:'smart'}}}));

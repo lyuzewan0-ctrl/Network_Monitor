@@ -30,7 +30,8 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   const c=clientFor(target,false);
   const api=(route,value,status)=>f.control('/'+route+'?target='+target,value,status);
   const state=await api('export-state');
-  assert.equal(state.settings.scene,'fixed');
+  assert.equal(state.settings.scene,'smart');
+  assert.equal(state.settings.exitMode,c.single?'fixed':'pool');
   await api('export-draft',{settings:{fixedBack}});
   const p=await api('export-preview',{});
   assert.deepEqual(p.errors,[],target);
@@ -76,7 +77,7 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   await page.waitForURL(/profile=/);await ready();
   const id=new URL(page.url()).searchParams.get('profile');
   const publication=()=>f.control('/profiles/'+id+'/publication-state?target=shadowrocket');
-  await page.selectOption('#fixedBack',fixedBack);
+  await page.selectOption('#exitMode','fixed');await page.selectOption('#fixedBack',fixedBack);
   await page.click('#preview');await page.waitForSelector('#generate:enabled');
   page.once('dialog',d=>d.dismiss());
   await page.click('#generate');
@@ -101,7 +102,7 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   await page.goto(origin+'/chain-export?target=v2rayng');await ready();
   assert.equal(await page.locator('#modePicker').isVisible(),false);
   assert.equal(await page.locator('#fixedBack').isVisible(),true);
-  assert.equal(await page.locator('#businessPanel').isVisible(),false);
+  assert.equal(await page.locator('#businessPanel').isVisible(),true);
   assert.equal(await page.locator('#groupDefault').isVisible(),false);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.deepEqual(errors,[]);

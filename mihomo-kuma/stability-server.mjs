@@ -107,7 +107,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         const suffix=clients[target].legacy?'':'?target='+target;
         const r=await subscriptionClient(prefix+'/'+route+suffix,input);
         if(post)invalidate();
-        const file='network-monitor-'+filenameFor(target,ordinary,profileId);
+        const file='network-monitor-'+filenameFor(target,ordinary,profileId,r.format);
         return send(r.status,r.body,{'Content-Type':r.type,...(['export','export-download'].includes(route)?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});
       }
       if(req.method==='POST'&&url.pathname==='/api/sources/settings'&&store.meta('sources')?.version===2){

@@ -8,7 +8,7 @@ import {adaptExport} from './export-validation.mjs';
 
 // Internal only. Secrets are confined to definitions and never spread into preview.
 export function exportPlan(built,selection){
- const {settings:s,selected}=selection,client=clientFor(s.target,s.routingMode==='ordinary');
+ const {settings:s,selected}=selection,client=clientFor(s.target,s.routingMode==='ordinary',s.format);
  const {config,notes}=adaptExport(built.config,client.validator==='concord'?'concord':'mihomo');
  const paths=selected.map(({id,frontKey,backKey,region})=>({
   id,frontKey,backKey,region,name:built.pathNames[id]
@@ -18,7 +18,7 @@ export function exportPlan(built,selection){
 }
 export function encodePlan(plan,built){
  const {client,config,groups,rules}=plan;
- if(!plan.ordinary&&client.experimental){
+ if(!plan.ordinary&&(client.experimental||built.strictChain)){
   try{plan.topology=inspectChain(plan);}
   catch(e){built.errors.push(e.message);return {};}
  }
@@ -30,7 +30,7 @@ export function encodePlan(plan,built){
   built.notes.push({status:'已调整',field:'本地覆写',detail:client.importMode});
   return config;
  }
- if(['sing-box','surge','shadowrocket','loon-conf','xray'].includes(client.validator))return nativeConfig(plan,built);
+ if(['sing-box','surge','shadowrocket','loon-conf','qx-conf','xray'].includes(client.validator))return nativeConfig(plan,built);
  const clean={mode:'rule',proxies:plan.definitions,'proxy-groups':groups,rules};
  if(client.validator==='stash'){
   const tags=new Set(['DIRECT','REJECT',...groups.map(g=>g.name),...plan.definitions.map(n=>n.name)]);
@@ -54,9 +54,9 @@ export function encodePlan(plan,built){
  throw Error('EXPORT_INVALID_FORMAT');
 }
 export function verifyFormat(config,output,client){
- if(client.experimental&&client.formats[0]!=='clash'&&!config.topology?.edges?.length)throw Error('EXPORT_INVALID_FORMAT');
+ if(client.experimental&&client.chain&&client.formats[0]!=='clash'&&!config.topology?.edges?.length)throw Error('EXPORT_INVALID_FORMAT');
  if(!client.formats.includes(config.format??'clash'))throw Error('EXPORT_INVALID_FORMAT');
- if(['sing-box','surge','shadowrocket','loon-conf','xray'].includes(client.validator))return validateNative(config,output);
+ if(['sing-box','surge','shadowrocket','loon-conf','qx-conf','xray'].includes(client.validator))return validateNative(config,output);
  if(client.nodes)return validateNodes(config,output);
  if(client.validator==='stash'){
   if(!isDeepStrictEqual(yaml.parse(output),config)||!config.proxies.length)throw Error('EXPORT_INVALID_FORMAT');

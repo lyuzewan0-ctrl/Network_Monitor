@@ -23,6 +23,8 @@ test('isolated mobile UI: create, select, preview, publish, decode local QR, upd
  await page.click('#profileCreate');await page.fill('#profileName','隔离手机');
  await page.click('#profileSave');await page.waitForURL(/profile=/);await ready();
  const id=new URL(page.url()).searchParams.get('profile'),call=api('shadowrocket',id);
+ assert.equal(await page.inputValue('#outputFormat'),'shadowrocket');
+ await page.selectOption('#outputFormat','base64');
  await page.click('#choosePairs');
  await page.fill('#ordinarySearch','测试');
  const check=page.locator('input[aria-label^="指定 测试"]');
@@ -55,7 +57,7 @@ test('isolated mobile UI: create, select, preview, publish, decode local QR, upd
  await page.setViewportSize({width:1260,height:880});
  await page.selectOption('#scene','full');
  await page.click('#businessPanel summary');
- assert.equal(await page.locator('#business select').count(),13);
+ assert.equal(await page.locator('#business select').count(),17);
  await page.click('#libraryPanel summary');
  await page.click('#copyScene');await page.fill('#templateName','合成模板');await page.click('#saveTemplate');
  await page.waitForFunction(()=>document.querySelector('#templateResult').textContent.includes('已保存'));

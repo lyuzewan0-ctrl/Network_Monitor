@@ -18,8 +18,8 @@ import {publishExport,exportFile} from './export-files.mjs';
 import {formatExport} from './export-format.mjs';
 import {validateExport} from './export-validation.mjs';
 
-import {clientFor,clients,registryFor,clientSettings,exportTarget} from './export-clients.mjs';
-import {applyScene,catalog,scenes,scenario,defaultsFor} from './export-scenes.mjs';
+import {clientFor,clients,registryFor,clientSettings,exportTarget,isFixed} from './export-clients.mjs';
+import {applyScene,catalog,scenes,presets,scenario,defaultsFor} from './export-scenes.mjs';
 import {conversionCopy,rebuildTemplate,parseTemplate,fetchTemplate,revision,describeTemplate,withVersion,convertIni,cacheRules,editableCopy,diffTemplate} from './template-library.mjs';
 import {selectCompatible} from './export-nodes.mjs';
 import {inspectChain} from './export-chain.mjs';
@@ -91,7 +91,8 @@ function legacyRoutes(config){
  });
 }
 const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOCKED','EXPORT_PREVIEW_CHANGED','EXPORT_PUBLICATION_FAILED','EXPORT_GEO_DATA_MISSING','EXPORT_EVIDENCE_UNAVAILABLE','EXPORT_SOURCE_UNAVAILABLE','EXPORT_EXIT_CHANGED']);
-const experimentalWarning=c=>'实验性链式配置 · '+c.label+' · '+c.version+'。客户端可能忽略链路字段，须先在隔离环境核对两跳和全部失效行为。确认后开启本实例的配置下载和订阅。'+
+const needsConsent=(c,s)=>c.experimental||c.experimentalTemplates&&Object.hasOwn(presets,s.scene);
+const experimentalWarning=c=>!c.chain||c.experimentalTemplates?'实验性完整配置 · '+c.label+' · '+c.version+'，待真机验证。请先核对客户端导入、分流和刷新行为。确认后开放本实例下载和订阅。':'实验性链式配置 · '+c.label+' · '+c.version+'。客户端可能忽略链路字段，须先在隔离环境核对两跳和全部失效行为。确认后开启本实例的配置下载和订阅。'+
  (c.validator==='shadowrocket'?'「核对两跳」组首项为 REJECT，每次导入或刷新后先核对「代理通过」，勿直接启用。':'');
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
@@ -113,7 +114,7 @@ export class ExportManager{
    if(!last.config||(last.settings?.routingMode==='ordinary')!==this.ordinary||(last.settings?.target??'mihomo')!==this.target)throw Error('EXPORT_INVALID_RECORD');
    last.output??=yaml.stringify(last.config);last.configHash??=configHash(last.config);
    if(configHash(last.config)!==last.configHash)throw Error('EXPORT_INVALID_RECORD');
-   const c=clientFor(this.target,this.ordinary);
+   const c=clientFor(this.target,this.ordinary,last.settings.format);
    this.checkRecord(last);
    if(!c.legacy&&c.validator!=='mihomo')verifyFormat(last.config,last.output,c);
    await this.publish(this.root,Buffer.from(last.output),this.publicationKey);
@@ -125,7 +126,7 @@ export class ExportManager{
  serial(fn){const next=this.queue.then(fn);this.queue=next.catch(()=>{});return next;}
  normalize(value){
   if(value?.target!==undefined&&value.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
-  const client=clientFor(this.target,this.ordinary);
+  const client=clientFor(this.target,this.ordinary,value?.format);
   if(!client.legacy)value={policy:{type:'select'},...this.ordinary?{scene:client.nodes?'legacy':'daily'}:
    {scene:'fixed',guided:true,routingMode:'per-back',...client.single?{perBackLimit:1}:{}},...value};
   const output={...clientSettings(this.target,this.ordinary,value),...scenario({...value,target:this.target})};
@@ -133,7 +134,17 @@ export class ExportManager{
   const defaults=this.target==='concord'?{routingMode:'per-back',policy:{type:'smart'}}:{};
   return settings({...defaults,...value,...output,target:this.target});
  }
- current(){return this.normalize(this.state.draft??this.state.last?.settings??{guided:true,routingMode:'per-back'});}
+ fresh(){
+  const base=clientFor(this.target,this.ordinary),c=base.native??base;
+  return this.normalize({guided:true,routingMode:'per-back',format:c.formats[0],scene:c.nodes?'legacy':'smart',
+   exitMode:!this.ordinary&&c.single?'fixed':'pool',
+   customRules:[],...this.ordinary&&c.single?{selectionMode:'global',totalLimit:1,globalGroup:false,regionGroups:false}:{}});
+ }
+ current(){
+  const saved=this.state.draft??this.state.last?.settings;
+  if(saved)return this.normalize(saved);
+  return this.fresh();
+ }
  async persist(next){await this.vault.write(next);this.state=next;}
  async capture(id,name,doc,updatedAt=this.clock()){return this.serial(async()=>{
   if(!doc.rules&&!doc['proxy-groups'])return;
@@ -144,12 +155,12 @@ export class ExportManager{
   if(Buffer.byteLength(JSON.stringify(templates))>64*1024*1024)throw Error('EXPORT_TEMPLATE_LIMIT');
   await this.persist({...this.state,templates});
  });}
- async importTemplate({action='import',id,name,raw,url,hash,format,destination,allowExternal=false},ordinary=this.ordinary){
+ async importTemplate({action='import',id,name,raw,url,hash,format,destination,outputFormat,allowExternal=false},ordinary=this.ordinary){
   const templates=this.state.templates,prior=revision(templates,id,hash);
   const fail=()=>{throw Error('EXPORT_INVALID_TEMPLATE');};
   if(action!=='import'&&!prior)fail();
   if(action==='convert'){
-   const client=clientFor(destination,ordinary);
+   const client=clientFor(destination,ordinary,outputFormat);
    if(client.single)fail();
    return this.saveTemplate(conversionCopy(prior,destination,client));
   }
@@ -167,7 +178,7 @@ export class ExportManager{
     const cached=await cacheRules(prior,this.templateFetch);
     return this.saveTemplate({id:'cache-'+configHash(id).slice(0,24),name:prior.name+' · 离线',format:'converted',
      ...cached,issues:prior.issues});
-   }catch{throw Error('EXPORT_TEMPLATE_DOWNLOAD');}
+    }catch(e){throw Error(['EXPORT_RULESET_EMPTY','EXPORT_RULESET_UNSUPPORTED'].includes(e.message)?e.message:'EXPORT_TEMPLATE_DOWNLOAD');}
   }
   if(!['import','refresh'].includes(action)||typeof name!=='string'||!name.trim()||name.length>160)fail();
   if(url){
@@ -208,7 +219,7 @@ export class ExportManager{
  }
  status(){
   const last=this.state.last;
-  return {clients:registryFor(this.ordinary),scenes,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
+  return {clients:registryFor(this.ordinary),scenes,presets,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
    previousAt:this.state.previous?.at??null,automation:this.automation(),editVersion:this.editVersion(),
    publishedPaths:(last?.selected??[]).flatMap(({id,version})=>{
     const name=last.aliases?.['pair:'+id];
@@ -219,7 +230,7 @@ export class ExportManager{
  }
  async prepare(input=this.current(),reviewed=null,{remember=true,automatic=false}={}){
   const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
-  const recipe=s.scene==='fixed'&&!this.ordinary&&s.routingMode==='per-back'?
+  const recipe=isFixed(s)&&!this.ordinary&&s.routingMode==='per-back'?
    {...s,guided:true,groupScope:'custom',selectedBacks:s.fixedBack?[s.fixedBack]:[]}:s;
   const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,recipe,this.clock(),reviewed?.ids);
   if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
@@ -255,7 +266,11 @@ export class ExportManager{
   if(!automatic&&oldNames&&this.state.automation?.enabled)
    selection.warnings.push('自动发布沿用旧名称。手动发布后将改用简洁名称，客户端可能需要重新选择一次出口。');
   const routes=applyScene(built,s,selection.selected);
+  if(s.routingMode==='per-back'&&s.groupScope==='custom'&&s.guided&&!isFixed(s)&&Object.hasOwn(presets,s.scene)){
+   if(s.selectedBacks.some(key=>!selection.selected.some(n=>n.backKey===key)))selection.errors.push('指定后置没有合格路径，已阻止发布。');
+  }
   const plan=exportPlan(built,selection),{notes,client}=plan,current=selection.selected;
+  built.strictChain=!this.ordinary&&(isFixed(s)||Object.hasOwn(presets,s.scene));
   const config=encodePlan(plan,built);
   if(template&&s.inherit.rules){
    const groups=new Map(plan.groups.map(g=>[g.name,g]));
@@ -270,19 +285,53 @@ export class ExportManager{
    if(plan.rules.length>500)selection.warnings.push('业务出口摘要仅展示前 500 条规则，生成时保留完整顺序。');
   }
   const risks=skipped.map(({reason,count})=>'跳过 '+count+' 个节点 · '+reason);
-  if(client.experimental)risks.push(experimentalWarning(client));
+  if(needsConsent(client,s))risks.push(experimentalWarning(client));
   if(template?.changes.length)risks.push('模板转换会重建绑定关系，请核对业务出口。');
   if(template&&!client.legacy&&client.validator!=='mihomo')risks.push('转换仅保留可映射的节点、策略组和分流规则，DNS 和本地设置交由客户端。');
   if(template?.format==='converted')risks.push('请确认转换副本的有序规则和策略组。');
   if(client.nodes){built.policies=[];built.notes=[];}
   selection.counts.nodeDefinitions=plan.definitions.length;
-  if(s.scene==='fixed'&&current.some(n=>!n.verified))risks.push('固定后置含未核验路径，无法确认当前出口 IP。');
+  if(isFixed(s)&&current.some(n=>!n.verified))risks.push('固定后置含未核验路径，无法确认当前出口 IP。');
   if(template?.raw&&built.notes.some(n=>n.status==='未采用'&&n.field==='rules'))risks.push('关闭规则继承会改变流量去向，请核对兜底规则。');
   if(template&&built.notes.some(n=>n.detail.includes('无有效匹配'))&&template.raw)risks.push('地区没有匹配成员，请核对改用的出口或拒绝策略。');
   if(template?.raw&&built.dependencies.length)risks.push('模板将使用外部依赖，请核对来源和用途。');
-  if(!automatic&&last&&s.scene==='fixed'&&current.some(n=>last.exitPins?.[n.backKey]&&last.exitPins[n.backKey]!==n.exitIP))
+  if(!automatic&&last&&isFixed(s)&&current.some(n=>last.exitPins?.[n.backKey]&&last.exitPins[n.backKey]!==n.exitIP))
    risks.push('已记录的固定出口 IP 已变化或缺少有效核验，请先核实后置和出口。');
   const changes=differences(last,config,current);
+  const freshRoute=Object.hasOwn(presets,s.scene);
+  const final=plan.rules.at(-1)?.split(',').at(-1);
+  const first=plan.groups.find(g=>g.name===final)?.proxies?.[0];
+  const initialReject=!this.ordinary&&client.validator==='shadowrocket';
+  const routing=client.nodes?null:{master:built.master,final,first,initialReject};
+  if(!automatic&&last&&!client.nodes){
+   const previous=this.normalize(last.settings);
+   const fields={scene:'内置模板',business:'业务分流',customRules:'自定义规则',templateId:'模板来源',templateHash:'绑定版本',
+    dnsMode:'DNS',exitMode:'固定方式',fixedBack:'固定后置',routingMode:'链式结构',selectedBacks:'指定后置',groupScope:'后置范围',policy:'切换策略'};
+   const edits=Object.keys(fields).filter(k=>configHash(previous[k]??null)!==configHash(s[k]??null));
+   if(edits.length){
+    const describe=(k,recipe)=>{
+     if(k==='scene')return scenes[recipe.scene]??'原有简洁模式';
+     if(k==='exitMode')return isFixed(recipe)?'固定后置':'按范围优选';
+     if(k==='policy')return recipe.policy.type;
+     if(k==='templateHash')return recipe.templateHash?.slice(0,8)||'未指定版本';
+     if(k==='fixedBack')return selection.members.find(n=>n.key===recipe.fixedBack)?.name??(recipe.fixedBack?'原后置不可用':'未指定');
+     if(k==='business')return Object.entries(recipe.business).map(([id,v])=>{
+      const label=catalog.find(i=>i.id===id)?.label??'自定义';
+      const via=v.startsWith('exit:')?built.policies.find(p=>p.backKey===v.slice(5))?.name??'指定组不可用':
+       ({off:'继续匹配',proxy:'默认代理',DIRECT:'直连',REJECT:'拒绝'})[v];
+      return label+' → '+via;
+     }).join(' / ')||'使用模板默认';
+    };
+    changes.routing=edits.map(k=>{
+     const before=describe(k,previous),after=describe(k,s);
+     return fields[k]+(before!==after?'（'+before+' → '+after+'）':'');
+    });
+    risks.push('请确认变更 · '+changes.routing.join('、')+'。核对生效策略、后置和兜底。');
+   }
+  }
+  if(!automatic&&freshRoute&&!this.ordinary&&current.some(n=>last?.exitPins?.[n.backKey]&&last.exitPins[n.backKey]!==n.exitIP))
+   risks.push('已记录的出口 IP 变化或证据缺失，请重新核对。');
+  if(!automatic&&freshRoute&&Object.values(s.business).includes('DIRECT'))risks.push('已选择显式直连。请核对业务优先级和兜底。');
   const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
   const token=configHash({nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
@@ -311,7 +360,7 @@ export class ExportManager{
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
   return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
-   risks,skipped,routes,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
+   risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
    monitoredBacks:selection.members.filter(n=>n.kind==='back').map(n=>{
@@ -329,7 +378,11 @@ export class ExportManager{
   let s=this.current();
   if(this.ordinary&&['pin-monitored','freeze'].includes(input.action))throw Error('EXPORT_INVALID_SETTINGS');
   if(input.action==='restore')s=this.normalize(this.state.last?.settings);
-  else if(input.action==='reset')s=this.normalize({guided:true,routingMode:'per-back'});
+  else if(input.action==='reset'){
+   const last=this.state.last?.settings;
+   const base=clientFor(this.target,this.ordinary,last?.format);
+   s=last&&base.nodes?this.normalize({format:last.format}):this.fresh();
+  }
   else if(input.action==='pin-monitored'){
    if(input.target!==this.target)throw Error('EXPORT_INVALID_TARGET');
    const {chain}=await this.evidence('6h');
@@ -342,7 +395,7 @@ export class ExportManager{
    const version=digest([f.version,back.configVersion]);
    if(input.version!==version||!chain?.batch?.targets?.some(t=>t.key===key&&t.configVersion===version)||
       chain.ranking?.targets?.some(t=>t.key===key&&t.exclusionActive))throw Error('EXPORT_INVALID_SETTINGS');
-   if(s.scene==='fixed'&&back.key!==s.fixedBack)throw Error('EXPORT_INVALID_SETTINGS');
+   if(isFixed(s)&&back.key!==s.fixedBack)throw Error('EXPORT_INVALID_SETTINGS');
    const id=front.key+'::'+back.key;
    if(s.excludeFronts.includes(front.key)||s.excludeBacks.includes(back.key)||s.excludePairs.includes(id))throw Error('EXPORT_INVALID_SETTINGS');
    const k=s.mode==='fixed'?'fixedPairs':'pinPairs';
@@ -350,6 +403,13 @@ export class ExportManager{
   }
   else {
    const value=input.settings??input;
+   if(this.ordinary&&!this.profileId&&!this.state.last&&!this.state.draft&&!value.format&&!value.scene&&clientFor(this.target).nodes)s=this.normalize();
+   if(value.format&&value.format!==s.format){
+    if(this.state.last&&!!clientFor(this.target,this.ordinary,value.format).nodes!==!!clientFor(this.target,this.ordinary,this.state.last.settings.format).nodes)
+     throw Error('EXPORT_FORMAT_LOCKED');
+    s.clientVersion=clientFor(this.target,this.ordinary,value.format).version;
+   }
+   if(!this.ordinary&&(isFixed(s)||value.fixedBack)&&value.exitMode===undefined)s.exitMode='fixed';
    if(value.templateId!==undefined&&value.templateId!==s.templateId){
     s.templateHash='';s.dnsMode=value.templateId&&clientFor(this.target,this.ordinary).dns.includes('inherit')?'inherit':'default';
    }
@@ -368,12 +428,16 @@ export class ExportManager{
   return this.status();
  });}
  checkRecord(record){
-  const c=clientFor(this.target,this.ordinary);
-  if(!c.experimental)return;
-  clientSettings(this.target,false,record.settings);
+  const c=clientFor(this.target,this.ordinary,record.settings.format);
+  if(!needsConsent(c,record.settings))return;
+  clientSettings(this.target,this.ordinary,record.settings);
   if(!record.accepted?.includes(experimentalWarning(c))||record.settings.format!==(record.config.format??'clash')||
-     !record.selected?.length||record.settings.scene==='fixed'&&(!record.settings.fixedBack||
+     !record.selected?.length||isFixed(record.settings)&&(!record.settings.fixedBack||
       record.selected.some(n=>n.backKey!==record.settings.fixedBack)))throw Error('EXPORT_INVALID_RECORD');
+  if(this.ordinary){
+   if(record.config.topology)throw Error('EXPORT_INVALID_RECORD');
+   return;
+  }
   const {config,settings,selected,aliases}=record,free=settings.routingMode==='free';
   try{
    const paths=selected.map(n=>({...n,name:aliases[free?'back:'+n.backKey:'pair:'+n.id]}));
@@ -389,7 +453,7 @@ export class ExportManager{
  }
  async validateOutput(config,output){
   try{
-   const c=clientFor(this.target,this.ordinary);
+   const c=clientFor(this.target,this.ordinary,config.format);
    if(!['mihomo','concord'].includes(c.validator))return verifyFormat(config,output,c);
    await this.validate(config,{target:clientFor(this.target,this.ordinary).validator,raw:Buffer.from(output)});}
   catch(e){throw Error(e.message==='EXPORT_GEO_DATA_MISSING'?e.message:'EXPORT_KERNEL_INCOMPATIBLE');}
@@ -408,6 +472,8 @@ export class ExportManager{
   this.schedule=next.run;
  }
  async issue(prepared,s,reviewed,automatic){
+  if(this.state.last&&!!clientFor(this.target,this.ordinary,s.format).nodes!==!!clientFor(this.target,this.ordinary,this.state.last.settings.format).nodes)
+   throw Error('EXPORT_FORMAT_LOCKED');
   if(automatic&&prepared.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
   if(prepared.public.errors.length)throw Error('EXPORT_PREVIEW_BLOCKED');
   const {config,selection,aliases}=prepared,old=this.state.last;
@@ -416,7 +482,7 @@ export class ExportManager{
    if(prepared.public.risks.some(r=>!old.accepted?.includes(r)))throw Error('EXPORT_PREVIEW_BLOCKED');
   }
   const hash=configHash(config),changed=!old||hash!==old.configHash;
-  const exitPins={};
+  const exitPins=automatic&&Object.hasOwn(presets,s.scene)&&s.routingMode==='per-back'?{...old.exitPins}:{};
   if(s.routingMode==='per-back'){
    const prior=automatic?old.exitPins??{}:{};
    for(const n of selection.selected)if(n.exitIP||prior[n.backKey])exitPins[n.backKey]=n.exitIP??prior[n.backKey];
@@ -501,7 +567,7 @@ export class ExportManager{
   // stale upstream may only refresh verified paths for the same set of exits.
   for(const row of rows){
    const prior=before.get(row.backKey);
-   if(prior&&(row.exitIP&&row.exitIP!==prior||s.scene==='fixed'&&!row.exitIP))throw Error('EXPORT_EXIT_CHANGED');
+   if(prior&&(row.exitIP&&row.exitIP!==prior||(isFixed(s)||Object.hasOwn(presets,s.scene))&&!row.exitIP))throw Error('EXPORT_EXIT_CHANGED');
    if(cached&&(!row.verified||!prior||row.exitIP!==prior))throw Error('EXPORT_SOURCE_UNAVAILABLE');
   }
   if(cached&&new Set(rows.map(n=>n.backKey)).size!==before.size)throw Error('EXPORT_SOURCE_UNAVAILABLE');

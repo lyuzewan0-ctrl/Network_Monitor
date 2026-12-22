@@ -1,5 +1,6 @@
 import {iniConfig,validateIni} from './export-ini.mjs';
 import {xrayConfig,validateXray} from './export-xray.mjs';
+import {qxConfig,validateQx} from './export-qx.mjs';
 import {isIP} from 'node:net';
 
 const fail=()=>{throw Error('EXPORT_INVALID_FORMAT');};
@@ -26,7 +27,7 @@ function outbound(n){
 
 export function nativeConfig(plan,built){
  const {groups,definitions,config,rules,format,topology}=plan;
- if(format==='xray')return xrayConfig(plan);
+
  const ini=format!=='sing-box';
  const issues=built.errors,converted=[];
  const tags=new Set(['DIRECT','REJECT',...groups.map(g=>g.name),...definitions.map(p=>p.name)]);
@@ -50,6 +51,8 @@ export function nativeConfig(plan,built){
   converted.push({type,value,final,target,rule});
  }
  if(!converted.at(-1)?.final)issues.push('请在最后一条规则明确指定兜底出口。');
+ if(format==='qx-conf')return qxConfig(plan,converted,issues);
+ if(format==='xray')return xrayConfig(plan,converted,issues);
  if(ini){
   try{return iniConfig(plan,converted);}
   catch{issues.push('名称、连接参数或策略无法安全写入原生配置。检查保留字符和整秒超时。');return {format,body:''};}
@@ -69,7 +72,8 @@ export function nativeConfig(plan,built){
 }
 export function validateNative(config,output){
  if(output!==config.body||!output)fail();
- if(config.format==='xray')return validateXray(JSON.parse(output));
+ if(config.format==='qx-conf')return validateQx(output);
+ if(config.format==='xray')return validateXray(JSON.parse(output),!!config.topology);
  if(config.format!=='sing-box')return validateIni(config,output);
  const {outbounds,route}=JSON.parse(output);
  const tags=new Set(outbounds.map(n=>n.tag));

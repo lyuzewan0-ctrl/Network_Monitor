@@ -82,27 +82,44 @@ for(const [id,base] of Object.entries(clients)){
  base.chainLevel=level;
  chainClients[id]={...merged,chainEvidence:evidence,chainLevel:level,level,experimental:!!variant};
 }
+// Keep the previously published ordinary recipes valid. New presets on
+// format-only Apple clients require the same review as new adapters.
+for(const id of ['stash','surge'])clients[id].experimentalTemplates=true;
+// Missing format fields always resolve to the old feed, including on
+// unattended upgrades. Only an explicit full format activates these adapters.
+for(const [id,mode] of Object.entries({
+ shadowrocket:{...variants.shadowrocket,policies:['select'],importMode:'配置 → 添加远程 .conf，使用配置分流。首页 Subscribe 只更新节点'},
+ loon:{...variants.loon,importMode:'配置 → 导入完整 .lcf，使用规则模式'},
+ quantumultx:{...textProfile,validator:'qx-conf',formats:['qx-conf'],version:'Quantumult X sample.conf',importMode:'配置文件 → 下载完整配置，规则模式。server_remote 只更新服务器'},
+ v2rayn:variants.v2rayn,v2rayng:variants.v2rayng
+})){
+ const {chain,...native}=mode;
+ clients[id].native={...native,label:clients[id].label,mobile:clients[id].mobile,experimental:true,
+  level:'实验性 · 原生完整配置，待真机验证',rules:native.single?'一条普通出站，按域名和 IP 分流，拒绝 UDP':native.rules};
+}
 export const registryFor=ordinary=>ordinary?clients:chainClients;
-export function clientFor(id,ordinary=true){
+export function clientFor(id,ordinary=true,format){
  if(typeof id!=='string'||!Object.hasOwn(clients,id))throw Error('EXPORT_INVALID_TARGET');
- return registryFor(ordinary)[id];
+ const c=registryFor(ordinary)[id];
+ return ordinary&&c.native?.formats.includes(format)?c.native:c;
 }
 export function exportTarget(value='mihomo'){
  clientFor(value);
  return value;
 }
 export function clientSettings(target,ordinary,value={}){
- const c=clientFor(target,ordinary),format=value.format??c.formats[0];
+ const c=clientFor(target,ordinary,value.format),format=value.format??c.formats[0];
  if(!ordinary&&!c.chain||!c.formats.includes(format)||value.clientVersion!==undefined&&value.clientVersion!==c.version)
   throw Error('EXPORT_INVALID_FORMAT');
  if(c.nodes&&(value.templateId||value.scene&&value.scene!=='legacy')||!c.legacy&&
    (value.local?.controller||value.local?.secret||value.local?.allowLan||value.local?.tun))throw Error('EXPORT_INVALID_SETTINGS');
- if(!ordinary&&c.single&&(value.templateId||value.scene&&value.scene!=='fixed'||value.routingMode&&value.routingMode!=='per-back'||
-    Object.keys(value.business??{}).length))throw Error('EXPORT_INVALID_SETTINGS');
+ if(c.single&&(value.templateId||!ordinary&&(!isFixed(value)||value.routingMode&&value.routingMode!=='per-back')||
+    Object.values(value.business??{}).some(v=>String(v).startsWith('exit:'))))throw Error('EXPORT_INVALID_SETTINGS');
  return {format,clientVersion:c.version};
 }
-export function filenameFor(target,ordinary,profile=''){
+export const isFixed=s=>s.scene==='fixed'||s.exitMode==='fixed';
+export function filenameFor(target,ordinary,profile='',format){
  const name=ordinary?'ordinary-'+target:target==='mihomo'?'chain':target;
- return name+(profile?'-'+profile:'')+'.'+clientFor(target,ordinary).extension;
+ return name+(profile?'-'+profile:'')+'.'+clientFor(target,ordinary,format).extension;
 }
-export const contentType=(target,ordinary=true)=>clientFor(target,ordinary).mime+'; charset=utf-8';
+export const contentType=(target,ordinary=true,format)=>clientFor(target,ordinary,format).mime+'; charset=utf-8';

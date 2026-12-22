@@ -13,7 +13,7 @@ export function inspectChain(plan){
  if(!paths.length||!fronts.size||nodes.size!==definitions.length||selectors.size!==groups.length||
     new Set([...nodes.keys(),...selectors.keys()]).size!==nodes.size+selectors.size)invalid();
  if(client.single&&paths.length!==1)throw Error('Xray 自定义配置必须恰好选中一条完整路径，请将该后置的名额设为 1。');
- if(free&&!['mihomo','stash','sing-box'].includes(client.validator))
+ if(free&&!['mihomo','concord','stash','sing-box'].includes(client.validator))
   throw Error('此格式不能使用独立前置选择器，请明确选择指定组合或按后置优选。');
  const edges=[];
  const viaGroup=free?nodes.get(paths[0].name)?.['dialer-proxy']:null;
@@ -28,7 +28,7 @@ export function inspectChain(plan){
    if(free?via!==viaGroup:!fronts.has(via))invalid();
    edges.push([n.name,via]);
   }else if(via!==undefined)invalid();
-  if(client.validator==='mihomo'){
+  if(client.legacy||client.validator==='mihomo'){
    if(!client.protocols.includes(node.type))throw Error('无法确认该协议可作为链式节点。');
    continue;
   }

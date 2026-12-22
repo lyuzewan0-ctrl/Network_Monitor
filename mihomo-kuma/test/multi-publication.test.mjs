@@ -14,7 +14,7 @@ test('all new clients: Web, isolated DPAPI, stable links, correct MIME, ETag and
   await call('export-draft',{settings:{selectionMode:'manual',manualNodes:keys}});
   const p=await call('export-preview',{});
   assert.deepEqual(p.errors,[],target);
-  const download=await f.request(f.ports.web,'/api/subscriptions/ordinary/export?target='+target,{headers,body:{token:p.token}});
+  const download=await f.request(f.ports.web,'/api/subscriptions/ordinary/export?target='+target,{headers,body:{token:p.token,...c.experimentalTemplates?{confirm:p.token}:{}}});
   const {links}=await call('publication-state');
   const r=await f.read(links.local);
   assert.ok(!seen.has(links.local));seen.add(links.local);

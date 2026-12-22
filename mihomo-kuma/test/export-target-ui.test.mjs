@@ -83,7 +83,7 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
     result={id:body.action==='delete'?'':namedId};break;
    case 'export-preview':result=(await manager.prepare()).public;break;
    case 'export-draft':result=await manager.draft(body);break;
-   case 'export':await manager.generate(body.token);break;
+   case 'export':await manager.generate(body.token,body.confirm);break;
    case 'export-automation':result=await manager.configureAutomation(body);break;
    case 'export-run':await manager.run();result=state();break;
    case 'export-rollback':result=await manager.rollback();break;

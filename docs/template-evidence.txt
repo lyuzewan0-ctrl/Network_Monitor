@@ -1,0 +1,234 @@
+2026-12-22  隔离实验日志节选。各部分有重合，不累加。仅使用合成节点。
+
+[原始基线]
+ℹ tests 188
+ℹ pass 188
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ duration_ms 53452.9725
+
+[实验资产校验]
+windows 2 SHA256 OK
+linux 6 SHA256 OK
+openwrt 62 SHA256 OK
+android 5 SHA256 OK
+
+[公开预设 HTTPS 下载、解析摘要和外部规则缓存失败原因]
+fake direct HTTPS OK
+fake a2b63b7ba8f834bd4ee11c1677f3eba1da40153e0a78b9c309474eff91174978 16 25 []
+cache fake EXPORT_RULESET_EMPTY
+redir direct HTTPS OK
+redir 25bee11dd2d920b094a45a66eaeb509a2577e26419dc4ba13d7caa6f400a4173 16 25 []
+cache redir EXPORT_RULESET_EMPTY
+mini direct HTTPS OK
+mini 7d245bdf4c8c024979d232797dbafed5ce165bfeda3c75a33a4b9a5780987d5a 4 12 []
+cache mini EXPORT_RULESET_UNSUPPORTED
+
+[独立发布与移动端流程]
+✔ Shadowrocket mobile conf, consent, update and rollback (5382.173ms)
+✔ isolated chain publication, confirmation, named profiles, ETags, restart, browser and rollback (51432.0208ms)
+✔ isolated mobile UI: create, select, preview, publish, decode local QR, update and roll back (18798.4715ms)
+✔ all new clients: Web, isolated DPAPI, stable links, correct MIME, ETag and independent profiles (40266.6507ms)
+ℹ tests 4
+ℹ pass 4
+ℹ fail 0
+ℹ skipped 0
+ℹ duration_ms 59274.031
+
+[26 个浏览器组合及父用例]
+✔ mihomo ordinary (4621.0773ms)
+  ✔ mihomo chain (4471.442ms)
+  ✔ concord ordinary (4923.9098ms)
+  ✔ concord chain (5026.9014ms)
+  ✔ loon ordinary (4787.6639ms)
+  ✔ loon chain (4787.567ms)
+  ✔ quantumultx ordinary (4782.7081ms)
+  ✔ v2rayn ordinary (4752.1576ms)
+  ✔ v2rayn chain (4722.4612ms)
+  ✔ v2rayng ordinary (4684.6877ms)
+  ✔ v2rayng chain (4726.2886ms)
+  ✔ surge ordinary (4757.6069ms)
+  ✔ surge chain (4753.6434ms)
+  ✔ singbox ordinary (4781.9944ms)
+  ✔ singbox chain (4868.7122ms)
+  ✔ openclash ordinary (5207.4429ms)
+  ✔ openclash chain (5251.7024ms)
+  ✔ clashmi ordinary (5191.8941ms)
+  ✔ clashmi chain (5185.8028ms)
+  ✔ cmfa ordinary (5180.5616ms)
+  ✔ cmfa chain (5123.7986ms)
+  ✔ shadowrocket ordinary (4619.1415ms)
+  ✔ shadowrocket chain (4658.422ms)
+  ✔ stash ordinary (4657.8793ms)
+  ✔ stash chain (4680.6853ms)
+  ✔ generic ordinary (4702.9521ms)
+✔ native profile matrix in isolated desktop and mobile browsers (146902.6187ms)
+ℹ tests 27
+ℹ pass 27
+ℹ fail 0
+ℹ skipped 0
+ℹ duration_ms 147004.9733
+
+[Windows 内核与逐跳检查]
+✔ openclash real core loads exported bytes, front outage, replacement and rollback (5896.8349ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6053.5572ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ cmfa real core loads exported bytes, front outage, replacement and rollback (5941.6106ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ singbox real core loads exported bytes, front outage, replacement and rollback (989.8589ms)
+ℹ selector switched f1/b1 → f2/b1 → f1/b1
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ v2rayn real core loads exported bytes, front outage, replacement and rollback (5019.4028ms)
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ v2rayng real core loads exported bytes, front outage, replacement and rollback (4884.5067ms)
+ℹ f1/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ mihomo live rule order: CIDR deny before catch-all, then explicit proxy before reject (896.756ms)
+✔ concord live rule order: CIDR deny before catch-all, then explicit proxy before reject (1934.475ms)
+✔ singbox live rule order: CIDR deny before catch-all, then explicit proxy before reject (612.0705ms)
+✔ v2rayn live rule order: CIDR deny before catch-all, then explicit proxy before reject (419.6693ms)
+✔ mihomo per-back select sends traffic through both hops of each selected path (509.5312ms)
+✔ mihomo per-back fallback sends traffic through both hops of each selected path (5431.5958ms)
+✔ mihomo per-back url-test sends traffic through both hops of each selected path (916.2968ms)
+✔ mihomo per-back load-balance sends traffic through both hops of each selected path (458.7614ms)
+✔ concord per-back select sends traffic through both hops of each selected path (922.6272ms)
+✔ concord per-back fallback sends traffic through both hops of each selected path (4893.5858ms)
+✔ concord per-back url-test sends traffic through both hops of each selected path (1448.965ms)
+✔ concord per-back load-balance sends traffic through both hops of each selected path (1037.4944ms)
+✔ concord per-back smart sends traffic through both hops of each selected path (1597.3365ms)
+✔ concord per-back smart (equal risk) sends traffic through both hops of each selected path (1403.7863ms)
+ℹ tests 96
+ℹ pass 96
+ℹ fail 0
+ℹ skipped 0
+ℹ duration_ms 69641.3241
+
+[WSL2 Ubuntu]
+NM_DESKTOP initial
+NM_CLASHMI_IMPORT
+X-Test-Route: f1/b1
+NM_ALL_DOWN
+X-Test-Route: f1/b1
+NM_ALL_DOWN
+NM_DOWNLOAD
+NM_TRAFFIC f1/b1
+NM_TRAFFIC f1/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS initial
+NM_DESKTOP updated
+NM_CLASHMI_IMPORT
+X-Test-Route: f2/b1
+X-Test-Route: f2/b1
+NM_DOWNLOAD
+NM_TRAFFIC f2/b1
+NM_TRAFFIC f2/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS updated
+NM_DESKTOP rollback
+NM_CLASHMI_IMPORT
+X-Test-Route: f1/b1
+X-Test-Route: f1/b1
+NM_DOWNLOAD
+NM_TRAFFIC f1/b1
+NM_TRAFFIC f1/b1
+NM_EXTERNAL_BLOCKED 10
+NM_DESKTOP_PASS rollback
+
+[QEMU OpenWrt，左侧数字为相邻行计数]
+1 NM_SUBSCRIBE initial
+      1 NM_EXPECT 1 X-Test-Route: f1/b1
+      1 NM_EXPECT 2 X-Test-Route: f2/b1
+      1 NM_ALL_DOWN
+      1 NM_SUBSCRIBE updated
+      1 NM_EXPECT 2 X-Test-Route: f2/b1
+      1 NM_SUBSCRIBE rollback
+      1 NM_EXPECT 1 X-Test-Route: f1/b1
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f1/b1
+      4 NM_REJECT f1
+      1 NM_TRAFFIC f2/b1
+      5 NM_REJECT f2
+      1 NM_REJECT f1
+      1 NM_REJECT f2
+      6 NM_REJECT f1
+      1 NM_REJECT f2
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f2/b1
+      1 NM_DOWNLOAD
+      1 NM_TRAFFIC f1/b1
+      1 NM_ROUTER_PASS
+      1 NM_ROUTER_END 0
+
+[Android API 33，修复通知权限弹窗后]
+download cmfa initial
+traffic f1/b1 rejected [ 0, 0 ] unexpected 0 externalBlocked 20
+traffic f2/b1 rejected [ 4, 0 ] unexpected 0 externalBlocked 20
+traffic blocked rejected [ 12, 6 ] unexpected 0 externalBlocked 20
+download cmfa updated
+traffic f2/b1 rejected [ 12, 6 ] unexpected 0 externalBlocked 20
+download cmfa rollback
+traffic f1/b1 rejected [ 12, 6 ] unexpected 0 externalBlocked 20
+download v2rayng initial
+traffic f1/b1 rejected [ 0, 0 ] unexpected 0 externalBlocked 0
+traffic blocked rejected [ 24, 0 ] unexpected 0 externalBlocked 0
+download v2rayng updated
+traffic f2/b1 rejected [ 25, 0 ] unexpected 0 externalBlocked 0
+download v2rayng rollback
+traffic f1/b1 rejected [ 25, 0 ] unexpected 0 externalBlocked 0
+
+[发布仓库完整回归，启用 NM_TEMPLATE_KERNELS]
+✔ loon fixed exit, preview consent, rotation, changed IP, failure and rollback (28.0999ms)
+✔ v2rayn fixed exit, preview consent, rotation, changed IP, failure and rollback (10.969ms)
+✔ v2rayng fixed exit, preview consent, rotation, changed IP, failure and rollback (10.5477ms)
+✔ surge fixed exit, preview consent, rotation, changed IP, failure and rollback (11.417ms)
+✔ singbox fixed exit, preview consent, rotation, changed IP, failure and rollback (11.023ms)
+✔ openclash fixed exit, preview consent, rotation, changed IP, failure and rollback (35.8133ms)
+✔ clashmi fixed exit, preview consent, rotation, changed IP, failure and rollback (24.0326ms)
+✔ cmfa fixed exit, preview consent, rotation, changed IP, failure and rollback (21.6637ms)
+✔ shadowrocket fixed exit, preview consent, rotation, changed IP, failure and rollback (12.8275ms)
+✔ stash fixed exit, preview consent, rotation, changed IP, failure and rollback (29.6638ms)
+✔ native profile matrix in isolated desktop and mobile browsers (154006.1535ms)
+✔ mihomo ordinary native templates, ordering, publish, restore and rollback (1231.6576ms)
+✔ mihomo chain native templates, ordering, publish, restore and rollback (1095.0988ms)
+✔ concord ordinary native templates, ordering, publish, restore and rollback (2220.1242ms)
+✔ concord chain native templates, ordering, publish, restore and rollback (2311.852ms)
+✔ loon ordinary native templates, ordering, publish, restore and rollback (23.4615ms)
+✔ loon chain native templates, ordering, publish, restore and rollback (29.2227ms)
+✔ quantumultx ordinary native templates, ordering, publish, restore and rollback (17.3058ms)
+✔ v2rayn ordinary native templates, ordering, publish, restore and rollback (399.1392ms)
+✔ v2rayn chain native templates, ordering, publish, restore and rollback (366.2884ms)
+✔ v2rayng ordinary native templates, ordering, publish, restore and rollback (362.63ms)
+✔ v2rayng chain native templates, ordering, publish, restore and rollback (412.0957ms)
+✔ surge ordinary native templates, ordering, publish, restore and rollback (14.2562ms)
+✔ surge chain native templates, ordering, publish, restore and rollback (24.385ms)
+✔ singbox ordinary native templates, ordering, publish, restore and rollback (414.6309ms)
+✔ singbox chain native templates, ordering, publish, restore and rollback (410.0287ms)
+✔ openclash ordinary native templates, ordering, publish, restore and rollback (995.0817ms)
+✔ openclash chain native templates, ordering, publish, restore and rollback (1039.2671ms)
+✔ clashmi ordinary native templates, ordering, publish, restore and rollback (1013.6874ms)
+✔ clashmi chain native templates, ordering, publish, restore and rollback (1081.24ms)
+✔ cmfa ordinary native templates, ordering, publish, restore and rollback (992.5107ms)
+✔ cmfa chain native templates, ordering, publish, restore and rollback (1032.8951ms)
+✔ shadowrocket ordinary native templates, ordering, publish, restore and rollback (12.8763ms)
+✔ shadowrocket chain native templates, ordering, publish, restore and rollback (28.3362ms)
+✔ stash ordinary native templates, ordering, publish, restore and rollback (36.3044ms)
+✔ stash chain native templates, ordering, publish, restore and rollback (75.7407ms)
+✔ stash keeps previously confirmed ordinary recipes on their original schedule (7.5164ms)
+✔ surge keeps previously confirmed ordinary recipes on their original schedule (7.2234ms)
+✔ changing scenes never releases a fixed back or tolerates missing business exits (5.3527ms)
+✔ native conversion expands cached rule providers in place or rejects non-equivalent entries (0.8208ms)
+ℹ tests 755
+ℹ pass 755
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ duration_ms 274302.4057
+
+[本机合并副本完整回归，启用 NM_TEMPLATE_KERNELS]
+ℹ tests 773
+ℹ pass 773
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ duration_ms 270441.5436

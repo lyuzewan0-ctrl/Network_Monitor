@@ -25,21 +25,49 @@ function proxy(n,tag){
  if(n['dialer-proxy'])streamSettings.sockopt={dialerProxy:'entry'};
  return {protocol,tag,settings,streamSettings};
 }
-export function xrayConfig({definitions,format,topology}){
- const [[exit,front]]=topology.edges;
+export function xrayConfig({definitions,format,topology,groups},converted,issues){
+ if(!topology&&definitions.length!==1){
+  issues.push('Xray 普通完整配置仅能使用一个节点，请按全局优选一条或指定一个节点。');
+  return {format,body:''};
+ }
+ const [exit,front]=topology?.edges[0]??[definitions[0].name];
  const find=name=>definitions.find(n=>n.name===name);
+ const rules=[{type:'field',network:'udp',outboundTag:'deny'}];
+ const outbounds=[proxy(find(exit),'exit'),...front?[proxy(find(front),'entry')]:[],{protocol:'blackhole',tag:'deny'}];
+ // This adapter has one usable path. Do not silently flatten arbitrary
+ // imported selectors. Built-in business groups refer to the sole picker.
+ const targets=new Map(groups.map(g=>[g.name,g.proxies]));
+ for(const {value,type,final,target} of converted){
+  let name=target;
+  const seen=new Set();
+  while(targets.has(name)&&!seen.has(name)){
+   seen.add(name);
+   const choices=targets.get(name);
+   if(choices.length!==1)break;
+   name=choices[0];
+  }
+  const outboundTag=name==='REJECT'?'deny':name==='DIRECT'&&!front?'direct':name===exit?'exit':null;
+  if(!outboundTag){issues.push('Xray 规则必须指向唯一选定的出站或拒绝。');continue;}
+  if(outboundTag==='direct'&&!outbounds.some(n=>n.tag==='direct'))outbounds.push({protocol:'freedom',tag:'direct'});
+  const match=final?{network:'tcp'}:type.startsWith('IP-')?{ip:[value]}:
+   {domain:[({DOMAIN:'full:','DOMAIN-SUFFIX':'domain:','DOMAIN-KEYWORD':'keyword:'})[type]+value]};
+  rules.push({type:'field',...match,outboundTag});
+ }
  const doc={remarks:exit,log:{loglevel:'warning'},
   inbounds:[{tag:'socks',listen:'127.0.0.1',port:10808,protocol:'socks',settings:{udp:false}}],
-  outbounds:[proxy(find(exit),'exit'),proxy(find(front),'entry'),{protocol:'blackhole',tag:'deny'}],
-  routing:{rules:[{type:'field',network:'udp',outboundTag:'deny'},{type:'field',network:'tcp',outboundTag:'exit'}]}};
- return {format,body:JSON.stringify(doc,null,2)+'\n',topology};
+  outbounds,routing:{rules}};
+ return {format,body:JSON.stringify(doc,null,2)+'\n',...topology?{topology}:{}};
 }
-export function validateXray(doc){
- const [exit,entry,deny]=doc.outbounds;
- const [udp,tcp]=doc.routing.rules;
- if(doc.outbounds.length!==3||exit.tag!=='exit'||entry.tag!=='entry'||deny.tag!=='deny'||deny.protocol!=='blackhole'||
-    ![exit,entry].every(n=>['shadowsocks','http','socks','trojan','vmess','vless'].includes(n.protocol))||
-    exit.streamSettings.sockopt?.dialerProxy!=='entry'||entry.streamSettings.sockopt||
-    doc.routing.rules.length!==2||tcp.network!=='tcp'||tcp.outboundTag!=='exit'||udp.network!=='udp'||udp.outboundTag!=='deny')
+export function validateXray(doc,chain=true){
+ const [exit,entry]=doc.outbounds;
+ const rules=doc.routing.rules;
+ const tags=new Map(doc.outbounds.map(n=>[n.tag,n.protocol]));
+ const supported=n=>['shadowsocks','http','socks','trojan','vmess','vless'].includes(n.protocol);
+ if(tags.size!==doc.outbounds.length||exit.tag!=='exit'||!supported(exit)||tags.get('deny')!=='blackhole'||
+    (chain?tags.size!==3||entry.tag!=='entry'||!supported(entry)||exit.streamSettings.sockopt?.dialerProxy!=='entry'||entry.streamSettings.sockopt:
+     exit.streamSettings.sockopt||tags.size!==2&&!(tags.size===3&&tags.get('direct')==='freedom'))||
+    rules.length<2||rules.at(-1).network!=='tcp'||rules[0].network!=='udp'||rules[0].outboundTag!=='deny'||
+    rules.some(r=>!tags.has(r.outboundTag)||r.outboundTag==='entry'||r.type!=='field')||
+    rules.slice(1,-1).some(r=>!r.ip?.length&&!r.domain?.length))
   throw Error('EXPORT_INVALID_FORMAT');
 }

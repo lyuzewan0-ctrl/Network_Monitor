@@ -9,7 +9,10 @@ import {yaml} from '../subscription-model.mjs';
 for(const target of chainTargets)test(target+' fixed exit, preview consent, rotation, changed IP, failure and rollback',async()=>{
  const {m,data,evidence,restart,advance}=await chainClient(target);
  const c=clientFor(target,false);
- assert.ok((await m.prepare()).public.errors.length);
+ assert.equal(m.current().exitMode,c.single?'fixed':'pool');
+ assert.equal(m.current().scene,'smart');
+ assert.equal(!!(await m.prepare()).public.errors.length,!!c.single);
+ assert.ok((await m.prepare({...m.current(),exitMode:'fixed'})).public.errors.length);
  assert.throws(()=>clientSettings(target,false,{format:'base64'}));
  await m.draft({settings:{fixedBack:'b1',verifiedOnly:true}});
  const preview=await m.prepare(),p=preview.public;
@@ -77,7 +80,7 @@ test('unsupported feeds, broken paths, unsafe fields and front bypass are refuse
  for(const id of ['generic','quantumultx'])assert.throws(()=>clientSettings(id,false));
  for(const target of ['shadowrocket','surge','stash','singbox','loon','v2rayng']){
   const {m,data}=await chainClient(target);
-  const recipe={...m.current(),fixedBack:'b1'};
+  const recipe={...m.current(),exitMode:'fixed',fixedBack:'b1'};
   for(const p of [data.sources.s.nodes[0],data.sources.b.nodes[0]]){
    p.config.plugin='private-value';
    const result=await m.prepare(recipe);

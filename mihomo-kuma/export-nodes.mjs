@@ -75,7 +75,7 @@ export function uri(p){
  return p.type+'://'+escape(p.uuid??p.password)+'@'+server+(query.size?'?'+query.toString().replaceAll('+','%20'):'')+tag;
 }
 export function selectCompatible(selection,data){
- const s=selection.settings,c=clientFor(s.target);
+ const s=selection.settings,c=clientFor(s.target,true,s.format);
  if(c.legacy||c.validator==='mihomo')return [];
  const nodes=new Map(Object.values(data.sources).filter(n=>n.kind==='front').flatMap(n=>n.nodes??[]).map(n=>[n.key,n.config]));
  const skipped=new Map();
@@ -84,9 +84,10 @@ export function selectCompatible(selection,data){
    const p=nodes.get(row.id);
    checkNode(p,c);
    if(c.validator==='uri')uri(p);
-   if(['surge','loon','qx'].includes(c.validator)){
+   if(c.validator==='xray'&&p.type==='vmess'&&p.alterId)reject('VMess 仅支持 AEAD');
+   if(['surge','loon','qx','shadowrocket','loon-conf','qx-conf'].includes(c.validator)){
     if(p.network==='ws'||p.alpn)reject('此客户端仅转换标准 TCP');
-    for(const field of [p.password,p.username,row.name])if(field!==undefined)safeField(field);
+    for(const field of [p.password,p.username,...['loon','qx','surge'].includes(c.validator)?[row.name]:[]])if(field!==undefined)safeField(field);
    }
    return true;
   }catch(e){
@@ -101,7 +102,7 @@ export function selectCompatible(selection,data){
  if(!selection.selected.length)selection.errors.push('没有可用的兼容节点。');
  return [...skipped].map(([reason,count])=>({reason,count}));
 }
-function resource(p,format){
+export function resource(p,format){
  const sni=p.sni??p.servername;
  if(format==='loon'){
   const fields=[p.type==='ss'?'Shadowsocks':'Trojan',p.server,p.port];

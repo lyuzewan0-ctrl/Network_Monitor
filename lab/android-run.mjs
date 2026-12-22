@@ -20,7 +20,7 @@ const packageName=cmfa?'com.github.metacubex.clash.meta':'com.v2ray.ang';
 const activity=cmfa?'com.github.kr328.clash.MainActivityAlias':'.ui.main.MainActivity';
 // UI coordinates are tied to the pinned 720x1280, English API 33 image.
 function replay(){
- const actions=['open',cmfa?'maybe=Running text':'maybe=Stop service'];
+ const actions=['open','1600','maybe=permission_deny.*button',cmfa?'maybe=Running text':'maybe=Stop service'];
  for(const version of ['initial','updated','rollback']){
   actions.push(version,...cmfa?
    ['tap=Profile text','620,247','tap=Update text','2400','downloaded','back','tap=Tap to start','maybe=^OK','3100']:
@@ -41,7 +41,7 @@ if(!steps.length||steps[0]==='setup'){
  assert.ok(installed);
  assert.doesNotMatch(await shell('ip','route','show','table','all'),/^default .* dev (wlan|eth|rmnet)/m);
  if(steps.shift()==='setup'){
-  steps.push('open','1800','maybe=permission_deny_button','import','1600',...cmfa?
+  steps.push('open','1800','maybe=permission_deny.*button','import','1600',...cmfa?
    ['tap=^Save','2700','downloaded','open','tap=Profile text','236,249','back',
     'tap=Settings text','tap=Override text','tap=Mixed Port','360,408','text=7890','tap=^OK','back','back']:
    ['downloaded']);

@@ -58,7 +58,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  if(perBack)for(const key of backKeys)entries.push({id:'exit:'+key,base:(legacy?'出口｜':'')+byKey.get(key).name});
  // Escape display labels before allocating aliases so groups, rules and
  // preview all use the same unique name. Credentials are never rewritten.
- if(!ordinary&&['shadowrocket','surge','loon-conf'].includes(s.format)){
+ if(['shadowrocket','loon-conf','qx-conf'].includes(s.format)||!ordinary&&s.format==='surge'){
   const label=str=>str.replace(/[,;#=\[\]"'\\/\u2028\u2029]/gu,'·');
   for(const e of entries)for(const key of ['base','tag','source'])if(e[key])e[key]=label(e[key]);
  }
@@ -76,8 +76,8 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
    const {group,preview}=buildPolicyGroup(unique(label),key,list,pairNames,s,legacy);
    exitGroups.push(group);policies.push(preview);
   };
-  if(rows.length&&s.globalGroup)addGroup('全局优选','all',[...rows].sort(ordinaryCompare(s.by)));
-  if(s.regionGroups){
+  if(s.format!=='xray'&&rows.length&&s.globalGroup)addGroup('全局优选','all',[...rows].sort(ordinaryCompare(s.by)));
+  if(s.format!=='xray'&&s.regionGroups){
    const labels=new Intl.DisplayNames('zh-CN',{type:'region'});
    for(const code of new Set(rows.map(n=>n.region))){
     addGroup((code==='OTHER'?'其他地区':labels.of(code))+'优选',code,rows.filter(n=>n.region===code));
@@ -158,7 +158,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
  const graph=new Map(groups.map(g=>[g.name,g.proxies.filter(n=>groupNames.has(n))]));
  function cycle(edges,label){const done=new Set(),active=new Set();function walk(n){if(active.has(n)){errors.push(label+'存在循环引用：'+n);return;}if(done.has(n))return;active.add(n);for(const k of edges.get(n)??[])walk(k);active.delete(n);done.add(n);}for(const n of edges.keys())walk(n);}
  cycle(graph,'策略组');cycle(subEdges,'子规则');
- const picker={name:master,type:'select',proxies:ordinary?[...exitGroups.map(g=>g.name),...paths,'DIRECT']:paths.length?[...paths]:['REJECT']};
+ const picker={name:master,type:'select',proxies:ordinary?[...exitGroups.map(g=>g.name),...paths,...s.format==='xray'?[]:['DIRECT']]:paths.length?[...paths]:['REJECT']};
  const extra=[];
  if(standalone&&paths.length>1&&['mihomo','concord'].includes(s.target)){
   const {url,interval,timeout,tolerance}=s.policy;

@@ -84,9 +84,16 @@ for(const target of ['openclash','clashmi','cmfa','singbox','v2rayn','v2rayng'])
    const first=await m.generate(p.token,p.token);
    async function exercise(expected,fail){
     const raw=m.publishedLast.output;
+    const previousChecks=wire.health.length;
     const core=embedded?await startInstance(yaml.parse(raw),{kernel:'mihomo'}):await native(target,raw,wire);
     const request=embedded?()=>wire.request(core):core.request;
     try{
+     // /version can answer before the new Fallback group has completed
+     // its initial probe. Require a fresh chained health connection first.
+     if(embedded){
+      for(let i=0;i<60&&!wire.health.slice(previousChecks).includes(expected);i++)await wait(100);
+      assert.ok(wire.health.slice(previousChecks).includes(expected),'new profile did not probe the expected path');
+     }
      assert.equal(await request(),expected);
      if(fail){
       if(target==='singbox'){
@@ -127,5 +134,28 @@ for(const target of ['openclash','clashmi','cmfa','singbox','v2rayn','v2rayng'])
    await exercise('f1/b1',false);
    assert.deepEqual(wire.unexpected,[]);
    t.diagnostic('f1/b1 → '+(embedded?'fallback f2/b1 → ':'')+'blocked → update f2/b1 → rollback f1/b1, bypass=0');
+  });
+}
+for(const target of ['mihomo','concord','singbox','v2rayn']){
+ const yamlCore=target==='mihomo'||target==='concord';
+ test(target+' live rule order: CIDR deny before catch-all, then explicit proxy before reject',
+  {skip:!existsSync(yamlCore?kernelBinary(target):external[target]??''),timeout:60000},async t=>{
+   const wire=await pathFixture(t);
+   const {m}=await chainClient(target,wire,true);
+   for(const reject of [true,false]){
+    const business=reject?{custom:'REJECT',final:'proxy'}:{custom:'proxy',final:'REJECT'};
+    await m.draft({settings:{guided:true,scene:'custom',exitMode:'fixed',fixedBack:'b1',business,
+     customRules:['IP-CIDR,127.0.0.1/32'],policy:{type:'select'}}});
+    const p=(await m.prepare()).public;
+    assert.deepEqual(p.errors,[]);
+    const body=await m.generate(p.token,p.token);
+    const core=yamlCore?await startInstance(yaml.parse(body),{kernel:target}):await native(target,body,wire);
+    try{
+     const result=await (yamlCore?wire.request(core):core.request()).catch(()=>null);
+     if(reject)assert.ok(!result||/^HTTP [45]|^failed$/.test(result));
+     else assert.equal(result,'f1/b1');
+     assert.deepEqual(wire.unexpected,[]);
+    }finally{await core.close();}
+   }
   });
 }

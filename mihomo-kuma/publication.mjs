@@ -16,7 +16,11 @@ for(const [id,c] of Object.entries(clients))if(!c.legacy){
  routes.set('ordinary-'+id,'/'+filenameFor(id,true));
  if(c.chain)routes.set(id,'/'+filenameFor(id,false));
 }
-const route=(target,id='')=>(id?'/profiles/'+id:'')+routes.get(target);
+function route(key,id='',format){
+ const filename=key.startsWith('ordinary-')&&format?'/'+filenameFor(key.slice(9),true,'',format):routes.get(key);
+ return (id?'/profiles/'+id:'')+filename;
+}
+const publishedFormat=p=>p?.exporter.publishedLast?.settings?.format;
 const fingerprint=raw=>createHash('sha256').update(raw).digest('hex');
 const valid=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 export function funnelConfig(network){
@@ -27,9 +31,9 @@ export function funnelConfig(network){
    ||network.baseUrl===baseUrl||network.hosts?.includes(new URL(baseUrl).host))throw Error('PUBLICATION_FUNNEL_INVALID');
  return {baseUrl,localPort,host:new URL(baseUrl).host};
 }
-export function authorized(req,token,hosts,target='mihomo',id=''){
+export function authorized(req,token,hosts,target='mihomo',id='',format){
  if(!routes.has(target)||!loopback(req.socket.remoteAddress)||!hosts.includes(req.headers.host)||req.headers.origin||req.headers['sec-fetch-site']==='cross-site')return false;
- const prefix=route(target,id)+'?token=';
+ const prefix=route(target,id,format)+'?token=';
  if(!valid(token)||!req.url?.startsWith(prefix))return false;
  const supplied=req.url.slice(prefix.length);
  return valid(supplied)&&timingSafeEqual(Buffer.from(supplied),Buffer.from(token));
@@ -40,11 +44,11 @@ export function createPublicationServer(publications,network={},publicAccess=fal
  const server=http.createServer((req,res)=>{
   const send=(code,body,extra={})=>{res.writeHead(code,{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...extra});res.end(req.method==='HEAD'?undefined:body);};
   const id=req.url?.match(/^\/profiles\/([0-9a-f]{24})\//)?.[1]??'';
-  const target=[...routes.keys()].find(key=>req.url?.startsWith(route(key,id)+'?'));
+  const target=[...routes.keys()].find(key=>req.url?.startsWith(route(key,id,publishedFormat(publications[id||key]))+'?'));
   const p=target&&publications[id||target];
   if(!p||p.key!==target||publicAccess&&!p.funnel)return send(404,'NOT_FOUND');
   const token=publicAccess?p.state.funnelToken:p.state.token;
-  if(!authorized(req,token,hosts,target,id))return send(404,'NOT_FOUND');
+  if(!authorized(req,token,hosts,target,id,publishedFormat(p)))return send(404,'NOT_FOUND');
   if(!['GET','HEAD'].includes(req.method))return send(405,'READ_ONLY',{Allow:'GET, HEAD'});
   const last=p.exporter.publishedLast;if(!last?.output)return send(503,'NO_PUBLISHED_CONFIGURATION',{'Retry-After':'60'});
   const raw=Buffer.from(last.output),etag='"'+fingerprint(raw)+'"';
@@ -52,8 +56,8 @@ export function createPublicationServer(publications,network={},publicAccess=fal
   const headers={ETag:etag,'profile-update-interval':String(auto?.enabled?Math.max(1,Math.ceil(auto.intervalMinutes/60)):24)};
   if(req.headers['if-none-match']?.split(',').some(v=>v.trim()===etag))return send(304,undefined,headers);
   res.once('finish',()=>{if(req.method==='GET'){p.downloads++;p.lastDownloadAt=Date.now();}});
-  const file='network-monitor-'+(id?id+'-':'')+route(target).slice(1);
-  send(200,raw,{...headers,'Content-Type':contentType(p.target??'mihomo',!!p.exporter.ordinary),'Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
+  const file='network-monitor-'+(id?id+'-':'')+route(target,'',publishedFormat(p)).slice(1);
+  send(200,raw,{...headers,'Content-Type':contentType(p.target??'mihomo',!!p.exporter.ordinary,publishedFormat(p)),'Content-Length':raw.length,'Content-Disposition':'attachment; filename="'+file+'"'});
  });
  server.requestTimeout=15000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
  server.on('clientError',(_e,socket)=>socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'));
@@ -95,7 +99,7 @@ export class Publication{
   this.queue=task.catch(()=>{});return task;
  }
  links(){
-  const prefix=route(this.key,this.exporter.profileId)+'?token=';
+  const prefix=route(this.key,this.exporter.profileId,publishedFormat(this))+'?token=';
   const suffix=prefix+this.state.token;
   const links={local:'http://127.0.0.1:'+PUBLICATION_PORT+suffix,tailscale:this.network.baseUrl?this.network.baseUrl+suffix:null};
   if(this.funnel)links.funnel=this.funnel.baseUrl+prefix+this.state.funnelToken;

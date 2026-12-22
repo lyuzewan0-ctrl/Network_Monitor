@@ -29,7 +29,7 @@ test('ordinary export lists every selected node directly, then DIRECT, without d
  for(const target of ['mihomo','concord']){
   const {data,manager,preview}=await setup(target);
   data.sources.s.nodes[2].name=data.sources.s.nodes[0].name;
-  const p=await preview();
+  const p=await preview({scene:'legacy'});
   assert.deepEqual(p.public.errors,[]);
   assert.deepEqual(p.public.selected.map(n=>n.id),['f4','f3','f2','f1']);
   assert.ok(!JSON.stringify(p.public).includes('fixture-private'));

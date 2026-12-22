@@ -5,6 +5,9 @@ const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createEl
 const fields=['allowNewAdmissions','independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
 let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
 const errors={
+ EXPORT_FORMAT_LOCKED:'此订阅已发布。若要在节点和完整配置之间切换，请新建独立订阅。',
+ EXPORT_RULESET_EMPTY:'规则集 payload 为空或缺失，不能确认规则完整。原快照保留，请检查来源或使用内置智能分流。',
+ EXPORT_RULESET_UNSUPPORTED:'含不支持的规则（如 URL 正则、进程名或嵌套引用）。未省略任何条目，原快照保留。可改用内置智能分流。',
  EXPORT_CONFIRM_REQUIRED:'请重新预览并确认当前警告。',
  EXPORT_INVALID_FORMAT:'客户端不支持此格式、版本或链式代理。请检查所选目标。',
  EXPORT_TEMPLATE_DOWNLOAD:'模板或外部规则下载及校验失败。已保留原有快照。',
@@ -118,14 +121,14 @@ function modeControls(){
   $('limitTitle').textContent='恢复设置';
   $('regionFallback').querySelector('option').textContent='节点选择组';
   ordinaryUI.controls();
-  if(capability?.nodes)for(const id of ['globalGroup','regionGroups'])$(id).closest('label').hidden=true;
+  for(const id of ['globalGroup','regionGroups'])$(id).closest('label').hidden=!!(capability?.nodes||capability?.single);
   return;
  }
  const available=supported&&typeof draft.guided==='boolean';
  const guided=available&&draft.guided,mode=$('routingMode').value;
  const grouped=guided&&mode==='per-back',free=guided&&mode==='free',pairs=guided&&mode==='fixed-paths';
  $('modePicker').hidden=!available||!!capability?.single;
- $('chooseFree').disabled=$('choosePairs').disabled=draft.scene==='fixed';
+ $('chooseFree').disabled=$('choosePairs').disabled=(draft.scene==='fixed'||draft.exitMode==='fixed');
  $('chooseFree').hidden=!!capability?.experimental&&!['mihomo','stash','sing-box'].includes(capability.validator);
  for(const [key,id] of Object.entries(modes))$(id).setAttribute('aria-pressed',String(guided&&key===mode));
  $('legacyRecipe').hidden=!available||guided;
@@ -140,7 +143,7 @@ function modeControls(){
  $('pinFrontCard').hidden=$('pinBackCard').hidden=$('memberPicker').hidden=pairs;
  $('pickerTitle').textContent=pairs?'指定前置与后置':'固定前置、后置或指定组合';
  $('manualTools').hidden=!pairs;
- $('groupScopeField').hidden=!grouped||draft.scene==='fixed';
+ $('groupScopeField').hidden=!grouped||(draft.scene==='fixed'||draft.exitMode==='fixed');
  $('groupDefault').hidden=!grouped||!!capability?.single;
  $('groupWindow').hidden=pairs;
  $('freeFrontField').hidden=$('freeBackField').hidden=!free;
@@ -196,7 +199,7 @@ function renderEditor(p,updated=false){
  const paths=p.monitoredPaths??[],pins=new Set(p.monitorPins??[]);
  const selected=new Set(p.selected.map(n=>n.id));
  const stats=new Map((p.monitoredBacks??[]).map(n=>[n.key,n]));
- const locked=s.scene==='fixed';
+ const locked=s.scene==='fixed'||s.exitMode==='fixed';
  const chosen=new Set(locked?[s.fixedBack]:s.groupScope==='custom'?s.selectedBacks:s.groupScope==='pinned'?pins:stats.keys());
  const hard=new Set([...s.pinBacks,...s.pinPairs.map(id=>id.split('::')[1])]);
  const included=k=>!s.excludeBacks.includes(k)&&(chosen.has(k)||!locked&&hard.has(k));
@@ -297,7 +300,8 @@ function showPolicy(){
  }[mode];
  if(ordinary)$('routingNote').textContent=capability?.nodes?'根据监控成绩筛选，客户端负责分流和 DNS。':'节点选择始终列出全部入选节点。关闭优选组可减少客户端健康检查。下载速度来自排序窗口内最近一次同版本成功测速。';
  $('policyPanel').hidden=ordinary?!draft.globalGroup&&!draft.regionGroups:mode!=='per-back'||!policy;
- $('policyChoice').hidden=$('policyPanel').hidden=capability?.nodes||$('policyPanel').hidden;
+ $('policyPanel').hidden=capability?.nodes||$('policyPanel').hidden;
+ $('policyChoice').hidden=$('policyPanel').hidden||!!capability?.single;
  $('preferenceControls').hidden=ordinary||typeof draft.independent!=='boolean';
  $('preferenceNotice').hidden=ordinary||!$('preferenceControls').hidden;
  $('pathOptions').hidden=!$('independent').checked;
@@ -396,7 +400,7 @@ function changed(){
 }
 function fill(s){
  draft=structuredClone(s);
- if(capability)$('outputFormat').value=s.format;
+ if(capability)displayFormat(s.format);
  for(const k of fields){if($(k).type==='checkbox')$(k).checked=s[k];else $(k).value=s[k];}
  $('mode').value=s.mode;
  for(const k of Object.keys(labels))$('inherit-'+k).checked=s.inherit[k];
@@ -534,10 +538,12 @@ function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewB
  if(p.client)root.append(E('p',[p.client.label,p.client.format,p.client.version,p.client.level].join(' · ')));
  tools?.preview(p);
  if(tools&&!capability.nodes)root.append(E('p',tools.describe(p)));
- if(p.routes?.length)table(fold(root,'业务出口与规则顺序'),['顺序','业务','出口','规则数'],p.routes.map((r,i)=>[i+1,r.label,r.target,r.count]));
+ if(!ordinary&&p.policies?.length)root.append(E('p','后置 '+p.counts.backs+' 个 · '+p.policies.map(g=>g.name+' '+g.members.length+' 条 / '+policyTypes[g.type][0]).join('，')));
+ if(p.routes?.length)table(fold(root,'业务出口与规则顺序'),['顺序','业务','出口','规则数'],p.routes.map((r,i)=>[i+1,r.label,(p.routing?.initialReject&&r.target!=='REJECT'?'初始拒绝 → ':'')+r.target,r.count]));
  list(root,'转换与差异',p.conversion,'warnings');
  list(root,'需要确认',p.risks,'warnings');const metrics=E('div');metrics.className='metrics';for(const [key,name]of ordinary?[['regions','地区'],['nodes','节点']]:[['fronts','前置'],['backs','后置'],['pairs','链式组合'],['nodeDefinitions','实际节点定义']]){const box=E('div',name);box.className='metric';box.append(E('b',p.counts[key]));metrics.append(box);}root.append(metrics);
  const changes=p.changes;
+ list(root,'路由与出口调整',changes.routing,'warnings');
  root.append(E('p',p.lastAt?'上次发布 '+time(p.lastAt)+' · '+(changes.configuration?'配置有变化':'配置无变化')+' · 新增 '+changes.added.length+' · 移除 '+changes.removed.length:'首次发布'));
  list(root,'需要调整',readablePinErrors(p.errors),'errors');
  list(root,'提示',p.warnings,'warnings');
@@ -796,6 +802,10 @@ function renderProfiles(state){
  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理')+' · '+profileName;
 }
 function renderState(state){
+ if(registry?.[target]?.native){
+  $('outputFormat').disabled=!!state.lastAt;
+  $('outputFormat').title=state.lastAt?'已发布，切换节点与完整配置请新建订阅':'';
+ }
  renderProfiles(state);
  const a=state.automation;
  $('targetSummary').textContent=(state.lastAt?'已发布 '+time(state.lastAt):'尚未发布')+(a?.enabled?' · 每 '+a.intervalMinutes+' 分钟检查':' · 手动发布');
@@ -947,6 +957,18 @@ async function switchExport(next,toOrdinary,id=''){
 window.addEventListener('pageshow',event=>{
  if(event.persisted){$('target').value=target;$('profileSelect').value=profileId;$('main').inert=false;refreshState(true).catch(fail);}
 });
+function displayFormat(format){
+ const base=registry[target];
+ capability=base.native?.formats.includes(format)?base.native:base;
+ const c=capability;
+ $('outputFormat').value=format;
+ if(extended){
+  filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
+  $('publishedDownload').download=filename;
+ }
+ $('compatibility').textContent=c.importMode+' · '+c.level+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
+   (c.experimental?'。实验性发布，需在本次预览中确认。':c.experimentalTemplates?'。新内置模板为实验性功能，待真机验证，发布前需确认。':'');
+}
 function setupClient(s){
  registry=s.clients;capability=registry?.[target];
  if(!capability){$('outputControls').hidden=$('scenarioPanel').hidden=$('sceneField').hidden=true;return;}
@@ -962,8 +984,20 @@ function setupClient(s){
   filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
   $('publishedDownload').download=filename;
  }
+ if(c.native)$('outputFormat').add(new Option('完整配置 · .'+c.native.extension+'（推荐）',c.native.formats[0]));
  for(const f of c.formats)$('outputFormat').add(new Option((c.nodes?'仅节点 · ':'完整配置 · ')+f,f));
- $('outputFormat').onchange=changed;
+ $('outputFormat').onchange=()=>{
+  const format=$('outputFormat').value;
+  if(!tools.checkEdit()){$('outputFormat').value=draft.format;return;}
+  const value=collect(),nodes=capability.nodes;
+  displayFormat(format);
+  value.clientVersion=capability.version;
+  if(!!nodes!==!!capability.nodes){
+   Object.assign(value,{scene:capability.nodes?'legacy':'smart',templateId:'',templateHash:'',business:{},dnsMode:'default'});
+   if(capability.single&&value.selectionMode!=='manual')Object.assign(value,{selectionMode:'global',totalLimit:1,globalGroup:false,regionGroups:false});
+  }
+  fill(value);tools.formatChanged();changed();
+ };
  $('compatibility').textContent=c.importMode+' · '+c.level+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
   (c.experimental?'。实验性发布，请先验证断链拒绝。':'');
  const rows=$('evidenceRows');
@@ -985,7 +1019,7 @@ function setupClient(s){
   }
   rows.append(row);
  }
- $('templateField').hidden=$('importTemplate').hidden=!!c.nodes||!!c.single;
+ $('templateField').hidden=true;displayFormat(s.settings.format);
  $('localOptions').hidden=!c.legacy;
 }
 async function start(){
@@ -1001,7 +1035,7 @@ async function start(){
   const s=await loadState();
   editVersion=s.editVersion;
   setupClient(s);
-  if(typeof setupTools==='function'&&capability)tools=setupTools({$,E,state:s,ordinary,getDraft:()=>draft,api,loadState,changed,chooseMode});
+  if(typeof setupTools==='function'&&capability)tools=setupTools({$,E,state:s,ordinary,getDraft:()=>draft,getClient:()=>capability,api,loadState,changed,chooseMode});
   addPolicyOptions($('policy-type'));
   if(ordinary){
    const {ordinaryEditor}=await import('./ordinary-editor.mjs');

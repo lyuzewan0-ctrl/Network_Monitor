@@ -20,10 +20,10 @@
 <div class="line"><button id="copy">复制方案</button><button id="new">新建</button></div>
 </section>
 <section class="card">
-<h3>版本记录</h3>
+<details id="versions"><summary>版本记录与恢复</summary>
 <p>回滚会生成新版本，保留监控历史和冷却记录。</p>
 <div id="history"></div>
-<button id="reset">恢复系统默认</button>
+<button id="reset">恢复系统默认</button></details>
 </section>
 </div>
 <div class="editor">
@@ -34,20 +34,28 @@
 <details><summary>系统默认规则</summary><dl id="system"></dl></details>
 </section>
 <section class="card">
-<div class="line"><h2>下载质量轮换</h2><span id="modeHint"></span></div>
-<p>普通池和链式池单独评价。只模拟时不发起探测，也不改变名单。</p>
-<div id="pools"></div>
-<details id="advanced"><summary>高级规则 · 评分、条件与自动标签</summary>
+<div class="line toolbar"><h2>规则列表</h2><button id="add" class="primary">添加规则</button><select id="templates" aria-label="从模板添加"><option value="">从模板添加…</option></select></div>
+<div class="line actions"><input id="find" type="search" placeholder="搜索名称、条件或动作" aria-label="搜索规则"><select id="filter" aria-label="筛选规则"><option value="">全部状态</option><option value="auto">自动执行</option><option value="preview">仅模拟</option><option value="off">停用</option></select><small id="count"></small></div>
+<div id="rules"></div>
+<details id="scoreBox"><summary>自定义评分</summary><p>每个评分可用于筛选和排序。缺少指标或除以零时，评分留空。</p><div id="scores"></div><button id="addScore">添加评分</button></details>
+<details><summary>下载质量轮换　<span id="modeHint"></span></summary><div id="pools"></div></details>
+<details id="advanced"><summary>基础策略、风险公式和共享参数</summary>
+<p id="basic"></p>
 <div id="policy"></div>
 <h3>共享参数</h3><p>名称以 p_ 开头，后接 1–24 个英文字母、数字或下划线。可在公式或数值条件中复用。改名后请同步更新引用。</p>
-<div id="parameters"></div><button id="addParam">添加参数</button><h3>条件与动作</h3>
-<p>先统一计算标签，再匹配动作。保护和排除优先。缺少字段时条件不成立，标签规则不能引用标签。</p>
-<div id="rules"></div><div class="line"><button id="add">添加规则</button><button id="example">添加低速标签示例</button></div>
+<div id="parameters"></div><button id="addParam">添加参数</button><button id="example">添加低速标签示例</button>
+</details>
+<details id="raw"><summary>JSON 编辑与导入导出</summary>
+<p>包含全部方案。写入草稿前会校验，保存后才会生效。导出文件可能含私人标签和成员标识。</p>
+<textarea rows="10" id="json" aria-label="方案 JSON" spellcheck="false"></textarea>
+<div class="line"><button id="toJson">读取当前草稿</button><button id="fromJson">校验并载入草稿</button>
+<button id="download">导出文件</button><input type="file" id="upload" accept="application/json" aria-label="导入文件"></div>
 </details>
 </section>
 <section class="card" id="results">
 <div class="line"><h2>模拟与回放</h2><label>监控池 <select id="pool"><option value="ordinary">普通池</option><option value="chain">链式池</option></select></label></div>
 <div class="line actions"><select aria-label="回放记录" id="review"><option value="">当前名单</option></select><button id="simulate" class="primary">模拟当前方案</button></div>
+<div class="line"><button id="subset">模拟勾选规则</button><label>对比 <select id="compare"></select></label></div>
 <p id="summary" aria-live="polite">模拟会使用当前编辑内容，不会保存或发布。</p>
 <div id="normal"></div>
 <div class="table-scroll" tabindex="0"><table id="decisions" hidden><thead><tr><th>线路 / 标签</th><th>有效次数<br>跨度（天）</th><th>均速<br>Mbps</th><th>波动<br>CV</th><th>低速占比<br>慢速百分位</th><th>风险分</th><th>判定与依据</th></tr></thead><tbody></tbody></table></div>

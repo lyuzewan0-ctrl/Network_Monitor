@@ -31,10 +31,11 @@ export function saveBook(store,input,now=Date.now()){
     if(!next)throw Error('INVALID_RULES');
     validateBook(next);
     const plan=next.plans.find(p=>p.id===next.active);
-    if(plan.enabled&&[plan.ordinary,plan.chain].some(c=>c.mode==='auto')&&input.confirmAuto!==true)throw Error('CONFIRM_AUTO');
+    if(plan.enabled&&([plan.ordinary,plan.chain].some(c=>c.mode==='auto')||plan.rules.some(r=>r.enabled&&r.run?.mode==='auto'))&&input.confirmAuto!==true)throw Error('CONFIRM_AUTO');
     const book={...next,revision:old.revision+1};
     store.meta('ruleVersions',[{at:now,book:old},...history].slice(0,20));
     store.meta('ruleBook',book);
+    if(store.meta('ruleRequests'))store.meta('ruleRequests',{});
     return book;
   });
 }

@@ -42,7 +42,7 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
    const {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     effectiveRegion,p95,failureRate}=n;
    return {key,sourceId,active,enteredAt,configVersion,observationVersions:n.observationVersions,observationVersion:n.observationVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
-    ruleFlags:n.ruleFlags,ruleTags:n.ruleTags,ruleHits:n.ruleHits,ruleDataError:n.ruleDataError,
+    ruleOrder:n.ruleOrder,ruleFlags:n.ruleFlags,ruleTags:n.ruleTags,ruleHits:n.ruleHits,ruleDataError:n.ruleDataError,
     effectiveRegion,p95,failureRate};
   });
  const unreliable=rows=>policy.filtersExport&&policy.usesSpeed&&rows.some(n=>n.ruleDataError);

@@ -325,6 +325,7 @@ function details(n){
  const root=panel(n.name);
  if(n.ruleHits?.length||n.baseRisk!=null&&n.baseRisk!==n.riskScore)fields(root,{
    智能标签:n.ruleTags.join(' · ')||'无',系统风险分:num(n.baseRisk),规则风险分:num(n.riskScore),命中规则:n.ruleHits.join('，')||'自定义公式'});
+ if(n.ruleScores)fields(section(root,'自定义评分'),Object.fromEntries(Object.entries(n.ruleScores).map(([key,v])=>[key,num(v)])));
  if(n.ruleDataError)root.append(E('p',n.ruleDataError));
  if(state.view==='history'&&(n.steps||n.archived)){qualityDetails(root,n);return;}
  if(state.view==='subscriptions'){subscriptionPanel(root,n);return;}
@@ -724,6 +725,7 @@ function settings(){
  const r=state.view==='chain'?state.chain:state.rotation;
  const hint=state.view==='chain'?r.batch.targets.length+' 条组合':r.active.length+'/'+r.capacity+' 个 · '+(r.enabled?({'6h':'6 小时','24h':'24 小时','1week':'1 周'}[r.period]??r.period):'已暂停');
  const rotationGroup=section(root,'轮换与容量 · '+hint);
+ if(r.ruleNotice)rotationGroup.append(E('p',r.ruleNotice+'。此处只修改基础设置，保留独立规则。'));
  rotationSettings(rotationGroup);
  if(state.view==='ordinary')regionSettings(section(root,'地区与出口核验 · '+(r.geolocation.enabled?'已开启':'已关闭')),state.rotation);
 }

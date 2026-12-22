@@ -13,6 +13,7 @@ main#main {max-width:1340px; padding-bottom:64px}
 .card p,.card small,dd {color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
 .card p {margin:8px 0 12px}
 .card small {font-size:12px;display:block;white-space:normal}
+#versions {margin:0;padding:0;border:0}
 .card details {border-top:1px solid var(--border);margin-top:14px;padding-top:14px}
 .card summary {font-weight:600;color:#274360;line-height:1.8}
 .card details[open]>summary {margin-bottom:12px}
@@ -31,6 +32,25 @@ main#main {max-width:1340px; padding-bottom:64px}
 textarea {font:14px/1.6 Consolas,monospace;resize:vertical}
 .formula {padding:10px 0}
 .formula small {line-height:1.7}
+.toolbar h2 {margin-right:auto}
+#rules .rule {margin:8px 0;background:white;padding:10px 14px}
+#rules summary {font-weight:400;overflow-wrap:anywhere}
+#rules summary b {margin-right:12px}
+#rules summary small {margin-left:18px}
+#rules .rule[open] {border-color:#88b9e4;background:#f9fbfe}
+#rules .rule [data-mode] {font-size:12px;color:var(--muted);margin-right:12px}
+#rules .rule [data-mode=auto] {color:#107c41}
+#rules .rule [data-mode=preview] {color:var(--accent)}
+#rules .rule .parameters input {width:100%}
+#rules .rule .parameters input[type=checkbox]{width:auto}
+#rules .rule .parameters {grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr))}
+#rules .rule input[type=number]{max-width:122px}
+#rules .rule summary input {vertical-align:middle;margin-right:8px}
+#rules .rule .parameters select {max-width:100%}
+.card :is(input,select,button,textarea) {max-width:100%}
+#json {width:100%;margin-bottom:10px}
+#normal p {overflow-wrap:anywhere}
+#rules .empty {padding:20px;background:#f5f8fc;border-radius:6px}
 .rule {padding:14px;border-radius:6px;background:#f7f9fb;margin:12px 0;border:1px solid var(--border)}
 .rule .line,#parameters .line {margin:8px 0}
 .rule input:not([type=checkbox]) {width:154px}
@@ -47,6 +67,19 @@ textarea {font:14px/1.6 Consolas,monospace;resize:vertical}
 #decisions tr.chosen td {background:#edf6fe}
 #decisions strong {color:var(--accent);font-weight:600}
 @media(max-width:860px){
+ #rules .rule .parameters {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #rules .rule .parameters input[type=number] {max-width:100%}
+ #decisions {min-width:0;display:block}
+ #decisions[hidden],#decisions thead {display:none}
+ #decisions tbody {display:block}
+ #decisions tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--border)}
+ #decisions td,#decisions :is(th,td):is(:first-child,:last-child) {max-width:none;min-width:0;text-align:left}
+ #decisions td:first-child,#decisions td:last-child {grid-column:1/-1}
+ #decisions td:nth-child(2)::before {content:'次数 / 天数　'}
+ #decisions td:nth-child(3)::before {content:'均速 Mbps　'}
+ #decisions td:nth-child(4)::before {content:'波动　'}
+ #decisions td:nth-child(5)::before {content:'低速 / 排名　'}
+ #decisions td:nth-child(6)::before {content:'风险分　'}
  .layout {display:flex;flex-direction:column;gap:0}
  .editor,.library {width:100%;min-width:0}
  .library {display:contents}

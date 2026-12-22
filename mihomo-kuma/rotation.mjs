@@ -1,3 +1,4 @@
+import {basicNotice} from './rule-model.mjs';
 import {finishQuality} from './quality-ordinary.mjs';
 import {currentRules} from './rule-store.mjs';
 import {sameDownloadRevision,decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
@@ -363,7 +364,7 @@ export class Rotation {
       const policy=readPolicy(this.store);
       const quality=entry.kind==='quality_rotation';
       const policyRules=currentRules(this.store);
-      const qualityOK=!quality||sameDownloadRevision(this.store,detail.downloadRevision)&&!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
+      const qualityOK=!quality||((detail.exchanges&&detail.downloadRevision==null)||sameDownloadRevision(this.store,detail.downloadRevision))&&!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
         incoming.every(k=>p.nodes[k]?.configVersion===detail.incoming.find(n=>n.key===k)?.configVersion);
       const unchanged=detail.ruleRevision==null||detail.ruleRevision===policyRules.revision;
       const valid=qualityOK&&(!s.admissionRollback||unchanged)&&(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;
@@ -399,7 +400,7 @@ export class Rotation {
           const config=currentRules(this.store).plan.ordinary;
           this.archive(latest.pending.id,details.outgoing,now);
           for(const n of details.outgoing)this.store.event('paused',now,n.key,'rotation:'+latest.pending.id+':'+n.key);
-          recordExchange(latest.quality,details.outgoing,now,config,latest.pending.id);
+          recordExchange(latest.quality,details.outgoing,now,{...config,exchanges:details.exchanges},latest.pending.id);
           for(const n of details.outgoing)markReview(this.store,details.reviewAt,n.key,'已验证并轮出',true);
         }
         if(entry.kind==='early_rotation'){
@@ -461,10 +462,10 @@ export class Rotation {
     }
     return rows;
   }
-  candidatePlan(s,now,{kind='auto',healthyKeys=null,startCounts,geolocation=geoState(this.store),check}={}) {
+  candidatePlan(s,now,{kind='auto',healthyKeys=null,startCounts,geolocation=geoState(this.store),check,scored}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
     const regionOf=n=>regionDetails(n,g,now).effectiveRegion;
-    const enriched=this.scores(s,now,check).map(n=>({...n,...regionDetails(n,g,now)}));
+    const enriched=scored??this.scores(s,now,check).map(n=>({...n,...regionDetails(n,g,now)}));
     const queue=p?this.queue(s,p,now):[],nodes=p?.nodes??{};
     const custom=currentRules(this.store).plan;
     const remaining=Math.max(0,custom.batch-(s.roundAdmissions??0));
@@ -621,7 +622,7 @@ export class Rotation {
       const withCursor=logs.map(l=>({...l,cursor:this.store.db.prepare('SELECT rowid FROM rotation_log WHERE id=?').get(l.id).rowid,data:JSON.parse(l.data)}));
       const last=this.store.meta('collectionRound');
       const plan=concurrencyPlan(s,last,this.store.meta('producer')?.session,now);
-      return {now,enabled:s.enabled,period:s.period,window:s.window,rankingPolicy:RANKING_POLICY,nextDue:s.nextDue,retryAt:s.retryAt,
+      return {now,ruleNotice:basicNotice(policy,'ordinary'),enabled:s.enabled,period:s.period,window:s.window,rankingPolicy:RANKING_POLICY,nextDue:s.nextDue,retryAt:s.retryAt,
         maxCapacity:MAX_CAPACITY,adaptiveConcurrency:plan.adaptive,
         concurrency:{nextLimit:plan.limit,last:last?.concurrency??null,thresholds},
         pending:s.pending,lastAppliedAt:s.lastAppliedAt,lastRoundAt:s.lastRoundAt,recoveryAfter:s.recoveryAfter,

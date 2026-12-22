@@ -1,4 +1,6 @@
-import {downloads,balanced} from './quality-data.mjs';
+import {compareAction} from './rule-batch.mjs';
+import {ruleFacts} from './rule-facts.mjs';
+import {downloads,balanced,addressStats} from './quality-data.mjs';
 import {stats as summarize,addresses} from './quality-model.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
@@ -16,7 +18,10 @@ export function metrics(samples,c,now,config){
   const s=summarize(samples,config);
   const valid=samples.filter(r=>r.outcome!=='invalid');
   const selected=config.zeroFailures?valid:valid.filter(r=>r.outcome==='success');
-  return {tests:s.tests,mean:s.avg,cv:s.cv,low:selected.length?fraction(selected,r=>(r.mbps??0)<c.speed):null,
+  const sites=addressStats(samples,config),means=sites.map(x=>x.effectiveAvg).filter(Number.isFinite);
+  const worstSite=means.length?Math.min(...means):null,bestSite=means.length?Math.max(...means):null;
+  const minSiteTests=config.cross?Math.min(...addresses(config).map(a=>sites.find(s=>s.address===a)?.tests??0)):s.tests;
+  return {attempts:s.attempts,worstSite,bestSite,minSiteTests,siteSpread:means.length>1?bestSite-worstSite:null,tests:s.tests,mean:s.avg,cv:s.cv,low:selected.length?fraction(selected,r=>(r.mbps??0)<c.speed):null,
     effectiveAvg:s.effectiveAvg,successAvg:s.successAvg,successRate:s.successRate,successes:s.count,
     validFailures:s.validFailures,invalid:s.invalid,inherited:s.inherited,
     zeroFailures:Number(config.zeroFailures),cross:Number(config.cross),addressCount:addresses(config).length,
@@ -60,10 +65,9 @@ export function sameDownloadRevision(store,revision){
 }
 export function decorate(store,pool,rows,now,rules=currentRules(store)){
   if(!rules.custom)return rows;
-  const {stats,error}=rules.usesSpeed?measurements(store,pool,rows,rules.plan[pool],now):{stats:new Map()};
-  for(const row of rows){
-    const facts=stats.get(row.key);
-    Object.assign(row,rules.evaluate(pool,row,facts),{ruleRevision:rules.revision});
+  const {decisions,error}=ruleFacts(store,pool,rows,now,rules);
+  for(const [i,row] of rows.entries()){
+    Object.assign(row,decisions[i],{ruleRevision:rules.revision});
     if(error)row.ruleDataError=error;
   }
   return rows;
@@ -71,12 +75,12 @@ export function decorate(store,pool,rows,now,rules=currentRules(store)){
 export function filterEntries(rules,pool,keys,node,store,now){
   if(!rules.filtersEntry)return keys;
   const rows=keys.map(node);
-  const {stats}=rules.usesSpeed&&store?measurements(store,pool,rows,rules.plan[pool],now):{stats:new Map()};
-  return keys.map((key,i)=>({key,flags:rules.evaluate(pool,rows[i],stats.get(rows[i].key)).ruleFlags}))
-    .filter(r=>!r.flags.blockEntry).sort((a,b)=>Number(!!b.flags.preferEntry)-Number(!!a.flags.preferEntry)).map(r=>r.key);
+  const decisions=store?ruleFacts(store,pool,rows,now,rules,{entry:true}).decisions:rules.batch(pool,rows);
+  return keys.map((key,i)=>({key,...decisions[i]})).filter(r=>!r.ruleFlags.blockEntry)
+    .sort((a,b)=>Number(!!b.ruleFlags.preferEntry)-Number(!!a.ruleFlags.preferEntry)||compareAction(a,b,'preferEntry')).map(r=>r.key);
 }
-export const preferExit=(a,b)=>Number(!!b.ruleFlags?.preferExit)-Number(!!a.ruleFlags?.preferExit);
-const recent=(state,now)=>(state?.events??[]).filter(e=>e.at>now-7*DAY);
+export const preferExit=(a,b)=>Number(!!b.ruleFlags?.preferExit)-Number(!!a.ruleFlags?.preferExit)||compareAction(a,b,'preferExit');
+const recent=(state,now)=>(state?.events??[]).filter(e=>!e.rule&&e.at>now-7*DAY);
 export function due(state,c,now){
   return c.mode!=='off'&&(!state?.at||now>=state.at+c.interval*DAY||state.mode!==c.mode)&&now>=(state?.retryAt??0);
 }
@@ -85,26 +89,47 @@ export function recordExchange(state,outgoing,now,c,id){
   state.events=(state.events??[]).filter(e=>e.at>now-7*DAY||state.cooldown?.[e.key]>now);
   state.cooldown=Object.fromEntries(Object.entries(state.cooldown??{}).filter(([,until])=>until>now));
   for(const row of outgoing){
-    state.events.push({key:row.key,back:row.backKey,at:now,id});
-    state.cooldown[row.key]=now+c.cooldown*DAY;
+    const exchange=c.exchanges?.[row.key];
+    state.events.push({key:row.key,back:row.backKey,at:now,id,rule:exchange?.id});
+    state.cooldown[row.key]=now+(exchange?exchange.cooldown*3600000:c.cooldown*DAY);
   }
 }
-export function qualityPlan(store,pool,rows,rules,now,state={},hold=null){
+export function qualityPlan(store,pool,rows,rules,now,state={},hold=null,run){
   const c=rules.plan[pool];
-  const {stats,error,basis}=measurements(store,pool,rows,c,now);
+  const data=measurements(store,pool,rows,c,now),{stats,basis}=data;
+  const ids=run?.ids??[],preview=!!(run?.preview||rules.simulate);
+  const {decisions,error:failure}=ruleFacts(store,pool,rows,now,rules,{data,state,preview,jobs:ids,explain:!!rules.simulate});
+  const requiresSpeed=rules.rules.some(r=>r.speed&&['all',pool].includes(r.scope)&&(preview||r.run.mode==='auto')&&(!rules.jobs.includes(r)||ids.includes(r.id)));
+  const error=ids.length&&!requiresSpeed?null:data.error??failure;
   const blocked=blocksEvaluation(store,now-c.window*DAY,now);
-  const checks=rows.map(n=>{
+  const checks=rows.map((n,i)=>{
     const m=stats.get(n.key)??{tests:0,span:0};
-    const decision=rules.evaluate(pool,n,m);
+    const decision=decisions[i];
     const slow=m.mean!=null&&m.mean<c.speed&&m.low>=c.low,volatile=m.cv!=null&&m.cv>c.cv;
     const lack=error??reasonFor(m,c);
     const score=lack?null:rules.quality[pool]({...m,speedLimit:c.speed,cvLimit:c.cv,lowLimit:c.low});
-    const facts=Object.fromEntries(['failureRate','consecutiveIntensity','p95','samples','currentFailureStreak','currentState','sourceName','region','effectiveRegion'].map(k=>[k,n[k]]));
+    const facts=Object.fromEntries(['avgLatency','latencySD','availability','failureMinutes','onlineMinutes','frontName','backName','failureRate','consecutiveIntensity','p95','samples','currentFailureStreak','currentState','sourceName','region','effectiveRegion'].map(k=>[k,n[k]]));
     return {...facts,coverage:n.coverage?.ratio??n.coverage,key:n.key,name:n.name,version:n.configVersion,
       frontKey:n.frontKey,backKey:n.backKey,...m,...decision,slow,volatile,score,lack,
       guard:decision.ruleFlags.protect?'规则保护':n.pinned?'固定保护':n.exclusionActive?'手动排除':n.qualityHold||
         (n.eligible===false?'观察、覆盖或恢复保护':null)};
   });
+  if(ids.length){
+    const hours=Math.max(...rules.jobs.filter(r=>ids.includes(r.id)).map(r=>r.run.hours||c.window*24));
+    const excluded=blocksEvaluation(store,now-hours*3600000,now);
+    for(const n of checks){
+      n.trigger=n.exchange?.name;
+      n.reason=n.guard??(!n.exchange?'未入选自定义轮换':error??(excluded?'评价窗口含排除时段':hold));
+      if(!n.reason&&pool==='chain'){
+        const peers=checks.filter(p=>p.backKey===n.backKey&&p.key!==n.key);
+        if(peers.length&&!peers.some(p=>p.currentState==='success'&&!p.exchange))n.reason='同后置缺少健康对照';
+      }
+    }
+    const chosen=checks.filter(n=>!n.reason).sort((a,b)=>b.exchange.priority-a.exchange.priority||
+      a.exchange.order-b.exchange.order||a.exchange.rank-b.exchange.rank);
+    return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,mode:preview?'preview':'auto',settings:c,
+      jobs:ids,hours,remaining:null,checks,selected:chosen.map(n=>n.key),error};
+  }
   const enough=checks.filter(n=>!n.lack&&n.guard!=='手动排除');
   const bad=n=>n.slow||n.volatile||n.ruleFlags.triggerQuality;
   const healthy=n=>!bad(n)&&n.cv!=null&&(!n.currentState||n.currentState==='success');
@@ -137,7 +162,7 @@ export function qualityPlan(store,pool,rows,rules,now,state={},hold=null){
 }
 export function archiveReview(store,state,review){
   const {at,mode}=review;
-  Object.assign(state,{at,mode,retryAt:null});
+  if(!review.jobs)Object.assign(state,{at,mode,retryAt:null});
   const index=store.meta('qualityReviews')??[];
   store.meta('qualityReviews',[review,...index].slice(0,12));
 }

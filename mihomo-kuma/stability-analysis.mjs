@@ -39,21 +39,24 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
     else if (run >= 3) { threePlusFailureSegments++; threePlusFailureExtra += run - 1; }
   };
   const resetRun = () => { countRun(); run = 0; };
+  let onlineSince=null;
   let lastValid = null, lastDetection = null, missingMs = 0, lastObservation = null;
   const latencies = [], validTimes = [];
   const timeline = Array.from({length: 60}, (_, i) => ({ at: start + duration * i / 60, success: 0, failure: 0, excluded: 0, boundary: 0 }));
   for (const row of rows) {
     const bucket = timeline[Math.min(59, Math.floor((row.at - start) / duration * 60))];
-    if (!row.raw_code) { if (BREAK_TYPES.has(row.kind)) { resetRun(); bucket.boundary++; lastObservation = row; } continue; }
+    if (!row.raw_code) { if (BREAK_TYPES.has(row.kind)) { onlineSince=null; resetRun(); bucket.boundary++; lastObservation = row; } continue; }
     lastDetection = row;
     const valid = Boolean(row.admitted) && row.provenance !== 'acceptance' && VALID_TYPES.has(row.kind);
     if (!valid) {
       excluded++; bucket.excluded++;
       // Synthetic acceptance data is ignored completely, and is never evidence of recovery.
-      if (row.kind !== 'acceptance' && row.kind !== 'in_progress' && (row.kind === 'collection_error' || row.exclusion)) { resetRun(); lastObservation = { ...row, kind: 'collection_error' }; }
+      if (row.kind !== 'acceptance' && row.kind !== 'in_progress' && (row.kind === 'collection_error' || row.exclusion)) { onlineSince=null; resetRun(); lastObservation = { ...row, kind: 'collection_error' }; }
       continue;
     }
     if (lastValid && row.at - lastValid.at > GAP_MS) missingMs += row.at - lastValid.at - 60000;
+    if(row.kind!=='success'||!lastValid||row.at-lastValid.at>GAP_MS)onlineSince=null;
+    if(row.kind==='success')onlineSince??=row.at;
     lastValid = row; lastObservation = row; samples++; validTimes.push(row.at);
     if (row.kind === 'success') { resetRun(); bucket.success++; if (Number.isFinite(row.latency)) latencies.push(row.latency); }
     else { failures++; bucket.failure++; if (row.kind === 'timeout') timeouts++; if (!run) segments++; run++; longest = Math.max(longest, run); }
@@ -81,7 +84,11 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
   if(samples<RANKING_POLICY.minSamples)rankingReasons.push('samples');
   if(spanRatio<RANKING_POLICY.minSpanRatio)rankingReasons.push('history_span');
   if(samples/(duration/60000)<RANKING_POLICY.minWindowCoverageRatio)rankingReasons.push('window_coverage');
-  return { ...node, manualExcluded,manualExclusions:applicable,exclusionActive:excludedAt(applicable,node,now),excludedDurationMs:excludedDuration(applicable,node,start,now), samples, failures, timeouts, timeoutRate: samples ? timeouts / samples : null, failureRate,
+  const avgLatency=latencies.length?latencies.reduce((sum,x)=>sum+x,0)/latencies.length:null;
+  const latencySD=latencies.length>1?Math.sqrt(latencies.reduce((sum,x)=>sum+(x-avgLatency)**2,0)/latencies.length):null;
+  return { ...node, avgLatency,latencySD,availability:failureRate==null?null:1-failureRate,
+    failureMinutes:stale||stopped?null:run?(lastValid.at-validTimes.at(-run))/60000:0,
+    onlineMinutes:stale||stopped?null:onlineSince==null?0:(lastValid.at-onlineSince)/60000,manualExcluded,manualExclusions:applicable,exclusionActive:excludedAt(applicable,node,now),excludedDurationMs:excludedDuration(applicable,node,start,now), samples, failures, timeouts, timeoutRate: samples ? timeouts / samples : null, failureRate,
     consecutiveExtra: extra, consecutiveExtraRate: extraRate,
     twoFailureSegments, threePlusFailureSegments, twoFailureExtra, threePlusFailureExtra,
     twoFailureExtraRate, threePlusFailureExtraRate,
@@ -149,7 +156,7 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
         const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions}),records,n,now);
         if(table){delete score.timeline;delete score.failureSegments;delete score.manualExclusions;}
         return {...score,
-          ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null};
+          ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null,pinned:entry?.pinned,observeUntil:entry?.observeUntil};
       });
     const rules=currentRules(store);
     decorate(store,'ordinary',nodes.filter(n=>n.active),now,rules);

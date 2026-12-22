@@ -1,6 +1,6 @@
 import path from 'node:path';
 import {readBook,saveBook,versions} from './rule-store.mjs';
-import {schema,validateBook} from './rule-model.mjs';
+import {schema,validateBook,engine,pools} from './rule-model.mjs';
 import {ruleReport} from './rule-reports.mjs';
 
 export async function ruleRequest(store,req,url,send,readReport,invalidate){
@@ -8,7 +8,10 @@ export async function ruleRequest(store,req,url,send,readReport,invalidate){
   const location=store.db.location();
   const report=options=>readReport?readReport('rules',options):
     ruleReport(store,location&&path.join(path.dirname(location),'chain.sqlite'),options);
-  const catalog=()=>({schema,book:readBook(store),history:versions(store)});
+  const catalog=()=>{
+    const s=store.meta('rotation');
+    return {schema,book:readBook(store),history:versions(store),basic:{period:s?.period,enabled:s?.enabled}};
+  };
   try{
     if(req.method==='GET'){
       const pool=url.searchParams.get('history');
@@ -23,17 +26,39 @@ export async function ruleRequest(store,req,url,send,readReport,invalidate){
     }
     const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(!input||Array.isArray(input)||typeof input!=='object')return json({error:'INVALID_RULES'},400);
+    if(input.action==='validate'){
+      validateBook(input.book);
+      return json({book:input.book,version:schema.version});
+    }
+    if(input.action==='execute'){
+      const result=store.transaction(()=>{
+        const book=readBook(store),{pool,id}=input;
+        if(input.revision!==book.revision)throw Error('RULES_CHANGED');
+        if(input.confirmAuto!==true)throw Error('CONFIRM_AUTO');
+        if(!pools.includes(pool)||!engine(book).jobs.some(r=>r.id===id&&r.run.mode==='auto'&&r.run.trigger==='manual'&&['all',pool].includes(r.scope)))throw Error('INVALID_RULES');
+        const requests=store.meta('ruleRequests')??{},at=Date.now();
+        if(requests[pool]?.at>at-60000)throw Error('REQUEST_BUSY');
+        requests[pool]={id,at,revision:book.revision};
+        store.meta('ruleRequests',requests);
+        return {queued:true,at};
+      });
+      return json(result,202);
+    }
     if(input.action==='simulate'){
       const {book,pool,at}=input;
       validateBook(book);
       if(!['ordinary','chain'].includes(pool)||at!=null&&!Number.isSafeInteger(at))throw Error('INVALID_RULES');
-      return json(await report({book,pool,at}));
+      const {indices,compare}=input;
+      if(indices!=null&&(!Array.isArray(indices)||!indices.length||indices.length>48||
+        indices.some(i=>!Number.isInteger(i)||!book.plans.find(p=>p.id===book.active).rules[i])))throw Error('INVALID_RULES');
+      if(compare!=null&&!book.plans.some(p=>p.id===compare))throw Error('INVALID_RULES');
+      return json(await report({book,pool,at,indices,compare}));
     }
     saveBook(store,input);invalidate();
     return json(catalog());
   }catch(e){
     const code=e instanceof SyntaxError?'INVALID_RULES':e.message;
-    if(code==='RULES_CHANGED')return json({error:code},409);
+    if(code==='RULES_CHANGED'||code==='REQUEST_BUSY')return json({error:code},409);
     if(['RULE_FORMULA','INVALID_RULES','CONFIRM_AUTO','REVIEW_NOT_FOUND'].includes(code))return json({error:code},400);
     return json({error:'RULES_UNAVAILABLE'},503);
   }

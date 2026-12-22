@@ -7,7 +7,7 @@ import {ChainCampaign} from '../chain-campaign.mjs';
 import {ChainPool} from '../chain-pool.mjs';
 import {QualityStore} from '../quality-store.mjs';
 import {currentRules} from '../rule-store.mjs';
-import {defaultBook,DAY} from '../rule-model.mjs';
+import {defaultBook,DAY,schema} from '../rule-model.mjs';
 import {snapshot} from '../stability-analysis.mjs';
 import {ordinaryDecisions} from '../exclusion-decisions.mjs';
 import {clearExpiredChoices} from '../quality-chain.mjs';
@@ -115,6 +115,21 @@ async function chainFixture(t){
   book.plans[0].chain.mode='auto';book.revision=1;store.meta('ruleBook',book);
   f.batch=batch;return f;
 }
+test('independent custom chain exchange keeps the built-in quality clock and locked peers intact',async t=>{
+  const f=await chainFixture(t),p=f.book.plans[0],first=f.batch.targets[0];
+  p.chain.mode='off';
+  p.rules=[{name:'轮换',action:'rotate',scope:'chain',enabled:true,id:'r',tag:'',
+    when:{field:'tests',op:'ge',value:8},run:{...schema.options,mode:'auto',trigger:'monitor',hours:168,
+      sort:'effectiveAvg',direction:'asc',take:3,limit:1,cooldown:6}}];
+  f.store.meta('ruleBook',f.book);
+  await f.run();
+  const s=f.c.state(),b=f.c.batch();
+  assert.equal(b.targets.length,f.batch.targets.length);
+  assert.equal(s.quality.at,undefined);
+  assert.equal(s.quality.cooldown[first.key],f.now+6*3600000);
+  assert.ok(!b.targets.some(x=>x.key===first.key));
+  assert.ok(f.batch.targets.slice(1).every(x=>b.targets.some(y=>y.key===x.key)));
+});
 test('independent chain rechecks one FIFO front, keeps all other pairs, applies path cooldown and per-back event',async t=>{
   const f=await chainFixture(t),prior=f.batch.targets[0];
   await f.run();

@@ -1,3 +1,4 @@
+import {triggers,timing,options,relative,evaluator,events} from './rule-batch.mjs';
 import {formula} from './rule-formula.mjs';
 
 export const DAY=86400000;
@@ -11,18 +12,23 @@ export const defaults={
   cooldown:['冷却（天）',14,1,180,1],shared:['共同异常占比',.7,.5,1,.01],
   peers:['最少同池对照',2,1,20,1],fresh:['测速有效期（小时）',48,1,2160,1]
 };
-export const actions={tag:'添加标签',protect:'保护轮出',preferExit:'优先轮出',blockEntry:'禁止轮入',
+export const actions={rotate:'等量轮换',record:'仅记录',preferSelect:'优先自动优选',blockSelect:'排除自动优选',tag:'添加标签',protect:'保护轮出',preferExit:'优先轮出',blockEntry:'禁止轮入',
   preferEntry:'优先轮入',holdEarly:'禁止提前轮出',holdExplore:'保护探索后置',blockExport:'排除导出',
   preferExport:'优先导出',triggerQuality:'触发质量轮出评价',preferQuality:'优先质量轮出',holdQuality:'禁止质量轮出'};
-export const fields={riskScore:'风险分',failureRate:'失败率',consecutiveIntensity:'连续失败强度',p95:'P95 毫秒',
+export const fields={key:'成员标识',protocol:'协议',operator:'出口运营商',asn:'出口 ASN',residential:'住宅 IP（1 是）',broadcast:'广播 IP（1 是）',fraudScore:'IP 信誉风险',exitIP:'已核验出口 IP',ipVersion:'出口 IP 版本',city:'出口城市',
+  frontKey:'前置标识',backKey:'后置标识',frontName:'前置名称',backName:'后置名称',frontRisk:'同前置其他路径平均风险',backRisk:'同后置其他路径平均风险',
+  availability:'可用率',avgLatency:'平均延迟 ms',latencySD:'延迟标准差 ms',failureMinutes:'连续失败分钟',onlineMinutes:'连续在线分钟',
+  residenceHours:'在池小时',cooldownHours:'剩余冷却小时',observing:'观察期内（1 是）',fixed:'固定（1 是）',qualified:'窗口有效观察（1 是）',
+  attempts:'测速总次数',worstSite:'最低站点有效均速',bestSite:'最高站点有效均速',siteSpread:'站点有效均速极差',minSiteTests:'单站最少有效次数',
+  percentile:'排序指标百分位',deltaMean:'排序指标减均值',deltaMedian:'排序指标减中位数',riskScore:'风险分',failureRate:'失败率',consecutiveIntensity:'连续失败强度',p95:'P95 毫秒',
   samples:'有效检测',currentFailureStreak:'连续失败',coverage:'窗口覆盖率',mean:'所选均速 Mbps',effectiveAvg:'有效均速 Mbps',successAvg:'成功均速 Mbps',
   successRate:'测速成功率',successes:'测速成功次数',validFailures:'有效测速失败次数',invalid:'无效测速次数',
   cross:'交叉测速（1 开 0 关）',zeroFailures:'失败计零（1 开 0 关）',addressCount:'启用地址数',balanced:'地址样本均衡（1 是 0 否）',cv:'波动 CV',
   low:'低速占比',rank:'慢速百分位（最慢为 1）',tests:'有效测速',span:'跨度（天）',age:'最近测速距今（小时）',
   region:'地区',name:'名称',sourceName:'来源',currentState:'检测状态',tag:'标签'};
-export const strings=['region','name','sourceName','currentState','tag'];
+export const strings=['key','frontName','backName','frontKey','backKey','protocol','operator','exitIP','city','region','name','sourceName','currentState','tag'];
 const numbers=Object.keys(fields).filter(k=>!strings.includes(k));
-const qualityNames=['effectiveAvg','successAvg','successRate','successes','validFailures','invalid','cross','zeroFailures','addressCount','balanced','mean','cv','low','rank','tests','span','age','speedLimit','cvLimit','lowLimit'];
+const qualityNames=['attempts','worstSite','bestSite','siteSpread','minSiteTests','effectiveAvg','successAvg','successRate','successes','validFailures','invalid','cross','zeroFailures','addressCount','balanced','mean','cv','low','rank','tests','span','age','speedLimit','cvLimit','lowLimit'];
 const riskNames=['riskScore','failureRate','consecutiveIntensity','p95','samples','currentFailureStreak','coverage'];
 export const system=[
  ['风险评分','按原窗口和连续失败二次惩罚计分。可覆盖公式，缺数据或计算异常时回退。'],
@@ -46,28 +52,48 @@ const integer=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
 function shape(o,fields){
   valid(o&&Object.getPrototypeOf(o)===Object.prototype&&Object.keys(o).length===fields.length&&fields.every(k=>Object.hasOwn(o,k)));
 }
-function condition(node,depth,tagging,budget,params){
-  valid(depth<5&&++budget.count<=64);
-  if(node?.items){
-    shape(node,['join','items']);
+function condition(node,depth,tagging,budget,params,names,used){
+  valid(node&&depth<5&&++budget.count<=64);
+  const not=Object.hasOwn(node,'not');
+  if(not)valid(typeof node.not==='boolean');
+  const wrap=f=>env=>{
+    const v=f(env);
+    return v==null?null:node.not?!v:v;
+  };
+  if(node.items){
+    shape(node,['join','items',...(not?['not']:[])]);
     valid(['all','any'].includes(node.join)&&Array.isArray(node.items)&&node.items.length>0);
-    const parts=node.items.map(n=>condition(n,depth+1,tagging,budget,params));
-    return env=>node.join==='all'?parts.every(f=>f(env)):parts.some(f=>f(env));
+    const parts=node.items.map(n=>condition(n,depth+1,tagging,budget,params,names,used));
+    return wrap(env=>{
+      const values=parts.map(f=>f(env)),target=node.join==='any';
+      return values.includes(target)?target:values.includes(null)?null:!target;
+    });
   }
-  shape(node,['field','op','value']);
+  shape(node,['field','op','value',...(not?['not']:[])]);
   const {field:k,op,value}=node;
-  const v=!strings.includes(k)&&typeof value==='string'&&Object.hasOwn(params,value)?params[value]:value;
-  valid(Object.hasOwn(fields,k));
+  valid(Object.hasOwn(fields,k)||names.includes(k));
+  used.add(k);
+  const text=strings.includes(k);
+  const v=!text&&typeof value==='string'&&Object.hasOwn(params,value)?params[value]:value;
   if(k==='tag'){
     valid(!tagging&&['has','lacks'].includes(op)&&label(v));
-    return env=>env.tags.includes(v)===(op==='has');
+    return wrap(env=>env.tags.includes(v)===(op==='has'));
   }
-  if(strings.includes(k))valid(label(v)&&['eq','ne','contains'].includes(op));
-  else valid(Number.isFinite(v)&&Math.abs(v)<=1e9&&['gt','ge','lt','le','eq','ne'].includes(op));
-  return env=>{
+  if(['missing','present'].includes(op)){
+    valid(value===null);
+    return wrap(env=>(env[k]==null)===(op==='missing'));
+  }
+  const scalar=x=>text?typeof x==='string'&&x.length>0&&x.length<=160&&x.trim()===x&&!/[\u0000-\u001f<>]/.test(x):Number.isFinite(x)&&Math.abs(x)<=1e9;
+  if(op==='in'||op==='between'){
+    valid(Array.isArray(v)&&integer(v.length,1,32)&&v.every(scalar));
+    if(op==='between')valid(!text&&v.length===2&&v[0]<=v[1]);
+  }else valid(scalar(v)&&(text?['eq','ne','contains']:['gt','ge','lt','le','eq','ne']).includes(op));
+  return wrap(env=>{
     const a=env[k];
-    if(a==null||typeof a!==typeof v)return false;
+    if(text?typeof a!=='string':!Number.isFinite(a))return null;
     switch(op){
+      case 'in':return v.includes(a);
+      case 'between':return a>=v[0]&&a<=v[1];
       case 'gt':return a>v;
       case 'ge':return a>=v;
       case 'lt':return a<v;
@@ -76,10 +102,11 @@ function condition(node,depth,tagging,budget,params){
       case 'ne':return a!==v;
       case 'contains':return a.includes(v);
     }
-  };
+  });
 }
 export function compilePlan(plan){
-  shape(plan,Object.keys(defaultPlan()));
+  shape(plan,[...Object.keys(defaultPlan()),...(Object.hasOwn(plan,'scores')?['scores']:[])]);
+  valid(!Object.hasOwn(plan,'scores')||Array.isArray(plan.scores)&&plan.scores.length<=12);
   valid(typeof plan.id==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(plan.id)&&label(plan.name));
   for(const k of ['enabled','normal','early','explore'])valid(typeof plan[k]==='boolean');
   valid(integer(plan.minFailures,30,1440)&&integer(plan.batch,1,5));
@@ -108,39 +135,51 @@ export function compilePlan(plan){
     quality[pool]=bind(c.formula,qualityNames);
   }
   valid(Array.isArray(plan.rules)&&plan.rules.length<=48);
-  const rules=plan.rules.map(r=>{
-    shape(r,['name','enabled','scope','when','action','tag']);
+  const names=[],scoreFields=numbers.filter(k=>!relative.includes(k));
+  const scores=(plan.scores??[]).map(s=>{
+    shape(s,['name','label','formula']);
+    valid(typeof s.name==='string'&&/^s_[a-zA-Z0-9_]{1,24}$/.test(s.name)&&!names.includes(s.name)&&label(s.label));
+    names.push(s.name);
+    return {...s,fn:bind(s.formula,scoreFields)};
+  });
+  const ids=new Set();
+  const rules=plan.rules.map((r,order)=>{
+    const modern=Object.hasOwn(r,'run');
+    shape(r,['name','enabled','scope','when','action','tag',...(modern?['id','run']:[])]);
     valid(label(r.name)&&typeof r.enabled==='boolean'&&[...pools,'all'].includes(r.scope)&&Object.hasOwn(actions,r.action));
     valid(r.action==='tag'?label(r.tag):r.tag==='');
-    return {...r,test:condition(r.when,0,r.action==='tag',{count:0},params)};
-  }).filter(r=>r.enabled);
-  const evaluate=(pool,row,stats={})=>{
-    const tags=[],hits=[],flags={};
-    const env={...row,...stats,coverage:row.coverage?.ratio??row.coverage,region:row.effectiveRegion??row.region,tags};
-    const base=row.baseRisk??row.riskScore;
-    env.riskScore=base;
-    if(base!=null&&plan.risk!==baseRisk){
-      const value=risk(env);
-      if(value==null||value<0||value>1e9)hits.push('公式无有效结果，使用系统评分');
-      else env.riskScore=value;
-    }
-    // Acyclic two-pass evaluation. Tags cannot depend on tags.
-    for(const tagging of [true,false])for(const rule of rules){
-      if((rule.action==='tag')!==tagging||!['all',pool].includes(rule.scope)||!rule.test(env))continue;
-      if(tagging){if(!tags.includes(rule.tag))tags.push(rule.tag);}
-      else flags[rule.action]=true;
-      hits.push(rule.name+' · '+actions[rule.action]+(tagging?' '+rule.tag:''));
-    }
-    if(flags.protect){delete flags.preferExit;flags.holdQuality=true;flags.holdEarly=true;flags.holdExplore=true;}
-    if(flags.holdQuality)delete flags.preferQuality;
-    if(flags.blockEntry)delete flags.preferEntry;
-    return {baseRisk:base,riskScore:env.riskScore,ruleTags:tags,ruleHits:hits,ruleFlags:flags};
-  };
-  const needsSpeed=n=>n.items?n.items.some(needsSpeed):qualityNames.includes(n.field);
-  const usesSpeed=rules.some(r=>needsSpeed(r.when));
-  const filtersEntry=rules.some(r=>['preferEntry','blockEntry'].includes(r.action));
-  const filtersExport=rules.some(r=>['blockExport','preferExport'].includes(r.action));
-  return {plan,evaluate,quality,usesSpeed,filtersEntry,filtersExport,custom:rules.length>0||plan.risk!==baseRisk};
+    const allowed=timing[r.action]??['before'];
+    const o=modern?r.run:{...options,mode:'auto',trigger:allowed[0]};
+    if(modern){
+      valid(typeof r.id==='string'&&/^[a-zA-Z0-9_-]{1,48}$/.test(r.id)&&!ids.has(r.id));
+      ids.add(r.id);
+      shape(o,Object.keys(options));
+      valid(['preview','auto','off'].includes(o.mode)&&allowed.includes(o.trigger));
+      valid(integer(o.hours,0,336)&&integer(o.every,1,8760)&&integer(o.weekday,0,6)&&typeof o.time==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(o.time));
+      valid(o.sort===''||scoreFields.includes(o.sort)||names.includes(o.sort));
+      valid(['asc','desc'].includes(o.direction)&&typeof o.percent==='boolean'&&integer(o.take,0,o.percent?100:5000));
+      valid(integer(o.priority,0,999)&&integer(o.cooldown,0,4320)&&integer(o.limit,0,5000));
+      if(r.action==='rotate')valid(o.sort!==''&&integer(o.limit,1,30));
+    }else valid(!['rotate','record','preferSelect','blockSelect'].includes(r.action));
+    const used=new Set();
+    const test=condition(r.when,0,r.action==='tag',{count:0},params,names,used);
+    valid(o.sort||!relative.some(k=>used.has(k)));
+    used.add(o.sort);
+    const variables=[...used,...scores.filter(s=>used.has(s.name)).flatMap(s=>s.formula.match(/[a-zA-Z][a-zA-Z0-9_]*/g)??[])];
+    const speed=variables.some(k=>qualityNames.includes(k));
+    const connection=variables.some(k=>[...riskNames,'availability','avgLatency','latencySD','failureMinutes','onlineMinutes','qualified','frontRisk','backRisk'].includes(k));
+    return {...r,order,run:o,test,speed,connection};
+  }).filter(r=>r.enabled&&r.run.mode!=='off');
+  valid(new Set(rules.filter(r=>r.connection&&r.run.hours).map(r=>r.run.hours)).size<=4);
+  valid(new Set(rules.filter(r=>r.speed&&r.run.hours).map(r=>r.run.hours)).size<=8);
+  const batch=evaluator({rules,risk:plan.risk===baseRisk?null:risk,scores,actions});
+  const evaluate=(pool,row,stats={})=>batch(pool,[row],{facts:()=>stats})[0];
+  const usesSpeed=rules.some(r=>r.speed)||scores.some(s=>s.formula.match(/[a-zA-Z][a-zA-Z0-9_]*/g)?.some(k=>qualityNames.includes(k)));
+  const jobs=rules.filter(r=>events.includes(r.run.trigger));
+  const live=rules.filter(r=>r.run.mode==='auto'&&!jobs.includes(r));
+  const filtersEntry=live.some(r=>['preferEntry','blockEntry'].includes(r.action));
+  const filtersExport=live.some(r=>['blockExport','preferExport','blockSelect','preferSelect'].includes(r.action));
+  return {plan,evaluate,batch,rules,jobs,quality,usesSpeed,filtersEntry,filtersExport,custom:live.length>0||scores.length>0||plan.risk!==baseRisk};
 }
 export function validateBook(book){
   shape(book,['active','plans','revision']);
@@ -150,8 +189,12 @@ export function validateBook(book){
   valid(Buffer.byteLength(JSON.stringify(book))<=120000);
   return book;
 }
+export function basicNotice(policy,pool){
+  const plan=policy.plan,custom=policy.jobs.some(r=>r.run.mode==='auto'&&r.action==='rotate'&&['all',pool].includes(r.scope));
+  return [!plan.normal&&'方案已停用常规轮换',custom&&'独立轮换规则仍按各自周期和窗口评价'].filter(Boolean).join('。');
+}
 export function engine(book){
   const plan=book.plans.find(p=>p.id===book.active);
   return {...compilePlan(plan.enabled?plan:defaultPlan()),revision:book.revision};
 }
-export const schema={system,fields,strings,actions,defaults,riskNames,qualityNames,template:defaultPlan()};
+export const schema={version:2,triggers,timing,options,relative,system,fields,strings,actions,defaults,riskNames,qualityNames,template:defaultPlan()};

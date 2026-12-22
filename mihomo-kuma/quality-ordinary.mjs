@@ -1,3 +1,4 @@
+import {pendingJobs,jobRun,tickJobs} from './rule-schedule.mjs';
 import {admissionReady} from './admission.mjs';
 import {ordinaryCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
 import {regionDetails,geoState} from './geolocation.mjs';
@@ -7,7 +8,7 @@ import {currentRules} from './rule-store.mjs';
 import {qualityPlan,due,archiveReview} from './rule-quality.mjs';
 import {DAY} from './rule-model.mjs';
 
-export function ordinaryReview(rotation,s,now,rules,healthyKeys){
+export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const p=s.profiles[s.currentProfile],store=rotation.store,g=geoState(store);
   const regionOf=n=>regionDetails(n,g,now).effectiveRegion;
   const rows=rotation.scores(s,now,undefined,rules).map(n=>({...n,...regionDetails(n,g,now)}));
@@ -18,7 +19,7 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys){
   const hold=!s.enabled?'轮换已暂停':s.pending||s.roundAdmissions||rows.length!==ordinaryCapacity(s)?'等待名单稳定':
     producer?.state!=='running'||!(now-producer.heartbeat<=70000&&producer.heartbeat<=now)||
     !rows.every(n=>healthy.has(n.key)&&ready(n))||rows.filter(n=>n.currentState==='success').length<.8*rows.length?'采集或健康对照不足':null;
-  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold);
+  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run);
   const worst=review.selected.map(key=>rows.find(n=>n.key===key));
   const queue=p?rotation.queue(s,p,now,false,rules).filter(k=>ready(p.nodes[k])):[];
   const plan=planRegions({worst,active:rows,queue,nodes:p?.nodes??{},rules:s.regionRules,
@@ -29,21 +30,31 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys){
     else n.replacement=p.nodes[plan.incoming[i]].name;
   }
   review.selected=plan.outgoing.map(n=>n.key);
-  return {review,plan,hold};
+  return {review,plan,hold,scored:rows};
 }
 
 // Probe outside the write transaction. Never turn a candidate recheck into a
 // production sample. Any change during I/O invalidates the complete exchange.
 export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,clock=Date.now}){
   const store=rotation.store,s=rotation.state(),rules=currentRules(store),c=rules.plan.ordinary;
-  if(!due(s.quality,c,now)||!s.currentProfile||s.pending||!s.enabled||s.roundAdmissions)return false;
+  if(!s.currentProfile||s.pending||!s.enabled||s.roundAdmissions)return false;
+  const pending=pendingJobs(store,'ordinary',rules,s.quality,now);
+  const run=due(s.quality,c,now)?undefined:jobRun(pending);
+  if(!run&&!due(s.quality,c,now)){
+    if(pending.length)store.transaction(()=>{
+      const latest=rotation.state();
+      if(currentRules(store).revision!==rules.revision)return;
+      tickJobs(latest.quality??={},pending);rotation.save(latest);
+    });
+    return false;
+  }
   const revision=readPolicy(store).revision;
-  const {review,plan,hold}=ordinaryReview(rotation,s,now,rules,healthyKeys);
-  if(hold||review.error){
+  const {review,plan,hold}=ordinaryReview(rotation,s,now,rules,healthyKeys,run);
+  if(!run&&(hold||review.error)){
     store.transaction(()=>{const latest=rotation.state();(latest.quality??={}).retryAt=now+3600000;rotation.save(latest);});
     return false;
   }
-  const p=s.profiles[s.currentProfile],auto=c.mode==='auto'&&plan.count>0;
+  const p=s.profiles[s.currentProfile],auto=review.mode==='auto'&&plan.count>0;
   let verified=auto&&!!verify;
   if(verified)for(const key of plan.incoming){
     try{if(!await verify(p.nodes[key]))verified=false;}catch{verified=false;}
@@ -55,10 +66,13 @@ export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,
     if(latest.pending||latest.revision!==s.revision||latest.currentProfile!==s.currentProfile||
       rules.revision!==currentRules(store).revision||revision!==readPolicy(store).revision)return false;
     const state=latest.quality??={};
-    if(!due(state,c,now))return false;
+    if(run){
+      if(JSON.stringify(jobRun(pendingJobs(store,'ordinary',rules,state,now)))!==JSON.stringify(run))return false;
+      tickJobs(state,pending.filter(p=>!p.ready||run.ids.includes(p.id)),review);
+    }else if(!due(state,c,now))return false;
     const outgoing=review.selected,incoming=plan.incoming;
     if(auto){
-      const {plan:current,review:live}=ordinaryReview(rotation,latest,at,rules,healthyKeys);
+      const {plan:current,review:live}=ordinaryReview(rotation,latest,at,rules,healthyKeys,run);
       if(live.basis?.revision!==review.basis?.revision)verified=false;
       if(at<now||at-now>90000||!admissionReady(incoming,profile.nodes,geoState(store),at)||
         JSON.stringify(current.incoming)!==JSON.stringify(incoming)||
@@ -74,9 +88,9 @@ export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,
     for(const k of outgoing){delete profile.active[k];profile.queue.push(k);if(profile.waiting)profile.waiting[k]=at;}
     for(const k of incoming)profile.active[k]={enteredAt:null,observeUntil:null,pinned:false};
     for(const region of Object.keys(plan.awards))latest.fairness.last[region]=++latest.fairness.sequence;
-    const scores=plan.outgoing.map(n=>({...n,scoreStart:Math.min(n.scoreStart,now-c.window*DAY),decision:'download_quality'}));
+    const scores=plan.outgoing.map(n=>({...n,scoreStart:Math.min(n.scoreStart,now-(review.hours??c.window*24)*3600000),decision:'download_quality'}));
     rotation.prepare(latest,'quality_rotation',outgoing,incoming,scores,at,
-      {reviewAt:now,downloadRevision:review.basis?.revision,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
+      {reviewAt:now,exchanges:run?Object.fromEntries(review.checks.filter(n=>outgoing.includes(n.key)).map(n=>[n.key,n.exchange])):undefined,downloadRevision:review.basis?.revision,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
         evidence:review.checks.filter(n=>outgoing.includes(n.key))});
     latest.roundAdmissions=(latest.roundAdmissions??0)+incoming.length;
     latest.roundExitedKeys=[...(latest.roundExitedKeys??[]),...outgoing];

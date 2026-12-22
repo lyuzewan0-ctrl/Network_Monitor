@@ -33,7 +33,7 @@ export class UnifiedChainSources{
    this.qualified=qualifiedDirect(store,fronts);const s=store.meta('rotation'),p=s?.profiles[s.currentProfile];
    this.frontQueue=syncFrontFifo(p).map(k=>fronts.find(n=>n.key===k)).filter(n=>n&&!n.migrationOnly).map(n=>({key:n.chainKey??n.key,ordinaryKey:n.key,enteredAt:p.active[n.key].enteredAt}));}finally{store.close();}return true;
  }
- metadata(){const clean=({key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince})=>({key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince});return {fronts:this.data.fronts.map(clean),backs:this.data.backs.map(clean),selected:this.data.selected,createdAt:this.data.createdAt,qualified:this.qualified,frontQueue:this.frontQueue,unified:true};}
+ metadata(){const clean=({key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince,config})=>({protocol:config?.type,key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince});return {fronts:this.data.fronts.map(clean),backs:this.data.backs.map(clean),selected:this.data.selected,createdAt:this.data.createdAt,qualified:this.qualified,frontQueue:this.frontQueue,unified:true};}
  front(key){return this.data.fronts.find(n=>n.key===key);}
  back(key){return this.data.backs.find(n=>n.key===key);}
 }

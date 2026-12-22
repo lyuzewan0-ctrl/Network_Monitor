@@ -1,3 +1,4 @@
+import {compareAction} from './rule-batch.mjs';
 import {compilePlan} from './rule-model.mjs';
 import {digest} from './core.mjs';
 import {chainRegionReport} from './chain-regions.mjs';
@@ -102,9 +103,9 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
    const pinned=pinnedPairs.has(id)||pinnedFronts.has(f.key)||pinnedBacks.has(b.key),fixed=fixedPairs.has(id);
    const inScope=(!scopeKeys||scopeKeys.has(b.key))&&(s.mode==='fixed'?fixed:pinned||s.scope==='pool-first'||s.scope==='pool'&&current);
    const decision=current&&r?.configVersion===version&&r.ruleFlags?r:
-     policyRules?.evaluate('chain',{name:f.name+' → '+b.name,sourceName:[f.sourceName,b.sourceName].filter(Boolean).join(' → ')});
+     policyRules?.evaluate('chain',{...subject,frontName:f.name,backName:b.name,name:f.name+' → '+b.name,sourceName:[f.sourceName,b.sourceName].filter(Boolean).join(' → ')});
    let exclusion;
-   if(decision?.ruleFlags?.blockExport){exclusion='rule';excluded.rule??=0;}
+   if(decision?.ruleFlags?.blockExport||!fixed&&!pinned&&decision?.ruleFlags?.blockSelect){exclusion='rule';excluded.rule??=0;}
    else if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
    else if(excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
    else if(!inScope)exclusion='scope';
@@ -138,7 +139,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     if(fixed)errors.push('组合已重新入监，请重新预览：'+f.name+' → '+b.name);
     continue;
    }
-   candidates.push({...(decision?.ruleFlags?.preferExport?{preferExport:true}:{}),...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   candidates.push({...(decision?.ruleOrder?{ruleOrder:decision.ruleOrder}:{}),...(decision?.ruleFlags?.preferExport||!fixed&&decision?.ruleFlags?.preferSelect?{preferExport:true}:{}),...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
@@ -204,7 +205,7 @@ function allocate(candidates,s,all){
  const independent=perBack&&s.independent,counts=new Map();
  const original=independent?(a,b)=>a.backKey===b.backKey?comparePath(a,b,s):a.backKey.localeCompare(b.backKey):perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
   (a,b)=>a.tier-b.tier||b.coverage-a.coverage||(a.riskScore??Infinity)-(b.riskScore??Infinity)||Number(!!b.exitIP&&!ips.has(b.exitIP))-Number(!!a.exitIP&&!ips.has(a.exitIP))||b.samples-a.samples||a.id.localeCompare(b.id);
- const cmp=(a,b)=>a.tier-b.tier||Number(!!b.preferExport)-Number(!!a.preferExport)||original(a,b);
+ const cmp=(a,b)=>a.tier-b.tier||Number(!!b.preferExport)-Number(!!a.preferExport)||compareAction(a,b,'preferSelect')||compareAction(a,b,'preferExport')||original(a,b);
  const fronts=new Set(s.pinFronts),backs=new Set(s.pinBacks),used=new Set();
  const fits=n=>(!independent||(counts.get(n.backKey)??0)<groupLimit(s,n.backKey))&&chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
  const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);counts.set(n.backKey,(counts.get(n.backKey)??0)+1);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};

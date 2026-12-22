@@ -1,5 +1,6 @@
 import {downloads} from './quality-data.mjs';
 import {stats} from './quality-model.mjs';
+import {compareAction} from './rule-batch.mjs';
 import {compilePlan} from './rule-model.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
@@ -59,7 +60,7 @@ export function ordinarySettings(target,input={}){
 }
 
 export const ordinaryCompare=by=>(a,b)=>
- Number(!!b.preferExport)-Number(!!a.preferExport)||
+ Number(!!b.preferExport)-Number(!!a.preferExport)||compareAction(a,b,'preferSelect')||compareAction(a,b,'preferExport')||
  (by==='cv'?(a.download?.cv??Infinity)-(b.download?.cv??Infinity):
    ['avg','effectiveAvg','successAvg','successRate'].includes(by)?(b.download?.[by]??-1)-(a.download?.[by]??-1):0)||
  (by==='speed'?(b.mbps??-1)-(a.mbps??-1):0)||
@@ -77,8 +78,8 @@ export function selectOrdinary(data,evidence,s,now){
   const id=n.key,stat=scores.get(id),r=stat?.configVersion===n.configVersion?stat:null;
   const active=!!r?.active,area=r?.effectiveRegion??r?.region??n.region??region(n.name);
   const code=validRegion(area)?area:'OTHER';
-  const decision=r?.ruleFlags?r:rules?.evaluate('ordinary',{name:n.name,region:code,sourceName:src.name});
-  const denied=decision?.ruleFlags?.blockExport;
+  const decision=r?.ruleFlags?r:rules?.evaluate('ordinary',{key:id,name:n.name,region:code,sourceName:src.name});
+  const denied=decision?.ruleFlags?.blockExport||!manual&&!wanted.has(id)&&decision?.ruleFlags?.blockSelect;
   const available=!denied&&!!src.enabled&&n.present!==false&&!n.migrationOnly&&!n.config?.['dialer-proxy']&&
    !r?.exclusionActive&&!excludedAt(evidence.exclusions??[],{key:id,sourceId:src.id},now);
   const rated=active&&pathEvidence(r,n.configVersion,true,s.policy).policySource==='chain'&&r.failureRate!==1;
@@ -88,7 +89,7 @@ export function selectOrdinary(data,evidence,s,now){
    eligible,qualified:available&&rated,awaitingRotation:waiting,pinned:!manual&&wanted.has(id),fixed:manual&&wanted.has(id),
    p95:r?.p95??null,failureRate:r?.failureRate??null,riskScore:r?.riskScore??null,
    download:r?.download,mbps:r?.mbps??null,speedAt:r?.speedAt??null,policySource:'ordinary',policyScore:rated?r.riskScore:null};
-  if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,preferExport:!!decision.ruleFlags?.preferExport,ruleExcluded:!!denied});
+  if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,ruleOrder:decision.ruleOrder,preferExport:!!(decision.ruleFlags?.preferExport||!manual&&decision.ruleFlags?.preferSelect),ruleExcluded:!!denied});
   if(denied&&wanted.has(id))errors.push('指定节点命中导出排除规则：'+n.name);
   if(active||wanted.has(id)||excluded.has(id)||available)members.push(row);
   missing.delete(id);

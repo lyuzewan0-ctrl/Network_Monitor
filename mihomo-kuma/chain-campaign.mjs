@@ -1,4 +1,5 @@
 import {reviewMatrix} from './quality-chain.mjs';
+import {basicNotice} from './rule-model.mjs';
 import {currentRules,readBook} from './rule-store.mjs';
 import {decorate,filterEntries} from './rule-quality.mjs';
 import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
@@ -320,7 +321,15 @@ export class ChainCampaign{
       const exits=this.latestExits({targets:batch.targets,state:s});
       for(const n of rows){
         const exit=exits.find(e=>e.key===n.key&&e.version===n.configVersion);
-        if(exit)n.region=chainRegionReport(n,exit,end,s.settings.exitEveryMs).region;
+        n.frontName=s.fronts.find(f=>f.key===n.frontKey)?.name;
+        n.backName=s.backs.find(f=>f.key===n.backKey)?.name;
+        n.protocol=s.backs.find(f=>f.key===n.backKey)?.protocol;
+        n.pinned=!!s.focus?.plan?.find(g=>g.key===n.backKey)?.locked?.includes(n.frontKey);
+        if(exit){
+          const info=chainRegionReport(n,exit,end,s.settings.exitEveryMs);
+          n.region=info.region;n.city=info.city;
+          if(exit.verified&&!exit.manualExcluded&&end>=exit.at&&end-exit.at<s.settings.exitEveryMs)n.exitIP=exit.ip;
+        }
       }
       decorate(this.store,'chain',rows,end,policy);
       for(const path of paths)path.raw=rows.find(r=>r.key===path.target.key);
@@ -560,7 +569,7 @@ export class ChainCampaign{
     const round=this.store.meta('chainRound'),current=batch.id===s.batchId?batch:this.batch();
     const plan=chainPlan(s.settings,current,round,producer?.session,now);
     const policy=currentRules(this.store);
-    return {ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
+    return {ruleNotice:basicNotice(policy,'chain'),ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
       focus:s.focus?{plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,

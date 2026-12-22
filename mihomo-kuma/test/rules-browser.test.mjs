@@ -37,6 +37,40 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.click('#simulate');await page.waitForSelector('#decisions tbody tr');
   assert.equal(await page.locator('#decisions tbody tr').count(),5);
   await shot('rules');
+  await page.click('#copy');
+  for(let i=1;i<=10;i++){
+    await page.selectOption('#templates',{index:i});
+    const row=page.locator('#rules details').last();
+    assert.equal(await row.locator('[aria-label=规则状态]').inputValue(),'preview');
+    await row.locator('summary').click();
+  }
+  assert.equal(await page.locator('#rules details').count(),10);
+  await page.fill('#find','综合评分优选');
+  assert.equal(await page.locator('#rules details').count(),1);
+  await page.fill('#find','');
+  await page.click('#raw>summary');
+  await page.waitForFunction(()=>document.querySelector('#json').value);
+  const draft=JSON.parse(await page.inputValue('#json'));
+  assert.equal(draft.version,2);
+  assert.equal(draft.book.plans[1].rules[7].run.every,72);
+  assert.equal(draft.book.plans[1].rules[7].run.hours,168);
+  draft.book.active=draft.book.plans[1].id;
+  await page.fill('#json',JSON.stringify(draft));await page.click('#fromJson');
+  await page.waitForSelector('#raw:not([open])');
+  await page.selectOption('#compare','default');
+  await page.click('#simulate');
+  await page.waitForSelector('#decisions tbody tr');
+  assert.match(await page.innerText('#normal'),/对比/);
+  assert.equal(f.store.meta('ruleBook').revision,0);
+  await page.locator('#rules input[type=checkbox]').first().check();
+  await page.click('#subset');await page.waitForSelector('#decisions tbody tr');
+  await page.evaluate(()=>scrollTo(0,0));await shot('templates');
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#rules summary').first().click();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
+  await shot('templates-mobile');
+  await page.setViewportSize({width:1340,height:960});
+  await page.click('#cancel');await page.waitForFunction(()=>document.querySelector('#rules .empty'));
   await page.click('#copy');await page.fill('#name','稳线方案');await page.click('#advanced>summary');
   await page.click('#addParam');await page.getByLabel('参数名',{exact:true}).fill('p_threshold');
   await page.getByLabel('风险公式',{exact:false}).fill('riskScore + p_threshold');
@@ -55,6 +89,7 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   await page.click('#advanced>summary');
+  await page.locator('#rules summary').last().click();
   await page.getByText('加条件组',{exact:true}).last().click();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   await shot('narrow');await page.click('#cancel');await page.waitForFunction(()=>!document.querySelector('#message').textContent.includes('未保存'));
@@ -62,7 +97,7 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.fill('#search','低速观察');assert.equal(await page.locator('#grid tbody tr').count(),1);
   await page.click('#settings');await page.getByText('高级规则 · 下载质量轮换',{exact:true}).click();
   await page.getByText('打开规则方案、模拟与回放',{exact:true}).click();
-  await page.waitForSelector('#history button');await page.locator('#history button').first().click();
+  await page.click('#versions>summary');await page.waitForSelector('#history button');await page.locator('#history button').first().click();
   await page.waitForFunction(()=>document.querySelector('#active').textContent.includes('v2'));
   assert.equal(await page.inputValue('#name'),'系统默认');assert.deepEqual(errors,[]);
 });

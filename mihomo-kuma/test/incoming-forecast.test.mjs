@@ -1,3 +1,4 @@
+import {defaultBook} from '../rule-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {StabilityStore} from '../stability-store.mjs';
@@ -6,9 +7,10 @@ import {Geolocation,geoState} from '../geolocation.mjs';
 import {earlyState} from '../early-rotation.mjs';
 import {exchangeRows} from '../stability-web/presentation.mjs';
 const now=1800000000000;
-async function fixture(t){
+async function fixture(t,percent){
  t.mock.method(Date,'now',()=>now);
  const store=new StabilityStore(':memory:');store.start(now);t.after(()=>store.close());
+ if(percent){const book=defaultBook();book.plans[0].normalPercent=percent;store.meta('ruleBook',book);}
  const r=new Rotation(store);r.configure({regionRules:{}},now);
  const nodes=Array.from({length:55},(_,i)=>({key:'n'+i,name:'候选'+i,id:'i'+i,configVersion:'v',sourceId:'s',region:'US'}));
  const kuma={ensure:async()=>({id:1}),pauseExcept:async()=>{}};
@@ -20,10 +22,10 @@ async function fixture(t){
 }
 
 test('full pool before due and during recovery still forecasts FIFO; preview neither queues checks nor commits entries',async t=>{
- const f=await fixture(t),before=JSON.stringify(f.r.state()),geoBefore=JSON.stringify(geoState(f.store));
+ const f=await fixture(t,5),before=JSON.stringify(f.r.state()),geoBefore=JSON.stringify(geoState(f.store));
  const report=f.r.report(now);
  assert.equal(report.preview.count,0);assert.equal(report.preview.outgoing.length,0);assert.equal(report.preview.incomingTentative,true);
- assert.deepEqual(report.preview.incoming.map(n=>n.key),['n45','n46','n47','n48','n49']);
+ assert.deepEqual(report.preview.incoming.map(n=>n.key),['n45','n46']);
  assert.equal(report.preview.incoming[0].admissionVerified,false);assert.equal(report.preview.incoming[1].admissionVerified,true);
  assert.equal(JSON.stringify(f.r.state()),before);assert.equal(JSON.stringify(geoState(f.store)),geoBefore);
  assert.equal(report.geolocation.queued,0);
@@ -36,7 +38,7 @@ test('paused or unavailable collection keeps a forecast with its real waiting re
  const f=await fixture(t);f.store.meta('producer',{state:'stopped'});
  assert.equal(f.r.report(now).preview.incoming[0].waitingReason,'等待采集恢复');
  const s=f.r.state();s.enabled=false;f.r.save(s);
- const report=f.r.report(now);assert.equal(report.preview.incoming.length,5);assert.equal(report.preview.incoming[0].waitingReason,'轮换已暂停');
+ const report=f.r.report(now);assert.equal(report.preview.incoming.length,1);assert.equal(report.preview.incoming[0].waitingReason,'轮换已暂停');
  assert.equal(exchangeRows(report,'incoming')[0].预计时间,'轮换已暂停');
 });
 
@@ -53,7 +55,7 @@ test('an actual planned incoming group takes precedence over a tentative forecas
 });
 
 test('automatic checks never query forecast candidates, even after a restart',async t=>{
- const f=await fixture(t),g=geoState(f.store);
+ const f=await fixture(t,5),g=geoState(f.store);
  for(const n of f.nodes.slice(0,45))g.results[n.key]={valid:{...g.results.n46.valid,nodeKey:n.key}};
  f.store.meta('geolocation',g);
  for(const enabled of [true,false]){

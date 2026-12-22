@@ -1,3 +1,4 @@
+import {defaultBook} from '../rule-model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {StabilityStore} from '../stability-store.mjs';
@@ -6,6 +7,8 @@ import {EARLY,earlyState,earlyAllowance,candidateQueue} from '../early-rotation.
 
 // Ordinary/early shared-budget scenarios need genuinely mature, covered peers.
 function qualifyOrdinary(f,keys){
+  const book=defaultBook();book.plans[0].normalPercent=11; // 45 × 11% rounds to five shared seats.
+  f.store.meta('ruleBook',book);
   const s=f.r.state(),now=f.time();
   f.store.transaction(()=>{
     for(const key of keys){

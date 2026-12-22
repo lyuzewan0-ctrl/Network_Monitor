@@ -1,3 +1,4 @@
+import {NORMAL_PERCENT,rotationCount} from './pool-capacity.mjs';
 import {VALID_TYPES} from './stability-store.mjs';
 
 // A vote is a failed path with successful controls through the same peer.
@@ -88,10 +89,14 @@ export function correctPartners(rows,axis,paths,evidence,rescore){
 }
 
 export function rotationPlan({fronts,backs}){
+  // A matrix exchanges entire axes. At 3% both supported dimensions
+  // (at most 24 fronts and 5 backs) round to one indivisible member.
+  const frontCount=rotationCount(fronts.length),backCount=rotationCount(backs.length);
   const front=fronts.at(-1),back=backs.at(-1);
   const onlyFront=front?.sustained&&!backs.some(n=>n.sustained);
   const onlyBack=back?.sustained&&!fronts.some(n=>n.sustained);
   return {
+    normalPercent:NORMAL_PERCENT,frontCount:onlyBack?0:frontCount,backCount:onlyFront?0:backCount,
     outFront:onlyBack?null:front?.key??null,
     outBack:onlyFront?null:back?.key??null,
     reason:onlyBack?`后置 ${back.name} 有 ${back.commonRounds} 轮共性异常，仅轮换后置，保留全部前置`

@@ -1,4 +1,5 @@
 import {existsSync} from 'node:fs';
+import {forecastFocus} from './chain-focus.mjs';
 import {ChainStore} from './chain-store.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 import {Rotation} from './rotation.mjs';
@@ -47,7 +48,7 @@ function forecast(store,book,scope,now){
     if(run.ids.length)review.quality=ordinaryReview(r,s,now,rules).review;
     const normal=r.candidatePlan(s,now,{kind:'normal',scored});
     const early=r.candidatePlan(s,now,{kind:'early',scored});
-    review.normal={out:normal.outgoing.map(n=>n.name),into:normal.incoming.map(k=>s.profiles[s.currentProfile].nodes[k].name),
+    review.normal={percent:normal.normalPercent,quota:normal.quota,out:normal.outgoing.map(n=>n.name),into:normal.incoming.map(k=>s.profiles[s.currentProfile].nodes[k].name),
       early:early.outgoing.map(n=>n.name),next:s.nextDue,enabled:s.enabled&&rules.plan.normal};
     return annotate(review,s.quality);
   }
@@ -56,6 +57,7 @@ function forecast(store,book,scope,now){
   const b=campaign.batch();
   const report=campaign.evaluation(b,now);
   const review=chainReview(campaign,s,b,now,rules,report,run);
+  if(b.focus&&s.focus&&!scope.builtin)review.normal=forecastFocus(campaign,s,b,now,rules,report);
   if(run.ids.length)review.quality=chainReview(campaign,s,b,now,rules,report);
   review.note=b.focus?'逐条前置复核，成功后才替换同后置下的组合':'均衡矩阵须保持完整，只分析路径，不自动拆组';
   return annotate(review,s.quality);

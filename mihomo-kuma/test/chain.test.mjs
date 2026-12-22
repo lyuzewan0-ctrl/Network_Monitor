@@ -152,6 +152,8 @@ test('equal partner scores use one full batch/window and preserve failure streak
 test('steady rotation evaluates old matrix, rechecks inside pool, atomically replaces both worst members and applies cooldown',t=>{
  const f=fixture(t);promote(f);const old=f.campaign.batch();
  fill(f,{fail:(target,n)=>(target.frontKey===old.fronts.at(-1)||target.backKey===old.backs.at(-1))&&n>=50});
+ const {normalPercent,frontCount,backCount}=f.campaign.evaluation().rotation;
+ assert.deepEqual([normalPercent,frontCount,backCount],[3,1,1]);
  f.campaign.advance();const pending=f.campaign.state().pending;assert.equal(pending.kind,'rotate');assert.equal(pending.outFront,old.fronts.at(-1));assert.equal(pending.outBack,old.backs.at(-1));
  assert.equal(f.campaign.batch().id,old.id);assert.equal(f.campaign.recheckTargets().length,1);const tested=[...f.campaign.state().testedBacks];assert.ok(pending.backs.some(k=>!tested.includes(k)));
  passChecks(f);const next=f.campaign.batch();assert.equal(next.targets.length,45);assert.equal(next.fronts.filter(k=>!old.fronts.includes(k)).length,1);assert.equal(next.backs.filter(k=>!old.backs.includes(k)).length,1);

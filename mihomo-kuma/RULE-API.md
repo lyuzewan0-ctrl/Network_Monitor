@@ -12,7 +12,7 @@ GET 返回 `{schema,book,history,basic}`。使用当前 `schema` 的字段、动
 | simulate | book、pool，可选 indices、compare、at | 评价当前草稿。indices 为当前方案内从 0 起的下标数组，附带标签、保护和禁止规则。compare 为另一方案 ID，at 为历史评价毫秒时间戳 |
 | save | revision、book | 原子保存全部方案。book.active 指向拟使用的方案。生效方案含自动动作时传 confirmAuto 为 true |
 | rollback | revision、to、按需 confirmAuto | 从保留版本恢复，生成新版本 |
-| reset | revision | 重建默认方案，保留运行状态 |
+| reset | revision、confirmAuto 为 true | 重建默认方案，两池下载质量轮换自动执行，保留运行状态 |
 | execute | revision、id、pool、confirmAuto 为 true | 仅限当前生效的手动触发自动规则。返回 202 表示排队。下次符合安全条件的自然采集边界处理，一小时后失效。每池保留最近请求，60 秒内重复请求拒绝。重新保存方案会清除请求 |
 
 保存使用 GET 获得的顶层 `book.revision` 作为请求中的 revision。409 表示版本冲突或手动请求过密，先读回核对。400 包括校验、公式、历史过期和缺少自动执行确认。403 表示来源或请求头不符，413 表示请求太大，503 表示当前无法提供数据。规则保存不触发订阅发布。方案版本保留 20 份，两池各留最近 12 次评价。
@@ -21,10 +21,12 @@ GET 返回 `{schema,book,history,basic}`。使用当前 `schema` 的字段、动
 
 GET `?forecast=ordinary` 或 `?forecast=chain` 只读估算已保存方案。返回 mode、next、due、capacity、count、settings、rows 及暂缓原因。rows 为建议轮出的成员和预计替补。当前没有名单时返回 null。模拟有独立任务时，内置质量建议另列在 quality 中。
 
+每个方案的 normalPercent 和 chainNormalPercent 分别设置普通池和链式分组常规轮出比例。范围 0.1–100，步长 0.1，默认均为 3。旧方案缺少这两个字段时读取默认值。batch 只限制普通池独立自定义轮换。模拟结果的 normal 包含 percent、quota、out 和 into，链式分组还返回 used、remaining 和 next。均衡矩阵保持整轴交换。
+
 每个方案的 ordinary 与 chain 独立保存相同结构。percent 的 5 表示 5%，按容量四舍五入且至少 1 条，与自定义动作的百分比取法不同。公式变量见 schema.qualityNames，结果越高越好。
 
 ~~~json
-{"mode":"preview","interval":4,"window":7,"percent":5,"samples":5,"formula":"(0.6 * mean + 0.4 * p20) / (1 + downsideCV)"}
+{"mode":"auto","interval":4,"window":7,"percent":5,"samples":5,"formula":"(0.6 * mean + 0.4 * p20) / (1 + downsideCV)"}
 ~~~
 
 旧方案可能带有 ruleMetrics，保留原有自定义规则的版本范围与低速占比计算口径，不影响内置末位排序。质量分、P20 和下行波动率的 API 字段为 downloadScore、p20、downsideCV。历史旧版 score 为原质量优先级，依据 basis.ranking 区分新记录。

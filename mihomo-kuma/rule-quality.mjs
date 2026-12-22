@@ -7,11 +7,12 @@ import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {activeRules,excludedAt} from './manual-exclusions.mjs';
 import {blocksEvaluation} from './exclusion-decisions.mjs';
+import {rotationCount} from './pool-capacity.mjs';
 import {DAY} from './rule-model.mjs';
 import {currentRules} from './rule-store.mjs';
 
 const fraction=(rows,predicate)=>rows.filter(predicate).length/rows.length;
-export const qualityCount=(capacity,percent)=>Math.max(1,Math.round(capacity*percent/100));
+export {rotationCount as qualityCount};
 
 export function metrics(samples,c,now,config,score){
   const s=summarize(samples,config,score);
@@ -98,7 +99,7 @@ export function normalizeQuality(state){
   state.ranking=true;
 }
 export function due(state,c,now){
-  return c.mode!=='off'&&(!state?.at||now>=state.at+c.interval*DAY||state.mode!==c.mode)&&now>=(state?.retryAt??0);
+  return c.mode!=='off'&&(!state?.at||now>=state.at+c.interval*DAY)&&now>=(state?.retryAt??0);
 }
 export function recordExchange(state,outgoing,now,c,id){
   // Retain exchange IDs for exclusion withdrawals, never as a budget.
@@ -146,7 +147,7 @@ export function qualityPlan(store,pool,rows,rules,now,state={},hold=null,run,cap
     return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,mode:preview?'preview':'auto',settings:c,
       jobs:ids,hours,remaining:null,checks,selected:chosen.map(n=>n.key),error};
   }
-  const count=qualityCount(capacity,c.percent);
+  const count=rotationCount(capacity,c.percent);
   for(const n of checks){
     n.reason=n.guard??n.lack??(n.ruleFlags.holdQuality?'规则保护':
       blocked?'评价窗口含排除时段':n.score==null?'质量公式计算异常':hold);
@@ -162,7 +163,7 @@ export function qualityPlan(store,pool,rows,rules,now,state={},hold=null,run,cap
     selected.push(n.key);
   }
   const next=c.mode==='off'?null:Math.max(state.retryAt??0,
-    state.at&&state.mode===c.mode?state.at+c.interval*DAY:now);
+    state.at?state.at+c.interval*DAY:now);
   return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,mode:c.mode,settings:c,capacity,count,checks,
     due:due(state,c,now),next,selected,error,hold:blocked?'评价窗口含排除时段':hold};
 }

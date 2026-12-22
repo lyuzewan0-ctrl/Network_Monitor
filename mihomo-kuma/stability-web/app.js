@@ -90,7 +90,7 @@ setInterval(()=>{if(!paused&&$('realtime').checked)refresh();},3000);
 let rotationReport=null,rotationDirty=false,rotationSaving=false,logCursor=null,olderLogs=[];
 const reasons={history_span:'观测跨度未满周期的 90%',window_coverage:'完整周期有效采集覆盖不足 90%',pinned:'固定监控',observation:'观察期内',samples:'有效样本不足 30',recovery:'恢复后新样本不足 30',collection:'本轮采集异常 / 缺测',collector:'等待正常采集轮次',queue_empty:'候选队列为空',insufficient:'等待观察期与有效样本'};
 reasons.persistent_failure='持续有效失败，达到提前轮出门槛';
-Object.assign(reasons,{region_full_at_start:'轮前已达地区上限，本轮禁止换入',region_limit:'地区数量上限',region_protected:'地区合格节点不足（固定 / 观察期 / 样本 / 采集保护）',shared_budget:'共用 5 个名额，按最久未获机会者优先',candidate_constraints:'符合地区约束的候选不足，等量少换或延期',region_exploration:'地区定期探索',global_eviction:'全局加权排名淘汰',fifo:'FIFO 补入',persistent_exclusion:'持久化排除',inventory_change:'库存变更'});
+Object.assign(reasons,{region_full_at_start:'轮前已达地区上限，本轮禁止换入',region_limit:'地区数量上限',region_protected:'地区合格节点不足（固定 / 观察期 / 样本 / 采集保护）',shared_budget:'共用按容量计算的名额，按最久未获机会者优先',candidate_constraints:'符合地区约束的候选不足，等量少换或延期',region_exploration:'地区定期探索',global_eviction:'全局加权排名淘汰',fifo:'FIFO 补入',persistent_exclusion:'持久化排除',inventory_change:'库存变更'});
 const geoErrors={token_missing:'后端 Token 未配置',route_unverified:'无法保证目标节点路由，未核实',node_unavailable:'目标节点当前不可用，未核实',invalid_response:'查询响应无效',query_failed:'查询失败（保留历史）',interrupted:'上次查询中断',disabled:'核验已关闭'};
 function lookupCell(n,historical=false){
   const l=n.lookup??{},box=el('div'),label=l.region?l.region+(l.verified?'':' · 历史 / 未核实'):'未核实';

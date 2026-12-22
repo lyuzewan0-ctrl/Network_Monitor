@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ordinaryFixture,addSpeeds} from './rules-fixture.mjs';
 import {finishQuality,ordinaryReview} from '../quality-ordinary.mjs';
+import {focusQuota,forecastFocus} from '../chain-focus.mjs';
 import {ChainStore} from '../chain-store.mjs';
 import {ChainCampaign} from '../chain-campaign.mjs';
 import {ChainPool} from '../chain-pool.mjs';
@@ -162,6 +163,41 @@ async function chainFixture(t){
   book.plans[0].chain.mode='auto';book.revision=1;store.meta('ruleBook',book);
   f.batch=batch;return f;
 }
+test('chain regular quota ranks all due paths, charges verified replacements only and survives restart',async t=>{
+  const f=await chainFixture(t),p=f.book.plans[0],s=f.c.state();
+  p.normal=true;p.chain.mode='off';f.store.meta('ruleBook',f.book);
+  const rules=currentRules(f.store);
+  s.settings.preferences.budget=90;
+  assert.equal(focusQuota(s,p,NOW).quota,3);
+  s.settings.preferences.budget=15;
+  const report=f.c.evaluation(f.batch,NOW),worst=report.targets.at(-1);
+  const expected=forecastFocus(f.c,s,f.batch,NOW,rules,report);
+  assert.deepEqual(expected.out,[worst.name]);
+  f.reject=true;await f.run();assert.equal(f.c.batch().id,f.batch.id);
+  assert.equal(focusQuota(f.c.state(),p,f.now).used,0);
+  f.reject=false;await f.run();
+  const current=f.c.batch();
+  assert.ok(!current.targets.some(t=>t.key===worst.key));
+  assert.equal(current.targets.length,15);
+  assert.equal(current.targets.filter(t=>t.backKey===worst.backKey).length,3);
+  const restarted=new ChainCampaign(f.store,{clock:()=>f.now});
+  const quota=restarted.report().focus.normal;
+  assert.equal(quota.used,1);assert.equal(quota.remaining,0);
+  assert.equal(focusQuota(restarted.state(),p,quota.next).remaining,1);
+  for(let i=0;i<4;i++)await f.run();
+  assert.equal(f.c.batch().id,current.id);
+});
+test('chain regular quota spans several verification rounds independently of quality and custom limits',async t=>{
+  const f=await chainFixture(t),p=f.book.plans[0];
+  p.normal=true;p.chain.mode='off';p.chainNormalPercent=20;p.batch=1;
+  f.store.meta('ruleBook',f.book);
+  for(let i=0;i<6;i++)await f.run();
+  const r=f.c.report();
+  assert.equal(r.focus.normal.quota,3);
+  assert.equal(r.focus.normal.used,3);
+  assert.equal(r.logs.filter(e=>e.normal&&e.kind==='rotation').length,3);
+  assert.equal(r.batch.targets.filter(n=>!f.batch.targets.some(t=>t.key===n.key)).length,3);
+});
 test('chain quota uses configured capacity even when not all slots are assigned',async t=>{
   const f=await chainFixture(t),s=f.c.state();
   s.settings.preferences.budget=50;

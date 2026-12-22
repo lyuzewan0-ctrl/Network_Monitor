@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {defaultBook,engine,validateBook} from './rule-model.mjs';
 
 // Only the Web process saves policies. Chain readers use the same ordinary
-// store as the manual exclusion policy. A missing row means legacy behavior.
+// store as the manual exclusion policy. A missing row uses the system defaults.
 export function readBook(store){
   if(store.readRuleBook)return store.readRuleBook();
   let db;

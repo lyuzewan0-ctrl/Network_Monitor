@@ -290,7 +290,7 @@ export function chainWindowText(report){
 export function matrixProgressText(report){
  const b=report.batch,p=report.matrixPlan;
  if(!b)return '';
- if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?'独立探索 · ':'权重分配 · ')+b.targets.length+' / '+(report.settings.preferences?.budget??'—')+' 条组合 · 各后置独立轮换';
+ if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?'独立探索 · ':'权重分配 · ')+b.targets.length+' / '+(report.settings.preferences?.budget??'—')+' 条组合 · 全池按组合风险轮换';
  const current=`当前 ${b.fronts.length}×${b.backs.length}（${b.targets.length} 个组合），目标 ${p?.fronts??9}×5`;
  if(p?.expanding)return `${current}；还缺 ${Math.max(0,(p?.fronts??9)-b.fronts.length)} 个前置、${Math.max(0,5-b.backs.length)} 个后置；已有组合继续采样，前置逐个复核入场`;
  if(report.capacityPlan?.excess)return `${current}；待缩减 ${report.capacityPlan.excess} 个前置，完整观察及覆盖达标后在自然轮次边界生效`;
@@ -338,5 +338,5 @@ export function initializeAppearance() {
   else bind();
 }
 
-Object.assign(fieldNames,{quality:'下载质量轮换',downloadScore:'下载质量分',score:'评分',p20:'P20 Mbps',downsideCV:'下行波动率',
+Object.assign(fieldNames,{normal:'常规轮换',normalPercent:'常规轮出比例（%）',quota:'本轮名额',used:'已用名额',remaining:'剩余名额',percent:'轮出比例（%）',quality:'下载质量轮换',downloadScore:'下载质量分',score:'评分',p20:'P20 Mbps',downsideCV:'下行波动率',
   cv:'波动 CV',mean:'均速 Mbps',tests:'有效测速',bottomRank:'末位排名',formula:'评分公式',capacity:'池容量',validFailures:'有效测速失败'});

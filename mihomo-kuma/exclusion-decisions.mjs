@@ -136,6 +136,11 @@ export function undoChain(campaign,now=campaign.clock()){
       campaign.open(s,snapshot.phase,fs,bs,now,'手动排除撤回偏好轮换',snapshot.focus?rows:null);
       if(s.focus){
         s.focus.cooldown={};s.focus.next={};
+        const normal=decisions.find(d=>d.data.normal)?.data.normal;
+        if(normal){
+          if(normal.next)s.focus.normal={until:normal.next,used:normal.used};
+          else delete s.focus.normal;
+        }
         const swap=decisions.find(d=>d.data.priorPlan&&d.data.revision===s.settings.preferenceRevision);
         if(swap){s.focus.plan=swap.data.priorPlan;delete s.exploration;}
       }

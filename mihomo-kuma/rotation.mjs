@@ -4,7 +4,7 @@ import {currentRules} from './rule-store.mjs';
 import {normalizeQuality,sameDownloadRevision,decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {checkingExit} from './geo-campaign.mjs';
-import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './pool-capacity.mjs';
+import {ordinaryCapacity,validateCapacity,rotationCount,MAX_CAPACITY} from './pool-capacity.mjs';
 import {concurrencyPlan,thresholds} from './ordinary-concurrency.mjs';
 import {undoOrdinary,blocksEvaluation} from './exclusion-decisions.mjs';
 import {activeRules,readPolicy,excludedAt,excludedDuration,evaluationRecords} from './manual-exclusions.mjs';
@@ -18,7 +18,7 @@ import { geoState, regionDetails } from './geolocation.mjs';
 import {EARLY,earlyThresholds,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
 
 export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
-export const BATCH = ORDINARY_BATCH;
+const normalCount=(s,plan)=>rotationCount(ordinaryCapacity(s),plan.normalPercent);
 export const MAX_PINNED = 5;
 const labelRegion=n=>n.region??'OTHER';
 const RETRY_MS = 60000;
@@ -169,7 +169,7 @@ export class Rotation {
       s.lastStartedAt=now;this.save(s);
       // Account for pending exchanges before allowing regular or early churn.
       const pending=s.pending?this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id):null;
-      s.roundAdmissions=['rotation','early_rotation','quality_rotation'].includes(pending?.kind)?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
+      s.roundAdmissions=['rotation','early_rotation','quality_rotation'].includes(pending?.kind)?JSON.parse(pending.data).incoming.length:0;
       s.roundExitedKeys=[];this.save(s);
       return {adaptiveConcurrency:s.adaptiveConcurrency,concurrencyGeneration:s.concurrencyGeneration};
     });
@@ -468,9 +468,10 @@ export class Rotation {
     const enriched=scored??this.scores(s,now,check).map(n=>({...n,...regionDetails(n,g,now)}));
     const queue=p?this.queue(s,p,now):[],nodes=p?.nodes??{};
     const custom=currentRules(this.store).plan;
-    const remaining=Math.max(0,custom.batch-(s.roundAdmissions??0));
+    const quota=normalCount(s,custom);
+    const remaining=Math.max(0,quota-(s.roundAdmissions??0));
     const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length;
-    if(vacant<0)return {kind:'capacity',count:0,incoming:[],outgoing:[],awards:{},deferred:[],blocked:[],skipped:[],enriched,worst:[]};
+    if(vacant<0)return {kind:'capacity',quota,normalPercent:custom.normalPercent,count:0,incoming:[],outgoing:[],awards:{},deferred:[],blocked:[],skipped:[],enriched,worst:[]};
     if(kind==='auto'&&p&&vacant>0){
       const plan=takeCandidates(this.queue(s,p,now,true),nodes,regionCounts(Object.keys(p.active).map(k=>nodes[k]),labelRegion),s.regionRules,new Set(),vacant,labelRegion);
       return {...plan,kind:'vacancy',count:plan.incoming.length,outgoing:[],awards:{},deferred:[],blocked:[],enriched,worst:[]};
@@ -486,7 +487,7 @@ export class Rotation {
       return worst.sort((a,b)=>seen.get(a.key)-seen.get(b.key)||evidence[b.key].count-evidence[a.key].count||
         b.failureRate-a.failureRate||b.riskScore-a.riskScore);
     };
-    const plan=(worst,type)=>({...planRegions({worst,active:enriched,queue,nodes,rules:s.regionRules,fairness:s.fairness,regionOf,correctExcess:type==='normal',batch:type==='early'?Math.min(1,remaining):remaining,startCounts}),kind:type,enriched,worst});
+    const plan=(worst,type)=>({...planRegions({worst,active:enriched,queue,nodes,rules:s.regionRules,fairness:s.fairness,regionOf,correctExcess:type==='normal',batch:type==='early'?Math.min(1,remaining):remaining,startCounts}),kind:type,enriched,worst,quota,normalPercent:custom.normalPercent});
     if(kind==='normal')return plan(normal(),'normal');
     if(kind==='early')return plan(early(),'early');
     if(s.nextDue&&s.nextDue-now<=ADMISSION.leadMs){const selected=plan(normal(),'normal');if(selected.count)return selected;}
@@ -500,7 +501,7 @@ export class Rotation {
     const regionOf=n=>regionDetails(n,geolocation,now).effectiveRegion;
     const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),regionOf);
     // Preview only. Candidates are never scheduled for automatic checks.
-    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),BATCH,regionOf),tentative:true};
+    return {...takeCandidates(this.queue(s,p,now),p.nodes,counts,s.regionRules,new Set(),selected.quota,regionOf),tentative:true};
   }
   preview(s,now,healthyKeys=null,kind='auto',{plan:preparedPlan,geolocation=geoState(this.store)}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
@@ -516,7 +517,7 @@ export class Rotation {
         eligible:worst.filter(n=>n.effectiveRegion===region).length,candidates:(p?.queue??[]).filter(k=>regionOf(p.nodes[k])===region).length,
         overLimit:Boolean(rule?.enabled&&members.length>rule.limit),blocked:plan.blocked.includes(region),lastOpportunity:s.fairness.last[region]??null};
     });
-    return {scores:enriched,kind:plan.kind,ready,count:available&&ready?plan.count:0,plannedCount:plan.count,outgoing:available?plan.outgoing.map(summary):[],
+    return {scores:enriched,quota:plan.quota,normalPercent:plan.normalPercent,kind:plan.kind,ready,count:available&&ready?plan.count:0,plannedCount:plan.count,outgoing:available?plan.outgoing.map(summary):[],
       incoming:available?plan.incoming.map(k=>({...p.nodes[k],...regionDetails(p.nodes[k],g,now),...admissionStatus(p.nodes[k],g,now),decision:'fifo'})):[],available,
       awards:available?plan.awards:{},deferred:plan.deferred,skipped:plan.skipped,regions,
       reason:!available?'collector':!p?.queue.length?'queue_empty':!plan.count&&!worst.length?'insufficient':!plan.count?'candidate_constraints':!ready?'candidate_constraints':null};
@@ -537,7 +538,7 @@ export class Rotation {
       const view=this.preview(s,now,healthyKeys,'normal');
       // Only nodes with valid observations in the just-completed round can go.
       const p=s.profiles[s.currentProfile];
-      const count=Math.min(view.count,BATCH-(s.roundAdmissions??0));
+      const count=view.count;
       if(!count){
         const reason=view.reason??'collection';
         if(s.deferReason!==reason)this.log('deferred',{reason,nextCheckAt:now+RETRY_MS,deferred:view.deferred,skipped:view.skipped,regions:view.regions},now);
@@ -553,7 +554,7 @@ export class Rotation {
       for(const key of outgoing){delete p.active[key];p.queue.push(key);if(p.waiting)p.waiting[key]=now;}
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
       for(const region of Object.keys(view.awards))s.fairness.last[region]=++s.fairness.sequence;
-      this.prepare(s,'rotation',outgoing,incoming,view.outgoing,now,{awards:view.awards,deferred:view.deferred,skipped:view.skipped,regions:view.regions});
+      this.prepare(s,'rotation',outgoing,incoming,view.outgoing,now,{normalPercent:view.normalPercent,quota:view.quota,awards:view.awards,deferred:view.deferred,skipped:view.skipped,regions:view.regions});
       s.roundAdmissions=(s.roundAdmissions??0)+incoming.length;
       s.nextDue=now+WINDOWS[s.period];s.retryAt=null;s.deferReason=null;s.revision++;
       this.save(s);apply=true;
@@ -567,7 +568,7 @@ export class Rotation {
     let apply=false;
     this.store.transaction(()=>{
       const s=this.state(),p=s.profiles[s.currentProfile];
-      if(!s.enabled||s.pending||!p||(s.roundAdmissions??0)>=BATCH||!earlyAllowance(s,now))return;
+      if(!s.enabled||s.pending||!p||!earlyAllowance(s,now))return;
       if(!Object.keys(p.active).some(k=>earlyEligible(s,k,now)))return;
       const g=geoState(this.store);
       const view=this.candidatePlan(s,now,{kind:'early',startCounts});
@@ -626,7 +627,7 @@ export class Rotation {
         maxCapacity:MAX_CAPACITY,adaptiveConcurrency:plan.adaptive,
         concurrency:{nextLimit:plan.limit,last:last?.concurrency??null,thresholds},
         pending:s.pending,lastAppliedAt:s.lastAppliedAt,lastRoundAt:s.lastRoundAt,recoveryAfter:s.recoveryAfter,
-        revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:BATCH,maxPinned:MAX_PINNED,profile:s.currentProfile,
+        revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:normalCount(s,policy.plan),normalPercent:policy.plan.normalPercent,maxPinned:MAX_PINNED,profile:s.currentProfile,
         regionRules:s.regionRules,excludedNames:s.excludedNames,fairness:s.fairness,regions:view.regions,
         geolocation:{enabled:g.enabled,useLookup:g.useLookup,manualQueued:g.jobs.length,
           queued:g.jobs.length},

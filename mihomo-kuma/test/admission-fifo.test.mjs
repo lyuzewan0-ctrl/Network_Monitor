@@ -52,7 +52,7 @@ test('over-quota verified exits wait for normal rotation, keeping fixed nodes pr
  assert.deepEqual(f.r.state().profiles.p.active,p.active);
  t.mock.method(f.r,'scores',()=>Object.keys(p.active).map((key,i)=>({...p.nodes[key],...p.active[key],eligible:!p.active[key].pinned,riskScore:100-i})));
  const plan=f.r.candidatePlan(s,now,{kind:'normal'});
- assert.equal(plan.count,5);
+ assert.equal(plan.count,1);
  assert(plan.outgoing.some(n=>n.key==='n9'));
  assert(!plan.outgoing.some(n=>n.key==='n8'));
  assert.equal(plan.final.HK,1);
@@ -74,7 +74,8 @@ test('wrong-source cached region cannot incorrectly skip an unverified FIFO head
 for(const kind of ['normal','early'])test(`${kind} exchange admits an unverified FIFO head without a preliminary query`,async t=>{
  t.mock.method(Date,'now',()=>now);
  const f=fixture(t),s=f.r.state(),p=s.profiles.p,g=geoState(f.store);
- for(let i=0;i<45;i++){const n=node('active'+i,'US');p.nodes[n.key]=n;p.active[n.key]={enteredAt:now-86400000,observeUntil:now,pinned:false};}
+ s.capacity=60;
+ for(let i=0;i<s.capacity;i++){const n=node('active'+i,'US');p.nodes[n.key]=n;p.active[n.key]={enteredAt:now-86400000,observeUntil:now,pinned:false};}
  s.lastRoundAt=now;s.nextDue=kind==='normal'?now:now+86400000;s.regionRules={};
  earlyState(s).evidence.active0={count:60,firstAt:now-3600000,lastAt:now,peerHealthyRounds:3};f.r.save(s);
  // Scoring is independently covered by the real-history rotation tests. Here
@@ -86,8 +87,10 @@ for(const kind of ['normal','early'])test(`${kind} exchange admits an unverified
  assert.equal(view.incoming[0].key,'n0');
  assert.equal(view.incoming[0].admissionVerified,false);
  assert.equal(view.reason,null);
- assert.equal(view.count,kind==='normal'?5:1);
- assert.equal(await finish(),true);assert.ok(f.r.state().profiles.p.active.n0);assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);
+ assert.equal(view.count,kind==='normal'?2:1);
+ assert.equal(f.r.report(now).batch,2);
+ assert.equal(await finish(),true);assert.ok(f.r.state().profiles.p.active.n0);assert.equal(Object.keys(f.r.state().profiles.p.active).length,60);
+ assert.equal(f.r.state().roundAdmissions,view.count);
 });
 test('a first fill skips excluded and capped nodes, retaining their exact FIFO positions',async t=>{
  const f=fixture(t);

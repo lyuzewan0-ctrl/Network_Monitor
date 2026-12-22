@@ -1,6 +1,6 @@
 import {pendingJobs,jobRun,tickJobs} from './rule-schedule.mjs';
 import {admissionReady} from './admission.mjs';
-import {ordinaryCapacity,ORDINARY_BATCH} from './pool-capacity.mjs';
+import {ordinaryCapacity} from './pool-capacity.mjs';
 import {regionDetails,geoState} from './geolocation.mjs';
 import {planRegions} from './regions.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
@@ -22,7 +22,7 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const worst=review.selected.map(key=>rows.find(n=>n.key===key));
   const queue=p?rotation.queue(s,p,now,false,rules).filter(k=>ready(p.nodes[k])):[];
   const plan=planRegions({worst,active:rows,queue,nodes:p?.nodes??{},rules:s.regionRules,
-    fairness:s.fairness,regionOf,rankedOnly:!review.jobs,batch:review.jobs?Math.min(ORDINARY_BATCH,rules.plan.batch):review.count});
+    fairness:s.fairness,regionOf,rankedOnly:!review.jobs,batch:review.jobs?rules.plan.batch:review.count});
   for(const n of review.checks)if(review.selected.includes(n.key)){
     const i=plan.outgoing.findIndex(r=>r.key===n.key);
     if(i<0)n.reason='受地区、轮次名额或替补限制';

@@ -41,6 +41,9 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   assert.equal(await page.locator('#pools input[type=number]').count(),8);
   assert.equal(await page.getByLabel('普通池轮换周期（天）').inputValue(),'4');
   assert.equal(await page.getByLabel('链式池每轮轮出（%）').inputValue(),'5');
+  assert.equal(await page.getByLabel('普通池常规轮出比例').inputValue(),'3');
+  assert.equal(await page.getByLabel('链式分组常规轮出比例').inputValue(),'3');
+  assert.match(await page.innerText('#normal'),/常规轮换预估 · 3% · 每周期 1 条/);
   await shot('rules');
   await page.click('#copy');
   for(let i=1;i<=10;i++){
@@ -107,5 +110,8 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.getByText('打开规则方案、模拟与回放',{exact:true}).click();
   await page.click('#versions>summary');await page.waitForSelector('#history button');await page.locator('#history button').first().click();
   await page.waitForFunction(()=>document.querySelector('#active').textContent.includes('v2'));
-  assert.equal(await page.inputValue('#name'),'系统默认');assert.deepEqual(errors,[]);
+  assert.equal(await page.inputValue('#name'),'系统默认');
+  await page.click('#reset');await page.waitForFunction(()=>document.querySelector('#active').textContent.includes('v3'));
+  assert.deepEqual(await page.locator('#pools select').evaluateAll(list=>list.map(n=>n.value)),['auto','auto']);
+  assert.deepEqual(errors,[]);
 });

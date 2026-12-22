@@ -1,3 +1,4 @@
+import {defaultBook} from '../rule-model.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
@@ -117,12 +118,12 @@ test('strict filters, website modes and region never alter eviction; old queue h
   for(const region of ['all','HK','OTHER'])snapshot(f.store,{now:f.at(),strict:true,region,mode:'failure'});
   assert.equal(await finish(f),true);
   const state=f.r.state();const log=f.r.report().logs.find(l=>l.kind==='rotation');
-  assert.deepEqual(log.data.outgoing.map(n=>n.key),['p-00','p-01','p-02','p-03','p-04']);
-  assert.deepEqual(log.data.incoming.map(n=>n.key),before.slice(0,5));
-  assert.deepEqual(state.profiles.p.queue,[...before.slice(5),'p-00','p-01','p-02','p-03','p-04']);
+  assert.deepEqual(log.data.outgoing.map(n=>n.key),['p-00']);
+  assert.deepEqual(log.data.incoming.map(n=>n.key),before.slice(0,1));
+  assert.deepEqual(state.profiles.p.queue,[...before.slice(1),'p-00']);
   assert.equal(activeKeys(f.r).length,45);assert.equal(await finish(f),false);
   assert.equal(f.store.db.prepare("SELECT active FROM nodes WHERE key='p-00'").get().active,0);
-  assert.equal(f.store.db.prepare("SELECT count(DISTINCT node_key) n FROM events WHERE kind='paused'").get().n,5);
+  assert.equal(f.store.db.prepare("SELECT count(DISTINCT node_key) n FROM events WHERE kind='paused'").get().n,1);
 });
 
 test('short history protects mature nodes from ordinary rotation as well as recommendations',async t=>{
@@ -169,7 +170,7 @@ test('legacy evaluation window follows period without changing schedule; mismatc
 });
 
 test('a slow roster apply gives entrants a full period and lets them compete at the very next cycle',async t=>{
-  const f=await setup(t);mature(f);const decision=f.at(),incoming=f.r.state().profiles.p.queue.slice(0,5);
+  const f=await setup(t);mature(f);const decision=f.at(),incoming=f.r.state().profiles.p.queue.slice(0,1);
   const apply=f.r.apply.bind(f.r);
   f.r.apply=()=>apply(()=>{f.set(f.at()+60000);});
   assert.equal(await finish(f),true);const applied=f.at(),due=applied+WINDOWS['24h'];
@@ -183,7 +184,7 @@ test('a slow roster apply gives entrants a full period and lets them compete at 
   assert.ok(incoming.every(k=>f.r.scores(f.r.state(),f.at()).find(n=>n.key===k).eligible));
   assert.equal(await finish(f),true);
   const log=f.r.report().logs.find(l=>l.kind==='rotation');assert.deepEqual(log.data.outgoing.map(n=>n.key),incoming);
-  assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);assert.equal(log.data.incoming.length,5);
+  assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);assert.equal(log.data.incoming.length,1);
 });
 
 test('interrupted apply anchors the next cycle at recovery completion, once only',async t=>{
@@ -290,7 +291,7 @@ test('inherited seeds can rotate at their true first deadline; actual entrants a
   const old=f.r.state();delete old.seedObservationVersion;f.r.save(old);f.r=new Rotation(f.store);
   f.set(f.r.state().nextDue);for(const key of activeKeys(f.r))data(f,key,1440,{failures:key==='p-00'?30:0});
   assert.ok(f.at()<epoch+WINDOWS['24h']);assert.equal(await finish(f),true);
-  const log=f.r.report().logs.find(l=>l.kind==='rotation');assert.equal(log.data.incoming.length,5);
+  const log=f.r.report().logs.find(l=>l.kind==='rotation');assert.equal(log.data.incoming.length,1);
   for(const n of log.data.incoming){const e=f.r.state().profiles.p.active[n.key];assert.equal(e.enteredAt,f.at());assert.equal(e.observeUntil,f.at()+WINDOWS['24h']);assert.equal(e.preserveHistory,undefined);}
   assert.equal(f.r.state().nextDue,f.at()+WINDOWS['24h']);
   // A stale migration marker cannot grant new admissions the old seed history.
@@ -299,7 +300,8 @@ test('inherited seeds can rotate at their true first deadline; actual entrants a
 });
 
 test('observation period, 30-sample threshold and latest collection errors reduce or defer replacement',async t=>{
-  const f=await setup(t);f.set(epoch+WINDOWS['24h']-1000);for(const key of f.initial)data(f,key);
+  const f=await setup(t),book=defaultBook();book.plans[0].normalPercent=7;f.store.meta('ruleBook',book);
+  f.set(epoch+WINDOWS['24h']-1000);for(const key of f.initial)data(f,key);
   assert.ok(f.r.report().active.every(n=>n.reason==='observation'));assert.equal(await finish(f),false);
   f.set(epoch+WINDOWS['24h']+1000);
   // Only two nodes have sufficient full-window history and a valid latest result.
@@ -313,7 +315,8 @@ test('observation period, 30-sample threshold and latest collection errors reduc
 });
 
 test('candidate shortage exchanges equal counts and prevents same-round reentry; empty queue defers',async t=>{
-  const f=await setup(t,47);mature(f);await finish(f);
+  const f=await setup(t,47),book=defaultBook();book.plans[0].normalPercent=7;f.store.meta('ruleBook',book);
+  mature(f);await finish(f);
   const log=f.r.report().logs.find(l=>l.kind==='rotation');assert.equal(log.data.outgoing.length,2);assert.equal(log.data.incoming.length,2);
   assert.ok(!log.data.outgoing.some(n=>log.data.incoming.some(x=>x.key===n.key)));
   assert.equal(activeKeys(f.r).length,45);

@@ -1,3 +1,4 @@
+import {NORMAL_PERCENT} from './pool-capacity.mjs';
 import {downloadFormula} from './quality-model.mjs';
 import {triggers,timing,options,relative,evaluator,events} from './rule-batch.mjs';
 import {formula} from './rule-formula.mjs';
@@ -34,13 +35,13 @@ export const system=[
  ['持续故障提前轮出','沿用连续失败与健康对照。仅允许加严，和常规轮换共用名额。'],
  ['链式探索','保留独立分组、组合锁定、探索深度、历史记忆和前置复核。'],
  ['配置导出','叠加在原有成员条件上。固定成员冲突时报错，保留预览和发布校验。'],
- ['下载质量','两池独立，默认只模拟。按下载质量分从低到高轮出，替补须通过复核。']
+ ['下载质量','两池独立，默认自动轮换。按下载质量分从低到高轮出，替补须通过复核。']
 ];
 const baseRisk='100 * (0.4 * failureRate + 0.6 * consecutiveIntensity)';
 export function defaultPlan(){
-  const config=()=>({mode:'preview',formula:downloadFormula,...Object.fromEntries(Object.entries(defaults).map(([k,d])=>[k,d[1]]))});
+  const config=()=>({mode:'auto',formula:downloadFormula,...Object.fromEntries(Object.entries(defaults).map(([k,d])=>[k,d[1]]))});
   return {id:'default',name:'系统默认',enabled:true,parameters:[],risk:baseRisk,normal:true,early:true,explore:true,
-    minFailures:30,batch:5,ordinary:config(),chain:config(),rules:[]};
+    normalPercent:NORMAL_PERCENT,chainNormalPercent:NORMAL_PERCENT,minFailures:30,batch:5,ordinary:config(),chain:config(),rules:[]};
 }
 export const defaultBook=()=>({revision:0,active:'default',plans:[defaultPlan()]});
 function valid(ok){if(!ok)throw Error('INVALID_RULES');}
@@ -110,7 +111,7 @@ function upgradePool(plan,pool){
     ...(pool==='chain'?['perBack']:[]),...(Object.hasOwn(c,'basis')?['basis']:[])]);
   valid(['off','preview','auto'].includes(c.mode));
   const next=defaultPlan()[pool];
-  if(c.mode==='off')next.mode='off';
+  next.mode=c.mode==='off'?'off':'preview';
   if(c.interval!==7)next.interval=c.interval;
   if(c.samples!==8)next.samples=c.samples;
   next.window=c.window;
@@ -120,6 +121,11 @@ function upgradePool(plan,pool){
   plan[pool]=next;
 }
 export function compilePlan(plan){
+  for(const key of ['normalPercent','chainNormalPercent']){
+    if(plan&&typeof plan==='object'&&!Object.hasOwn(plan,key))plan[key]=NORMAL_PERCENT;
+    const n=plan?.[key];
+    valid(Number.isFinite(n)&&n>=.1&&n<=100&&Math.abs(n*10-Math.round(n*10))<1e-6);
+  }
   shape(plan,[...Object.keys(defaultPlan()),...(Object.hasOwn(plan,'scores')?['scores']:[])]);
   valid(!Object.hasOwn(plan,'scores')||Array.isArray(plan.scores)&&plan.scores.length<=12);
   valid(typeof plan.id==='string'&&/^[A-Za-z0-9_-]{1,48}$/.test(plan.id)&&label(plan.name));
@@ -215,6 +221,10 @@ export function basicNotice(policy,pool){
 }
 export function engine(book){
   const plan=book.plans.find(p=>p.id===book.active);
-  return {...compilePlan(plan.enabled?plan:defaultPlan()),revision:book.revision};
+  if(plan.enabled)return {...compilePlan(plan),revision:book.revision};
+  const fallback=defaultPlan();
+  // A disabled saved plan must not activate automatic exchanges.
+  fallback.ordinary.mode=fallback.chain.mode='preview';
+  return {...compilePlan(fallback),revision:book.revision};
 }
 export const schema={version:3,triggers,timing,options,relative,system,fields,strings,actions,defaults,riskNames,qualityNames,template:defaultPlan()};

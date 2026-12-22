@@ -5,7 +5,7 @@ import {normalizeQuality,decorate,filterEntries} from './rule-quality.mjs';
 import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
 import {treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
 import {preferences} from './chain-preferences.mjs';
-import {updateFocus,finishFocus} from './chain-focus.mjs';
+import {focusQuota,updateFocus,finishFocus} from './chain-focus.mjs';
 import {chainFronts,targetFronts,chainCapacity,validateCapacity,MAX_CHAIN_FRONTS,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {chainPlan,EXIT_BATCH} from './chain-concurrency.mjs';
 import {undoChain,blocksEvaluation} from './exclusion-decisions.mjs';
@@ -572,7 +572,7 @@ export class ChainCampaign{
     return {ruleNotice:basicNotice(policy,'chain'),ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
-      focus:s.focus?{plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
+      focus:s.focus?{normal:focusQuota(s,policy.plan,now),plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
         current:s.focus.follow?.key,group:s.focus.follow?.group,options:s.focus.follow?.options,
         lastActive:s.focus.follow?.lastActive,at:s.focus.follow?.at,scheduledBack:s.pending?.kind==='focus'?s.pending.backs[0]:null}:null,
       maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},

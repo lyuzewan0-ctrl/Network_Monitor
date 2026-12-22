@@ -65,7 +65,7 @@ function formula(o,key,label,names){
 }
 function summary(){
   const p=plan();
-  $('modeHint').textContent=p.enabled?Object.keys(pools).map(k=>pools[k]+' · '+modes[p[k].mode]).join('　'):'方案已停用，沿用系统默认';
+  $('modeHint').textContent=p.enabled?Object.keys(pools).map(k=>pools[k]+' · '+modes[p[k].mode]).join('　'):'方案已停用，质量轮换仅模拟';
   $('hint').textContent=book.active!==baseline.active?'导入草稿指定了新的生效方案。保存修改也会切换方案。':p.id===book.active?'当前方案的修改保存后生效。停用后恢复系统规则。':'保存修改会保存所有方案的编辑，执行方案保持不变。选择“保存并使用”可切换方案。';
 }
 function drawPools(){
@@ -87,9 +87,11 @@ function drawPools(){
   $('policy').replaceChildren(line(...Object.entries({normal:'常规轮换',early:'持续故障提前轮出',explore:'后置探索轮换'})
     .map(([k,n])=>title(n,input(p,k,n)))));
   const params=E('div',null,'parameters');
-  params.append(title('普通池常规、故障及自定义轮换上限',input(p,'batch','每轮上限',[1,5,1])),
+  params.append(title('普通池常规轮出（%）',input(p,'normalPercent','普通池常规轮出比例',[.1,100,.1])),
+    title('链式分组常规轮出（%）',input(p,'chainNormalPercent','链式分组常规轮出比例',[.1,100,.1])),
+    title('普通池自定义轮换上限',input(p,'batch','自定义轮换上限',[1,5,1])),
     title('提前轮出连续失败次数',input(p,'minFailures','连续失败次数',[30,1440,1])));
-  $('policy').append(params,formula(p,'risk','风险公式（riskScore 指系统原始分）',schema.riskNames));
+  $('policy').append(params,E('small','常规轮换按容量四舍五入，至少 1 条。链式分组按组合预算计算，保留后置。均衡矩阵按整行整列轮换。'),formula(p,'risk','风险公式（riskScore 指系统原始分）',schema.riskNames));
 }
 const condition=()=>({field:'p95',op:'gt',value:500});
 const group=(...items)=>({join:'all',items:items.length?items:[condition()]});
@@ -105,7 +107,7 @@ function makeRule(name='新规则',action='tag',items=[],options={},tag='高延�
 const interval=(sort,n,every,hours=every,direction='asc')=>({trigger:'interval',every,hours,sort,take:n,limit:n,direction,cooldown:24});
 const templates={
  '持续失败轮出':()=>makeRule('持续失败轮出','rotate',[['currentFailureStreak','ge',30]],{trigger:'monitor',sort:'currentFailureStreak',take:1,limit:1,cooldown:24}),
- '常规轮出':()=>makeRule('常规轮出','rotate',[['qualified','eq',1]],interval('riskScore',5,24,24,'desc')),
+ '常规轮出':()=>makeRule('常规轮出','rotate',[['qualified','eq',1]],{...interval('riskScore',3,24,24,'desc'),percent:true,limit:30}),
  '下载质量轮出':()=>makeRule('下载质量轮出','rotate',[['tests','ge',5]],{...interval('downloadScore',5,96,168),percent:true,limit:30,cooldown:0}),
  '优秀节点':()=>makeRule('优秀节点','tag',[['tests','ge',8],['effectiveAvg','ge',30],['successRate','ge',.95]],{hours:168},'优秀节点'),
  '优秀节点保护':()=>makeRule('优秀节点保护','protect',[['tag','has','优秀节点']]),
@@ -339,14 +341,14 @@ async function save(action,to){
   const p=draft.plans.find(p=>p.id===draft.active);
   const auto=action!=='reset'&&p.enabled&&(Object.keys(pools).some(k=>p[k].mode==='auto')||p.rules.some(r=>r.enabled&&r.run?.mode==='auto'));
   if(action==='rollback'&&!confirm('回滚至 v'+to+'？该版本可能包含自动轮换或导出筛选。当前编辑将被替换。'))return;
-  if(action==='reset'&&!confirm('恢复系统默认并替换全部方案？已保存的版本可回滚。'))return;
+  if(action==='reset'&&!confirm('恢复默认将启用两池自动下载质量轮换，并替换全部方案。确认恢复？已保存的版本可回滚。'))return;
   if(action!=='rollback'&&auto&&!confirm('确认使用自动规则？轮换可能更换成员，导出和优选规则会影响后续自动发布。'))return;
   if(['save','apply'].includes(action)&&JSON.stringify(p)!==JSON.stringify(baseline.plans.find(v=>v.id===baseline.active))&&
     (p.risk!==schema.template.risk||p.rules.some(r=>r.enabled&&['preferExport','blockExport'].includes(r.action)))&&
     !confirm('评分或筛选会影响后续导出和已启用的自动发布。确认使用此方案？'))return;
   busy=true;$('layout').inert=true;
   try{
-    load(await api({action:action==='apply'?'save':action,to,revision:book.revision,book:draft,confirmAuto:auto||action==='rollback'}));
+    load(await api({action:action==='apply'?'save':action,to,revision:book.revision,book:draft,confirmAuto:auto||action==='rollback'||action==='reset'}));
     message('已保存。采集器在下一轮读取新规则。');await historyList();
   }catch(e){message(e.message,true);}finally{busy=false;$('layout').inert=false;}
 }
@@ -393,8 +395,8 @@ function show(review,replay){
   }
   if(review.normal){
     const box=E('details'),r=review.normal;
-    box.append(E('summary','普通池常规轮换预估 · '+(r.enabled?'沿用原周期':'已暂停')),
-      E('p','按当前证据预估，实际轮次会重新核对。轮出 '+(r.out.join('、')||'无')+'。轮入 '+(r.into.join('、')||'无')+'。提前轮出 '+(r.early.join('、')||'无')+'。'));
+    box.append(E('summary',pools[review.pool]+'常规轮换预估 · '+r.percent+'% · 每周期 '+r.quota+' 条 · '+(r.enabled?'沿用原周期':'已暂停')),
+      E('p','按当前证据预估，实际轮次会重新核对。轮出 '+(r.out.join('、')||'无')+'。轮入 '+(r.into.join('、')||'无')+'。'+(r.early?'提前轮出 '+(r.early.join('、')||'无')+'。':'本周期剩余 '+r.remaining+' 条。')));
     $('normal').append(box);
   }
   const body=$('decisions').tBodies[0];body.replaceChildren();

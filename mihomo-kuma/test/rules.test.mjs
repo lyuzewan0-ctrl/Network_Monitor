@@ -75,7 +75,8 @@ test('validated plans, stale updates, rollback and explicit activation preserve 
   const save={action:'save',book,revision:0};
   assert.throws(()=>saveBook(store,save),/CONFIRM_AUTO/);
   saveBook(store,{...save,confirmAuto:true});assert.throws(()=>saveBook(store,save),/RULES_CHANGED/);
-  assert.equal(saveBook(store,{action:'reset',revision:1}).plans[0].ordinary.mode,'preview');
+  assert.throws(()=>saveBook(store,{action:'reset',revision:1}),/CONFIRM_AUTO/);
+  assert.equal(saveBook(store,{action:'reset',revision:1,confirmAuto:true}).plans[0].ordinary.mode,'auto');
   assert.equal(saveBook(store,{action:'rollback',revision:2,to:1,confirmAuto:true}).plans[0].ordinary.mode,'auto');
   assert.equal(versions(store).length,3);assert.deepEqual(store.meta('rotation'),{period:'6h',active:['x']});
 });
@@ -106,15 +107,29 @@ test('P20 uses nearest rank, downside divides by all valid attempts, CV keeps it
   assert.equal(stats([invalid],c).downloadScore,null);
   assert.equal(stats([success(15)],c).downloadScore,15);
 });
+test('regular risk quota rounds half up, saved modes survive missing percentage fields',t=>{
+  const store=setup(t),book=defaultBook(),p=book.plans[0];
+  assert.deepEqual([p.normalPercent,p.chainNormalPercent],[3,3]);
+  assert.deepEqual([5,45,49,50,60,90,120].map(n=>qualityCount(n,p.normalPercent)),[1,1,1,2,2,3,4]);
+  delete p.normalPercent;delete p.chainNormalPercent;p.ordinary.mode='off';p.chain.mode='preview';
+  store.meta('ruleBook',book);
+  const plan=currentRules(store).plan;
+  assert.deepEqual([plan.normalPercent,plan.chainNormalPercent,plan.ordinary.mode,plan.chain.mode],[3,3,'off','preview']);
+  for(const n of [0,-1,101,1.01,'3',null])assert.throws(()=>compilePlan({...plan,chainNormalPercent:n}),/INVALID_RULES/);
+  p.enabled=false;store.meta('ruleBook',book);
+  assert.equal(currentRules(store).plan.chain.mode,'preview');
+});
 test('both pools default to an independent four-day bottom fraction, rounded against capacity',t=>{
   const p=defaultPlan();
   assert.deepEqual(p.chain,p.ordinary);assert.notEqual(p.chain,p.ordinary);
-  assert.deepEqual([p.chain.interval,p.chain.window,p.chain.samples,p.chain.percent,p.chain.mode],[4,7,5,5,'preview']);
+  assert.deepEqual([p.chain.interval,p.chain.window,p.chain.samples,p.chain.percent,p.chain.mode],[4,7,5,5,'auto']);
   assert.deepEqual([5,29,30,45,50,120].map(n=>qualityCount(n,5)),[1,1,2,2,3,6]);
   const {store,rows,rules,review}=sample(t);
   assert.deepEqual(review().selected,['k0']);
   rows[0].pinned=true;
-  const state={at:now,mode:'preview'};recordExchange(state,rows.slice(1,4),now,rules.plan.ordinary,'abc');
+  const state={at:now,mode:'preview'};
+  assert.equal(due(state,p.ordinary,now),false);assert.equal(due(state,p.ordinary,now+4*DAY),true);
+  recordExchange(state,rows.slice(1,4),now,rules.plan.ordinary,'abc');
   assert.deepEqual(review(state).selected,['k1']);assert.deepEqual(state.cooldown,{});
   assert.ok(!due(state,rules.plan.ordinary,now+4*DAY-1));assert.ok(due(state,rules.plan.ordinary,now+4*DAY));
   store.qualityDb.exec('UPDATE samples SET mbps=100');
@@ -158,7 +173,7 @@ test('legacy book reads are non-destructive, old auto requires opt-in and retire
   p.rules=[rule('triggerQuality'),rule('preferQuality')];
   store.meta('ruleBook',book);
   const e=currentRules(store);
-  assert.deepEqual(e.plan.ordinary,{...defaultPlan().ordinary,ruleMetrics:{exact:true,speed:5}});
+  assert.deepEqual(e.plan.ordinary,{...defaultPlan().ordinary,mode:'preview',ruleMetrics:{exact:true,speed:5}});
   assert.deepEqual(e.plan.chain,{...defaultPlan().chain,mode:'off',samples:10,interval:3});
   assert.deepEqual(e.rules,[]);assert.deepEqual(store.meta('ruleBook'),book);
   saveBook(store,{action:'save',book:readBook(store),revision:0});
@@ -203,6 +218,7 @@ test('loopback API requires JSON control header and revision, simulation does no
   assert.equal((await post(save,{'x-rotation-control':'0'})).status,403);
   assert.equal((await post({action:'simulate',book,pool:'ordinary'})).status,200);
   assert.equal(store.meta('ruleBook'),null);
+  assert.equal((await post(save)).status,400);save.confirmAuto=true;
   assert.equal((await post(save)).status,200);assert.equal((await post(save)).status,409);
   book.plans[0].risk='eval(1)';assert.equal((await post({...save,revision:1})).status,400);
 });

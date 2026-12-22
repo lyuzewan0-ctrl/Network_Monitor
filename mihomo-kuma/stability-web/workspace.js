@@ -745,7 +745,7 @@ function settings(){
  const rules=section(root,'高级规则 · 下载质量轮换');
  const link=E('a','打开规则方案、模拟与回放');
  link.href=state.view==='chain'?'/rules?pool=chain':'/rules';
- rules.append(E('p','下载质量分越高越好。默认仅模拟，按全池末位轮出，独立计时。'),link);
+ rules.append(E('p','下载质量分越高越好。默认自动轮换，按全池末位轮出，独立计时。'),link);
  qualityForecast(rules,state.view);
  qualitySettings(root);
  reputationSettings(root);
@@ -760,6 +760,8 @@ function settings(){
 }
 function rotationSettings(root){
  if(state.view==='chain'){const r=state.chain;
+  const q=r.focus?.normal;
+  if(q)root.append(E('p',`常规按全池风险轮出末位 ${q.percent}%，每周期最多 ${q.quota} 条，剩余 ${q.remaining} 条。保留后置，替补前置逐条复核。`));
   root.append(action('高级分配设置',()=>preferencePanel()));
   if(!r.settings.preferences?.enabled&&!r.batch.focus)capacitySettings(root,true,r);
   chainConcurrencySettings(section(root,'高级并发设置'),r);
@@ -771,13 +773,13 @@ function rotationSettings(root){
    protectionBox.append(E('p','每次最多换一个成熟后置。停采、整体中断和排除时段不计入保护期。固定、锁定组合及跟随中的后置不会自动轮出。'),
     action('保存后置周期',async()=>{
      if(interval.reportValidity()&&protection.reportValidity())await write('/api/chain/settings',{backRotationDays:interval.valueAsNumber,backProtectionDays:protection.valueAsNumber});
-    }),E('p','前置在每组独立轮换。探索数量不足时尝试每半个周期替换一条已完成观察的路径。'));
+    }),E('p','探索深度不足时，分组可提前参加复评，仍受观察期和全池名额限制。'));
   }
   if(r.settings.preferences?.enabled||r.batch.focus)root.append(E('p',matrixProgressText(r)));
-  else fields(root,{当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,r.settings.preferences?.groups?'前置正常轮换周期（小时）':'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
+  else fields(root,{常规轮换:'前置和后置各按 3% 四舍五入，至少 1 个。按整行整列轮换，共性异常时可仅换一侧。',当前矩阵:`${r.batch.fronts.length} 前置 × ${r.batch.backs.length} 后置`,目标矩阵:`${r.matrixPlan.fronts} 前置 × 5 后置（${r.matrixPlan.combinations} 组合）`,切换条件:r.matrixPlan?.condition,观察最早完成:date(r.matrixPlan?.after)});chainPlanning(section(root,'查看预计轮换名单'),r);if(r.backSelection)evidence(root,'后置选择依据',r.backSelection);root.append(E('p','新周期只对下一批次生效，当前观察承诺保留。'));const h=field(root,r.settings.preferences?.groups?'前置正常轮换周期（小时）':'周期（小时）',input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action('保存下一批次周期',()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
  const r=state.rotation;capacitySettings(root,false,r);root.append(E('p','固定节点、完整观察期及超额逐步收敛规则保持。设置不会主动进行测速。'));
  concurrencySettings(section(root,'高级并发设置'),r);
- root.append(E('h3','普通节点轮换'));
+ root.append(E('h3','普通节点轮换'),E('p',`常规按容量轮出风险末位 ${r.normalPercent}%，每轮最多 ${r.batch} 个，与同轮的持续故障提前轮出共用名额。`));
  const f=E('form'),enabled=field(f,'启用轮换',checkbox(r.enabled)),period=E('select');period.append(...[['6h','6 小时'],['24h','24 小时'],['1week','1 周']].map(([v,l])=>new Option(l,v)));period.value=r.period;field(f,'轮换周期 / 评价窗口',period);f.append(action('保存轮换设置',()=>write('/api/rotation/settings',{enabled:enabled.checked,period:period.value})));root.append(f);
 }
 function regionSettings(root,r){

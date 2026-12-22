@@ -1,3 +1,4 @@
+import {rotationCount} from './pool-capacity.mjs';
 import {currentRules} from './rule-store.mjs';
 import {preferExit,markReview} from './rule-quality.mjs';
 import {clearExpiredChoices,frontQueue,qualityChoice,qualityPending,finishChoice,verifyChoice} from './quality-chain.mjs';
@@ -44,6 +45,61 @@ function reconcile(c,s,b,now,plan,available){
   return b;
 }
 
+export function focusQuota(s,plan,now){
+  const capacity=s.settings.preferences.budget,percent=plan.chainNormalPercent;
+  const quota=rotationCount(capacity,percent),cycle=s.focus?.normal;
+  const next=cycle?.until>now?cycle.until:null;
+  const used=next?cycle.used:0;
+  return {capacity,percent,quota,used,next,remaining:Math.max(0,quota-used)};
+}
+
+// Evaluation targets already run from best to worst, including tie breakers.
+// Rank eligible paths across groups before looking up a same-back replacement.
+function normalPaths(c,s,b,now,rules,evaluate,groups,candidates,commit=false){
+  const budget=focusQuota(s,rules.plan,now),paths=[];
+  if(!rules.plan.normal||!budget.remaining||!candidates.length)return {budget,paths};
+  const independent=!!s.settings.preferences.groups,available=new Map();
+  for(const g of groups){
+    const {key,rows,count,locked=[]}=g;
+    if(rows.length!==count||now<(s.focus.next[key]??0)||!rows.some(t=>!locked.includes(t.frontKey)&&now>=t.observationUntil))continue;
+    if(!independent&&rows.some(t=>now<t.observationUntil))continue;
+    const back=s.backs.find(n=>n.key===key);
+    if(!back||!c.allowed(back,now,now,s))continue;
+    const evaluation=evaluate();
+    if(evaluation.decisionExclusionHold)break;
+    const scores=pairsFor(evaluation.targets,key);
+    const ready=r=>r.evaluationEligible&&r.observationDueAt<=now&&r.observationElapsedMs>=b.durationMs;
+    if(!independent&&!scores.every(ready))continue;
+    if(commit&&independent)rememberScores(s,scores,now);
+    if(evaluation.backs.find(r=>r.key===key)?.sustained||
+      scores.length>1&&scores.filter(r=>r.currentFailureStreak>=3).length>=.8*scores.length)continue;
+    for(const r of scores)if(ready(r)&&!locked.includes(r.frontKey)&&!r.ruleFlags?.protect)available.set(r.key,g);
+  }
+  if(!available.size)return {budget,paths};
+  const ranked=evaluate().targets.filter(r=>available.has(r.key)).reverse().sort(preferExit);
+  const queues=new Map();
+  for(const outgoing of ranked){
+    const g=available.get(outgoing.key);
+    if(!queues.has(g.key))queues.set(g.key,frontQueue(c,s,g,candidates,now,rules));
+    const queue=queues.get(g.key);
+    if(!queue.length)continue;
+    paths.push({outgoing,queue:[...queue]});
+    if(commit||paths.length===budget.remaining)break;
+    queue.shift();
+    if(!independent)queue.length=0;
+  }
+  return {budget,paths};
+}
+
+export function forecastFocus(c,s,b,now,rules,report){
+  const groups=s.focus.plan.map(g=>({...g,rows:pairsFor(b.targets,g.key)}));
+  const candidates=chainFailures(c,s,b,now).shared?[]:c.candidateFronts(s,now)
+    .filter(k=>(s.cooldown.front[k]??0)<=now&&retriable(s,k,now));
+  const {budget,paths}=normalPaths(c,s,b,now,rules,()=>report,groups,candidates);
+  return {...budget,enabled:rules.plan.normal,out:paths.map(p=>p.outgoing.name),
+    into:paths.map(p=>c.pair(s,p.queue[0],p.outgoing.backKey).name)};
+}
+
 function schedule(c,s,b,now,eligible,initialEvaluation){
   const f=s.focus;
   const groups=f.plan.map(n=>({...n,rows:pairsFor(b.targets,n.key)}));
@@ -58,14 +114,14 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
   const choice=full&&!failures.shared&&!failures.paths.size?qualityChoice(c,s,b,now,rules,evaluate):null;
   const priority=new Map([...failures.paths.keys()].map((k,i)=>[k,i]));
   const options=groups.filter(g=>choice?choice.back===g.key:g.rows.length<g.count||!failures.shared&&
-    (failures.paths.has(g.key)||rules.plan.normal&&now>=(f.next[g.key]??0)))
+    failures.paths.has(g.key))
     .sort((a,b)=>a.rows.length/a.count-b.rows.length/b.count||
       (priority.get(a.key)??groups.length)-(priority.get(b.key)??groups.length)||(f.next[a.key]??0)-(f.next[b.key]??0));
   s.pending=null;
   s.reason=b.targets.length<groups.reduce((n,g)=>n+g.count,0)?'等待普通池合格前置或偏好后置恢复':'各后置独立观察，期满复评';
   if(!groups.length){s.reason='等待偏好后置可用或客户端选择稳定';return;}
   if(failures.shared)s.reason='多个后置同时异常，暂停自动淘汰';
-  if(!options.length)return;
+  if(!options.length&&(failures.shared||!rules.plan.normal||!focusQuota(s,rules.plan,now).remaining))return;
   const candidates=(eligible??c.candidateFronts(s,now)).filter(k=>(s.cooldown.front[k]??0)<=now&&retriable(s,k,now));
   for(const group of options){
     const {key,rows,count}=group;
@@ -77,31 +133,22 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
     if(!queue.length)continue;
     if(choice)return qualityPending(c,s,b,choice,queue,now,rules);
     const early=rows.length>=count&&failures.paths.get(key);
-    let outgoing=early||null;
-    if(!early&&rows.length>=count){
-      const independent=!!s.settings.preferences.groups;
-      if(!rows.some(t=>!locked.includes(t.frontKey)&&now>=t.observationUntil))continue;
-      if(!independent&&rows.some(t=>now<t.observationUntil))continue;
-      evaluation??=c.evaluation(b,now);
-      if(evaluation.decisionExclusionHold)break;
-      const scores=pairsFor(evaluation.targets,key);
-      const ready=r=>r.evaluationEligible&&r.observationDueAt<=now&&r.observationElapsedMs>=b.durationMs;
-      if(!independent&&!scores.every(ready))continue;
-      if(independent)rememberScores(s,scores,now);
-      // Pause churn during a shared outage, including a singleton exit with
-      // no other back to act as a control.
-      if(evaluation.backs.find(r=>r.key===key)?.sustained||
-        scores.length>1&&scores.filter(r=>r.currentFailureStreak>=3).length>=.8*scores.length)continue;
-      outgoing=scores.filter(r=>ready(r)&&!locked.includes(r.frontKey)&&!r.ruleFlags?.protect).reverse().sort(preferExit)[0];
-      if(!outgoing)continue;
-    }
+    const outgoing=early||null;
     s.pending={kind:'focus',ruleRevision:rules.revision,ruleHits:outgoing?.ruleHits,revision:s.settings.preferenceRevision,backs:[key],candidates:queue,needed:1,checks:{},fromBatch:b.id,
       outgoing:outgoing?.key??null,exclusionRevision:readPolicy(c.store).revision,
-      early:Boolean(early),report:early?{windowStart:early.first,windowEnd:now,failures:early.count}:
-        outgoing?{windowStart:evaluation.windowStart,windowEnd:now}:null};
-    s.reason=early?'组合持续失败，等待替补前置复核':outgoing?'按后置单独轮换，先复核候选前置':'逐条复核候选前置，补齐各组名额';
+      early:Boolean(early),report:early?{windowStart:early.first,windowEnd:now,failures:early.count}:null};
+    s.reason=early?'组合持续失败，等待替补前置复核':'逐条复核候选前置，补齐各组名额';
     return;
   }
+  if(choice||failures.shared)return;
+  const {budget,paths}=normalPaths(c,s,b,now,rules,evaluate,groups,candidates,true);
+  if(!paths.length)return;
+  const [{outgoing,queue}]=paths;
+  s.pending={kind:'focus',ruleRevision:rules.revision,ruleHits:outgoing.ruleHits,revision:s.settings.preferenceRevision,
+    backs:[outgoing.backKey],candidates:queue,needed:1,checks:{},fromBatch:b.id,normal:budget,
+    outgoing:outgoing.key,exclusionRevision:readPolicy(c.store).revision,early:false,
+    report:{windowStart:evaluation.windowStart,windowEnd:now}};
+  s.reason='按全池组合风险轮换，等待替补前置复核';
 }
 
 export function updateFocus(c,s,b,now,choice){
@@ -183,14 +230,19 @@ export function finishFocus(c,s,p,results,now){
   rows.push({frontKey:k,backKey:key});
   const group=s.focus.plan.find(g=>g.key===key);
   const fast=pref.groups&&exploreFast(s,group,c.candidateFronts(s,now));
-  if(!p.early&&(!p.quality||p.quality.exchange))s.focus.next[key]=now+s.settings.rotationMs/(fast?2:1);
+  if(p.normal){
+    const budget=focusQuota(s,currentRules(c.store).plan,now);
+    s.focus.normal={until:budget.next??now+s.settings.rotationMs,used:budget.used+1};
+    p.normal=budget;
+  }else if(!p.early&&(!p.quality||p.quality.exchange))s.focus.next[key]=now+s.settings.rotationMs/(fast?2:1);
   s.focus.admitted??={};
   s.focus.admitted[key]??={};
   s.focus.admitted[key][k]=now;
   if(p.quality)finishChoice(c,s,p,prior,now,currentRules(c.store).plan.chain);
-  const next=openFocus(c,s,rows,now,p.quality?'下载质量轮换完成':p.early?'持续失败组合已更换前置':prior?'偏好后置独立轮换完成':'前置复核通过，组合开始观察');
+  const next=openFocus(c,s,rows,now,p.quality?'下载质量轮换完成':p.early?'持续失败组合已更换前置':prior?'组合风险轮换完成':'前置复核通过，组合开始观察');
   const q=s.qualified.find(n=>n.key===k);
   c.log(prior?'rotation':'expansion_admission',{ruleRevision:p.quality?.revision??p.ruleRevision,ruleHits:p.ruleHits,fromBatch:b.id,fronts:next.fronts,backs:next.backs,
+    ...(p.normal?{reason:'组合风险末位轮换',normal:p.normal}:{}),
     ...(p.quality?{reason:'下载质量轮换',quality:p.quality}:{}),
     ...(p.early?{reason:'组合连续失败，提前更换前置'}:{}),backKey:key,inFront:k,outFront:prior?.frontKey??null,evaluation:p.report,
     admissionEvidence:[{key:k,times:[now],windows:[[q.windowStart??q.at-21600000,q.windowEnd??q.at]]}]},now);

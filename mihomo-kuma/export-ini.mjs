@@ -1,4 +1,4 @@
-import {rocketOptions,safeField} from './export-nodes.mjs';
+import {verifyLoonRow,loonFields,rocketOptions,safeField} from './export-nodes.mjs';
 const fail=()=>{throw Error('EXPORT_INVALID_FORMAT');};
 function label(value){
  if(/^(DIRECT|PROXY|REJECT|REJECT-DROP|GLOBAL|FINAL|PASS|COMPATIBLE)$/i.test(value)||/[\/\r\n\u2028\u2029]/.test(value))fail();
@@ -8,8 +8,31 @@ function proxy(n,format,name,chain=false){
  const rocket=format==='shadowrocket',loon=format==='loon-conf';
  const type=n.type==='http'&&n.tls?'https':loon&&n.type==='ss'?'Shadowsocks':n.type;
  const parts=[type,n.server,n.port],via=n['dialer-proxy'];
+ if(loon&&(!['ss','trojan','http','socks5'].includes(n.type)||n.network==='grpc'||n.network==='ws'))return label(name)+' = '+loonFields(n).join(', ');
  if(n.type==='ss')parts.push((loon?'':rocket?'method=':'encrypt-method=')+n.cipher);
- if(n.uuid){
+ if(rocket&&n.type==='mieru'){
+  parts.push(safeField(n.username),'password='+safeField(n.password),'transport=TCP','udp='+(!chain&&n.udp===true));
+ }else if(n.type==='ssh'){
+  parts.push('username='+safeField(n.username),'password='+safeField(n.password),'server-fingerprint="'+n['host-key'][0]+'"');
+ }else if(n.type==='snell'){
+  parts.push('psk='+safeField(n.psk),'version='+n.version);
+ }else if(n.type==='tuic'){
+  if(rocket)parts.push('password='+safeField(n.password),'user='+n.uuid);
+  else{parts[0]='tuic-v5';parts.push('uuid='+n.uuid,'password='+safeField(n.password));}
+ }else if(rocket&&n.type==='hysteria2'){
+  parts.push('auth='+safeField(n.password));
+ }else if(!rocket&&n.uuid){
+  parts.push('username='+n.uuid);
+  if(n.type==='vmess')parts.push('vmess-aead=true','encrypt-method='+(n.cipher==='chacha20-poly1305'?'chacha20-ietf-poly1305':n.cipher));
+  if(n.flow)parts.push('flow='+n.flow,'reality-public-key='+n['reality-opts']['public-key'],'reality-short-id='+n['reality-opts']['short-id']);
+  else if(n.tls)parts.push('tls=true');
+  if(n.network==='grpc')parts.push('grpc=true','grpc-service-name='+n['grpc-opts']['grpc-service-name']);
+  if(n.network==='ws'){
+   const ws=n['ws-opts'];
+   parts.push('ws=true','ws-path='+(ws?.path??'/'));
+   if(ws?.headers)parts.push('ws-headers=Host:'+ws.headers.Host);
+  }
+ }else if(n.uuid){
   parts.push('password='+n.uuid,'tls='+!!n.tls);
   if(n.type==='vmess')parts.push('method='+(n.cipher??'auto'),'alterId='+(n.alterId??0));
  }else if(n.username){
@@ -19,7 +42,9 @@ function proxy(n,format,name,chain=false){
   parts.push(loon?'"'+pwd+'"':'password='+pwd);
  }
  if(n.sni||n.servername)parts.push((rocket?'peer=':'sni=')+(n.sni??n.servername));
- if(rocket&&n.uuid)parts.push(...rocketOptions(n,chain));
+ if(n.alpn)parts.push('alpn='+n.alpn[0]);
+ if(rocket&&['hysteria2','tuic'].includes(n.type))parts.push('udp='+(!chain&&n.udp?1:0));
+ if(rocket&&['vmess','vless'].includes(n.type))parts.push(...rocketOptions(n,chain));
  if(via&&!loon)parts.push((rocket?'chain=':'underlying-proxy=')+label(via));
  return label(name)+' = '+parts.join(', ');
 }
@@ -94,6 +119,26 @@ export function validateIni({format,topology},output){
  if(!nodes.size||!groups.size||!rules?.at(-1)?.startsWith('FINAL,')||!general)fail();
  if(format==='shadowrocket'&&(!general.includes('close-if-proxy-chain-missing = true')||
     !general.includes('udp-policy-not-supported-behaviour = REJECT')))fail();
+ if(format==='loon-conf')for(const row of nodes.values())verifyLoonRow(row);
+ if(format==='surge'||format==='shadowrocket')for(const [name,row] of nodes){
+  const [kind,,,...options]=row;
+  const has=key=>options.some(item=>item.startsWith(key+'=')&&item.length>key.length+1);
+  const via=options.filter(item=>/^(chain|underlying-proxy)=/.test(item));
+  if(via.length!==(topology?.edges.some(([exit])=>exit===name)?1:0))fail();
+  if(['anytls','tuic-v5','tuic'].includes(kind)&&!has('password')||
+    kind==='hysteria2'&&!has(format==='surge'?'password':'auth')||
+    kind==='tuic'&&!has('user')||kind==='tuic-v5'&&!has('uuid')||
+    kind==='ssh'&&(!has('username')||!has('password')||!options.some(f=>/^server-fingerprint="ssh-ed25519 [A-Za-z0-9+/]{68}"$/.test(f)))||
+    options.includes('grpc=true')&&(!has('grpc-service-name')||!options.includes('tls=true'))||
+    kind==='snell'&&(!has('psk')||!has('version'))||
+    format==='surge'&&['vless','vmess'].includes(kind)&&!has('username'))fail();
+ }
+ if(format==='shadowrocket')for(const row of nodes.values()){
+  if(row[0]!=='mieru')continue;
+  const [,host,port,user,password,transport,udp]=row;
+  if(row.length!==7||!host||!/^\d+$/.test(port)||+port<1||+port>65535||!user||user.includes('=')||
+    !/^password=[^,=]+$/.test(password)||transport!=='transport=TCP'||!(topology?udp==='udp=false':/^udp=(true|false)$/.test(udp)))fail();
+ }
  if(topology){
   if(!topology.edges.length)fail();
   for(const [exit,via] of topology.edges){

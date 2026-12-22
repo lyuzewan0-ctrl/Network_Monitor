@@ -9,15 +9,23 @@ const fields={DOMAIN:'domain','DOMAIN-SUFFIX':'domain_suffix','DOMAIN-KEYWORD':'
 function outbound(n){
  const item={type:({ss:'shadowsocks',socks5:'socks'})[n.type]??n.type,tag:n.name,server:n.server,server_port:n.port};
  if(n['dialer-proxy'])item.detour=n['dialer-proxy'];
+ if(n.udp!==undefined&&['vmess','vless','trojan','ss','tuic','hysteria','hysteria2'].includes(n.type))
+  item.network=n.udp?['tcp','udp']:'tcp';
  if(n.type==='socks5')item.version='5';
  if(n.type==='ss')item.method=n.cipher;
  if(n.type==='vmess')Object.assign(item,{security:n.cipher??'auto',alter_id:n.alterId??0});
- for(const key of ['password','username','uuid'])if(n[key]!==undefined)item[key]=n[key];
- if(n.tls||n.type==='trojan'){
+ for(const key of ['password','username','uuid'])if(n[key]!==undefined&&!(key==='username'&&n.type==='ssh'))item[key]=n[key];
+ if(n.type==='hysteria')Object.assign(item,{auth_str:n['auth-str'],up_mbps:parseInt(n.up,10),down_mbps:parseInt(n.down,10)});
+ if(n.type==='ssh')Object.assign(item,{user:n.username,host_key:n['host-key']});
+ if(n.flow)item.flow=n.flow;
+ if(n.tls||['trojan','tuic','hysteria','hysteria2','anytls'].includes(n.type)){
   item.tls={enabled:true};
   if(n.sni||n.servername)item.tls.server_name=n.sni??n.servername;
   if(n.alpn)item.tls.alpn=n.alpn;
+  if(n['client-fingerprint'])item.tls.utls={enabled:true,fingerprint:n['client-fingerprint']};
+  if(n.flow)item.tls.reality={enabled:true,public_key:n['reality-opts']['public-key'],short_id:n['reality-opts']['short-id']};
  }
+ if(n.network==='grpc')item.transport={type:'grpc',service_name:n['grpc-opts']['grpc-service-name']};
  if(n.network==='ws'){
   const ws=n['ws-opts']??{};
   item.transport={type:'ws',path:ws.path??'/',...ws.headers?{headers:ws.headers}:{}};
@@ -76,6 +84,13 @@ export function validateNative(config,output){
  if(config.format==='xray')return validateXray(JSON.parse(output),!!config.topology);
  if(config.format!=='sing-box')return validateIni(config,output);
  const {outbounds,route}=JSON.parse(output);
+ for(const n of outbounds){
+  if(['anytls','hysteria','hysteria2','tuic'].includes(n.type)&&(!n.tls?.enabled||n.tls.insecure||
+    !(n.type==='hysteria'?n.auth_str:n.password)||n.type==='tuic'&&!n.uuid))fail();
+  if(n.type==='ssh'&&(!n.user||!n.password||!n.host_key?.length))fail();
+  if(n.transport?.type==='grpc'&&!n.transport.service_name)fail();
+  if(n.flow&&(!n.tls?.reality?.enabled||!n.tls.reality.public_key||!n.tls.reality.short_id||!n.tls.utls?.fingerprint))fail();
+ }
  const tags=new Set(outbounds.map(n=>n.tag));
  if(config.topology){
   const {edges,viaGroup}=config.topology;

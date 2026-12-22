@@ -1,4 +1,4 @@
-import {resource,safeField} from './export-nodes.mjs';
+import {resource,safeField,verifyQxRow} from './export-nodes.mjs';
 
 const kinds={DOMAIN:'host','DOMAIN-SUFFIX':'host-suffix','DOMAIN-KEYWORD':'host-keyword',
  'IP-CIDR':'ip-cidr','IP-CIDR6':'ip6-cidr',MATCH:'final'};
@@ -29,7 +29,8 @@ export function validateQx(output){
     !output.includes('[policy]\n'+groups+'\n\n[server_local]\n'+nodes+'\n\n[filter_local]'))fail();
  const names=new Set(['direct','reject']);
  for(const node of nodes.split('\n')){
-  const name=node.match(/^(?:http|socks5|trojan|shadowsocks)=.+, tag=([^,]+)$/)?.[1];
+  verifyQxRow(node);
+  const name=node.match(/^(?:http|socks5|trojan|shadowsocks|mieru|anytls|vmess|vless|hysteria2)=.+, tag=([^,]+)$/)?.[1];
   if(!name||names.has(name))fail();
   names.add(name);
  }

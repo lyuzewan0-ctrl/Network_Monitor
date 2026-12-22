@@ -1,6 +1,6 @@
 # 多客户端订阅使用与兼容性
 
-[返回使用说明](../使用说明.md) · [本轮逐客户端验收](template-acceptance.md) · [实测证据](template-evidence.txt) · [隔离实验室](chain-lab.md) · [普通客户端历史记录](multi-client-report.md) · [双内核运维](../mihomo-kuma/DUAL-PUBLICATION.md)
+[返回使用说明](../使用说明.md) · [协议矩阵与本轮验收](protocol-acceptance.md) · [模板验收](template-acceptance.md) · [实测证据](template-evidence.txt) · [隔离实验室](chain-lab.md) · [普通客户端历史记录](multi-client-report.md) · [双内核运维](../mihomo-kuma/DUAL-PUBLICATION.md)
 
 ## 第一次使用
 
@@ -9,7 +9,7 @@
 3. 「新建订阅」从初始设置开始。「复制当前配置」会复制当前选线、已保存的草稿和本机设置，独立产生令牌，不复制历史或自动发布计划。不同设备建议分开建。切换时页面等待草稿保存。多窗口同时编辑遇到变更提示，请先保留未保存内容，刷新后再核对。
 4. **仅节点**按客户端选择 Base64、逐行 URI 或原生节点资源。只更新成员，分流、策略、DNS 在客户端管理。**完整配置**默认使用「智能分流（推荐）」。Shadowrocket、Loon、Quantumult X、v2rayN、v2rayNG 普通用途可在首次发布前选完整配置或节点资源。两种格式的导入入口不同，已发布的节点订阅请保留，另建实例使用完整配置。这五种完整配置及 Stash、Surge 的新内置模板需确认实验性提示，真机刷新行为待验。通用目标只有节点模式。旧草稿、已发布设置及自动任务沿用原选择。
 5. 先核对排名窗口、地区名额、指定成员、排除和上轮留存条件。自动优选沿用历史评分、正式样本门槛和轮换规则，服务端排序不等于客户端探测。先按原条件选线，再过滤无法无损转换的协议，出现缺额不自动放宽门槛。固定或明确指定的成员无法转换会阻止发布。
-6. 点击「保存草稿并预览」，检查目标、版本、格式、跳过数量、出口、DNS、依赖和转换差异。红色问题必须解决。警告需要确认时，仅对本次预览有效。预览 15 分钟后过期。生成时复核实际内容、成员和核验证据。下载的配置含凭据。
+6. 点击「保存草稿并预览」，检查目标、版本、格式、出口、DNS、依赖和转换差异。普通页按节点计数，链式页按完整路径计数。展开「各后置剩余路径」「跳过与阻断明细」，用同次预览中的代号定位受限的前置、后置、格式与字段。跳过会减少成员，阻断时不能生成。红色问题必须解决。警告需要确认时，仅对本次预览有效。预览 15 分钟后过期。生成时复核实际内容、成员和核验证据。下载的配置含凭据。
 7. 在「当前发布」复制订阅地址。只在已配置相应 HTTPS 地址时展示私网或公网二维码。二维码在当前页面生成，解码结果为同一条订阅 URL。离开页面或点击隐藏可清除图像。链接令牌不直接显示。复制前核对是否允许其他人访问剪贴板。
 8. 在客户端添加 URL 并单独启用定时刷新。静态文件导入不会获得后续订阅更新。仅已有本机绑定的 Clash Verge 提供配置导入入口，导入协议链接不能当作订阅 URL。其他设备不能使用发布电脑的 127.0.0.1。没有私网时先下载文件，按需另行配置受信 HTTPS 入口。软件不会开启端口映射或公网服务。
 9. 需要服务端更新时，在当前订阅的「自动发布设置」保存计划。可先点「立即执行一次」。自动任务使用上次成功发布的设置和绑定的模板版本，保留未发布草稿。失败、证据不足、依赖不满足、新风险和出口保护触发时保留最后成功版本。相同内容保持 ETag。回滚后自动发布暂停。
@@ -50,7 +50,7 @@ DNS 选项随客户端显示。Fake-IP 和 Redir-Host 未填写上游时使用�
 
 先分清用途。手机首页的普通节点列表不含链路。需要固定出口时打开[链式配置](http://127.0.0.1:3012/chain-export)，在目标客户端下新建独立订阅。在「节点与出口选择」中将出口范围改为「固定单个后置」，明确选一个在监后置，建议勾选「仅选择核验有效的路径」。预览检查历史窗口、风险分、组合数量、后置、实测出口和最终规则。固定后置失效、出口证据变化或新增风险会阻止自动替换。已下载的旧配置不会被远程停用。
 
-表中“格式”指本项目生成、回读、引用检查及服务端下载。“内核双跳”表示在指定内核上记录了两跳 TCP 连接。虚拟机一栏说明哪些应用入口也已实测。**所有客户端均待物理真机验证**。实际证据、未测部分与复跑命令见[本轮验收](template-acceptance.md)。只有原有两个目标继续沿用原有发布机制，另外 10 项均为需逐次手动确认的实验功能。已确认配置可以按原设置自动发布。
+表中“格式”指本项目生成、回读、引用检查及服务端下载。“内核双跳”表示在指定内核上记录了两跳 TCP 连接。虚拟机一栏说明哪些应用入口也已实测。**所有客户端均待物理真机验证**。逐协议结果、未测部分与复跑命令见[本轮验收](protocol-acceptance.md)。只有原有两个目标继续沿用原有发布机制，另外 10 项均为需逐次手动确认的实验功能。已确认配置可以按原设置自动发布。
 
 | 客户端 | 链式格式与策略 | 已验证范围 | 导入与限制 |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ DNS 选项随客户端显示。Fake-IP 和 Redir-Host 未填写上游时使用�
 | Stash | YAML，dialer-proxy | 格式 | 完整配置，手选、Fallback、URL-Test。超时、延迟检查和响应判定由客户端决定 |
 | OpenClash | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，OpenWrt 24.10.5 虚拟机 | 0.48.002 脚本拉取，测试入口补端口，未测 LuCI 和透明网关 |
 | Clash Mi | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，Linux 客户端仅导入 | 1.0.34.2003 远程配置。应用内启动要求 sudo，未授予 |
-| Clash Meta for Android | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，Android 13 模拟器 App 双跳 | 2.11.38 选中 URL 配置，停止服务后更新再启动，实测 Fallback |
+| Clash Meta for Android | YAML，dialer-proxy | Mihomo 1.19.31 内核双跳，Android 13 模拟器 App 双跳 | 2.11.38 的 HTTP 路径可更新。Mieru 首版与 Fallback 通过，更新后业务实测失败，见[复验记录](protocol-acceptance.md#应用实测与剩余缺口) |
 | sing-box | JSON，detour，selector | 1.12.14 Windows 和 Linux 双跳，手选切换 | 客户端另提供入站。UDP 拒绝。切换仅影响新连接 |
 | Surge | .conf，underlying-proxy | 格式 | 完整配置，手选。需确认托管刷新是否重新加载全部节点 |
 | Loon | .lcf，[Proxy Chain] | 格式 | 导入完整配置，前置在前、后置在后。只选链，勿选择原始节点 |
@@ -78,17 +78,24 @@ DNS 选项随客户端显示。Fake-IP 和 Redir-Host 未填写上游时使用�
 5. 只在隔离测试网中把「核对两跳 · 节点选择」切到「节点选择」，选择完整路径。需要的业务也逐一将「核对两跳 · 分流 · …」从 REJECT 切到同名业务组，未核对的组继续拒绝。对照两台测试代理的连接记录。关停首个前置，手选应失败，Fallback 应在检测后切到同一后置的其他前置。再关掉所有前置，请求应失败且后置收不到新连接。仅检查公网 IP 无法证明经过了指定前置。
 6. 服务端启用「自动发布」后，手机还需从原地址**更新整份配置**。先手动更新并检查新路径及「代理通过」。部分版本后台刷新仅更新规则集，或保留已有组选择。只有在确认会完整重载、保留拒绝行为后才启用客户端周期刷新。每次更新与回滚都要复核，不能假设 REJECT 一定覆盖设备缓存。应用内行为、刷新周期和首次导入仍待 iOS 实测。
 
+### Shadowrocket 的 Mieru
+
+- 路径要经过 Mieru 时选链式 .conf。来源需单端口、明确的 `transport: TCP`、非空用户名与密码。用「固定单个后置」指定同一出口，在预览核对完整组合数和每个后置的剩余数。Mieru 暂只开放为前置。下载后在本地核对 [Proxy] 中用户名紧随端口，密码使用 `password=`，后置的 `chain=` 指向该前置。详见[10 条路径的合成对照](protocol-acceptance.md#shadowrocket-同输入对照)。
+- 普通 .conf 的 `udp=true` 允许转发业务 UDP。与服务器之间仍走 TCP。未填或关闭 UDP 时写 false。链式一律写 false。端口范围、含分隔符认证、IPv6 原生行及额外握手或复用参数会被拦下。请勿靠删字段、改密码或切换协议绕过检查。
+- 仅需要首页节点时另建 Base64 订阅。简单 `mierus://` 只接受来源未指定 udp，显式 true 和 false 都不能无损编码。单条分享链接可从合成样例核对字段，项目没有单独的 Shadowrocket 分享按钮。不同版本的导入和更新均需在测试设备复核。
+- 首次纳入扩展协议、改变协议角色或连接参数后需重新预览。自动更新发现已审阅的扩展配置发生变化时保留原文件，按新预览手动确认后才可更新。请先核对实际 App 版本，界面版本标签用于兼容已有订阅。
+
 ### Shadowrocket 扩展协议核对
 
 - 普通和链式 .conf 都需核对 WebSocket 的路径、Host 和 TLS。新旧路径与 Host 写法并存时必须一致。仅接受可直接写入配置的路径和主机名。Reality 要求 VLESS、TCP、TLS、明确的 SNI、Vision、有效形态的公钥和短 ID。若来源提供指纹，仅接受 chrome、firefox、safari、ios、android、edge。导入后对照原始可信配置确认这些参数，无实际握手和两跳记录时不要用于敏感流量。
-- 链式配置在扩展节点上关闭 UDP 转发，并保留不支持时拒绝。请检查设备没有覆写这些设置。普通配置按来源表达 UDP 能力。此能力不改变首页 Base64 订阅的格式或已发布链接。
+- 链式配置在扩展节点上关闭 UDP 转发，并保留不支持时拒绝。请检查设备没有覆写这些设置。普通配置按来源表达 UDP 能力。首页 Base64 订阅的格式和已发布链接保持不变。
 - 跟随范围、按后置优选时，遇到不支持的前置协议或指纹，预览列出需跳过的完整组合数，仅在原入选范围内保留可用组合。不会另补前置或替换后置。固定前置、明确指定的组合、任一已选后置失去全部路径，或出现关键参数缺失、冲突时，均会阻止生成。确认前请检查剩余路径，只有一条时无法自动切换。既有订阅遇到未确认的新风险会保留上次发布。
 
 ### 新链式目标的边界
 
 - 固定出口只在同一后置内按正式成绩筛选。若需多个后置，明确将出口范围改为「按选线范围分组」，再选择按后置优选或指定组合。更换业务模板会重置该模板的业务选择，保留固定后置。自由搭配限可保真表示前置选择器的 YAML 和 sing-box，交叉组合必须全部可用。模板不得把原始前置、直连、子规则或外部规则集带入新链式业务出口。
 - Xray 客户端只保留一条动态优选的固定后置路径，TCP 使用 `sockopt.dialerProxy`，本地 SOCKS 监听 127.0.0.1:10808，UDP 禁用并拒绝。导入前确认端口可用。前置失效后连接失败，直到服务端选出新路径且客户端成功重载。可以用离线模板按域名和 IP 选择唯一代理或拒绝。没有外部模板转换、独立多出口、客户端自动 Fallback 或 Smart。v2rayN 导入时可使用自定义配置文件，虚拟桌面实测为完整 JSON 粘贴、选中、回车、Reload。剪贴板可能记录凭据。
-- Shadowrocket 完整配置接受 SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS 的标准 TCP 子集。另提供实验性 VMess / VLESS WebSocket 和 VLESS Reality Vision 子集。Surge、Loon 限前四种。Stash 沿用下表子集。sing-box 和 Xray 在以上六种基础上允许部分 WS 参数，Xray 的 VMess 要求 AEAD。含无法保真转换的插件、认证、TLS 或传输字段会阻止整份链式配置。未实测所有协议组合。DNS、UDP、TUN 和系统绕过需按实际客户端另验。
+- 逐项查看[各格式可用协议和角色](protocol-acceptance.md#十四个目标)。例如 Shadowrocket、Surge、Stash 和 sing-box 的 HY2、TUIC v5 可作普通或前置，后置所需的 UDP 拨号尚待验证。Loon 的 gRPC 只能用于普通节点或普通配置。Xray 完整配置不接受 HY2，v2rayN 和 v2rayNG 可另建仅节点订阅尝试 HY2。遇到缺少、冲突或无法保真的参数，按明细更换合适的目标或调整选线，切勿取消 TLS 验证。DNS、UDP、TUN 和系统绕过需按实际客户端另验。
 - 不支持的链式选项无法发布。既有普通订阅、原目标的自定义分流和旧地址保持原义。请勿把普通配置或改名后的节点列表当作双跳替代品。
 
 ## 普通客户端兼容性矩阵
@@ -99,18 +106,18 @@ DNS 选项随客户端显示。Fake-IP 和 Redir-Host 未填写上游时使用�
 | --- | --- | --- | --- |
 | Clash Verge Rev / mihomo | YAML，远程配置 URL | Mihomo 1.19.31 校验和隔离双跳 | 手选、Fallback、URL-Test、Load-Balance。旧一键导入按原条件保留 |
 | FlClash / concord | YAML，配置页添加 URL | Concord 0.1.0+3 校验和隔离双跳 | 同上，另有 Smart 和长期权重。不可把其他策略当成 Smart |
-| Shadowrocket / shadowrocket | 原生 .conf 在「配置」添加远程配置，Base64 节点在首页添加 Subscribe | 分节、引用、FINAL、URI 解码、浏览器与二维码 | 完整配置手选，普通无两跳确认组。节点模式限通用四协议。链式 .conf 见上表 |
-| Stash / stash | YAML，远程配置 | YAML 回读、组引用和规则子集 | SS、VMess、Trojan、HTTP、SOCKS5。手选、Fallback、URL-Test。无来源 DNS 和远程规则集 |
-| 通用 / generic | 逐行 URI 或整份 Base64 | UTF-8、IPv6、重名、TLS、WS 和反向解码 | 四种通用协议加 HTTP(S)、SOCKS5、Hysteria2 子集。接收端需支持相应 URI |
+| Shadowrocket / shadowrocket | 原生 .conf 在「配置」添加远程配置，Base64 节点在首页添加 Subscribe | 分节、引用、FINAL、URI 解码、浏览器与二维码 | 完整配置手选，普通无两跳确认组。节点模式另支持简单 Mieru、AnyTLS、HY2、TUIC v5、认证 SOCKS5。链式 .conf 见上表 |
+| Stash / stash | YAML，远程配置 | YAML 回读、组引用和规则子集 | 15 种来源协议的受限子集。手选、Fallback、URL-Test。无来源 DNS 和远程规则集 |
+| 通用 / generic | 逐行 URI 或整份 Base64 | UTF-8、IPv6、重名、TLS、WS 和反向解码 | 四种通用协议加 HTTP(S)、SOCKS5、Hysteria2、AnyTLS、TUIC v5、Mieru 子集。接收端需支持相应 URI |
 | OpenClash / openclash | YAML，路由器配置订阅 | Mihomo 1.19.31 校验 | 路由器负责 DNS、端口、TUN 和管理接口，检查覆写设置 |
 | Clash Mi / clashmi | YAML，添加配置 URL | Mihomo 1.19.31 校验 | 保留 App 的端口和 TUN，内置内核版本待核对 |
 | Clash Meta for Android / cmfa | YAML，新建 URL 配置 | Mihomo 1.19.31 校验 | 检查 Android VPN、DNS 和 App 覆写 |
-| Surge / surge | 原生 .conf，配置 URL 或文件 | 分节、引用与 FINAL 顺序，参照 Surge 5 语法 | SS、HTTP(S)、SOCKS5、Trojan TCP，手选组。托管自动刷新待验 |
-| sing-box / singbox | 原生 JSON，远程配置 | 1.12.14 官方 check 校验合成样例，发布时做结构校验 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS。selector、路由动作，客户端补入站。普通配置无 detour |
-| Loon / loon | 导入完整 .lcf 或使用节点订阅 URL | 完整配置引用、规则、节点回读 | 完整配置手选，SS、HTTP(S)、SOCKS5、Trojan TCP，节点资源仅 SS 与 Trojan |
-| Quantumult X / quantumultx | 配置文件下载完整 .conf 或 server_remote 节点 | static 组、server_local 和 filter_local 顺序回读 | SS、HTTP(S)、SOCKS5、Trojan TCP，未实测 iOS 刷新，禁止作链式使用 |
-| v2rayN / v2rayn | Xray 自定义 JSON 手动导入，或 Base64 / URI 订阅分组 | JSON 路由检查、节点回读 | 完整配置单出站，更新重导。仅节点时用通用四协议，路由另设 |
-| v2rayNG / v2rayng | Xray 完整 JSON 订阅或 Base64 / URI 分组 | JSON 路由检查、节点回读 | 完整配置单出站，选中 CUSTOM。仅节点时用通用四协议，模拟器双跳见上表 |
+| Surge / surge | 原生 .conf，配置 URL 或文件 | 分节、引用与 FINAL 顺序 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS、AnyTLS、Snell、HY2、TUIC v5、SSH。注意版本门槛。托管自动刷新待验 |
+| sing-box / singbox | 原生 JSON，远程配置 | 1.12.14 官方 check 校验合成样例，发布时做结构校验 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS、AnyTLS、Hysteria 1/2、TUIC v5、SSH。selector、路由动作，客户端补入站。普通配置无 detour |
+| Loon / loon | 导入完整 .lcf 或使用节点订阅 URL | 完整配置引用、规则、节点回读 | 两种入口均接受 SS、SSR、HTTP(S)、SOCKS5、Trojan、Mieru、AnyTLS、VMess、VLESS、HY2、Snell 子集 |
+| Quantumult X / quantumultx | 配置文件下载完整 .conf 或 server_remote 节点 | static 组、server_local 和 filter_local 顺序回读 | SS、HTTP(S)、SOCKS5、Trojan、VMess、VLESS、Mieru、HY2、AnyTLS，未实测 iOS 刷新，禁止作链式使用 |
+| v2rayN / v2rayn | Xray 自定义 JSON 手动导入，或 Base64 / URI 订阅分组 | JSON 路由检查、节点回读 | 完整配置单出站，更新重导。仅节点时用通用四协议及 HY2，路由另设 |
+| v2rayNG / v2rayng | Xray 完整 JSON 订阅或 Base64 / URI 分组 | JSON 路由检查、节点回读 | 完整配置单出站，选中 CUSTOM。仅节点时用通用四协议及 HY2，模拟器双跳见上表 |
 
 ### 协议边界
 

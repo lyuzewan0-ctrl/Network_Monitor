@@ -149,7 +149,7 @@ test('Shadowrocket preserves Reality and WebSocket options with downstream guard
 test('Shadowrocket only drops incompatible unpinned combinations after selection, never a complete exit',async()=>{
  const {m,data,evidence,restart}=await chainClient('shadowrocket');
  const [a,b]=data.sources.s.nodes;
- a.config=rocketFront();b.config={...b.config,type:'mieru'};
+ a.config=rocketFront();b.config={...b.config,type:'wireguard'};
  const p=(await m.prepare()).public;
  assert.deepEqual(p.errors,[]);
  assert.equal(p.counts.pairs,1);
@@ -157,7 +157,7 @@ test('Shadowrocket only drops incompatible unpinned combinations after selection
  assert.equal(p.skipped[0].count,1);
  await assert.rejects(m.generate(p.token),/CONFIRM_REQUIRED/);
  const first=await m.generate(p.token,p.token);
- assert.doesNotMatch(first,/mieru|DIRECT|前置 f2/);
+ assert.doesNotMatch(first,/wireguard|DIRECT|前置 f2/);
  const next=await restart();
  a.name='new';await next.run();
  assert.equal(next.publishedLast.selected.length,1);
@@ -166,7 +166,7 @@ test('Shadowrocket only drops incompatible unpinned combinations after selection
  }
  b.config={...rocketFront(),'client-fingerprint':'unsupported'};
  await assert.rejects(next.run(),/BLOCKED/);
- a.config.type='mieru';
+ a.config.type='wireguard';
  assert.match((await next.prepare()).public.errors.join(' '),/无可转换的完整路径/);
  await assert.rejects(next.run(),/BLOCKED/);
  assert.equal(next.publishedLast.output,first);

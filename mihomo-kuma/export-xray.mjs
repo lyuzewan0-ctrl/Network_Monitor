@@ -6,6 +6,7 @@ function proxy(n,tag){
  const settings={};
  if(n.uuid){
   const user={id:n.uuid,...protocol==='vmess'?{security:n.cipher??'auto'}:{encryption:'none'}};
+  if(n.flow)user.flow=n.flow;
   settings.vnext=[{...server,users:[user]}];
  }else{
   if(n.username)server.users=[{user:n.username,pass:n.password}];
@@ -16,6 +17,16 @@ function proxy(n,tag){
  if(n.tls||protocol==='trojan'){
   streamSettings.security='tls';
   streamSettings.tlsSettings={serverName:n.sni??n.servername??n.server,alpn:n.alpn};
+ }
+ if(n.flow){
+  delete streamSettings.tlsSettings;
+  streamSettings.security='reality';
+  streamSettings.realitySettings={serverName:n.sni??n.servername,fingerprint:n['client-fingerprint'],
+   publicKey:n['reality-opts']['public-key'],shortId:n['reality-opts']['short-id']};
+ }else if(n['client-fingerprint'])streamSettings.tlsSettings.fingerprint=n['client-fingerprint'];
+ if(n.network==='grpc'){
+  streamSettings.network='grpc';
+  streamSettings.grpcSettings={serviceName:n['grpc-opts']['grpc-service-name']};
  }
  if(n.network==='ws'){
   const ws=n['ws-opts']??{};
@@ -60,6 +71,12 @@ export function xrayConfig({definitions,format,topology,groups},converted,issues
 }
 export function validateXray(doc,chain=true){
  const [exit,entry]=doc.outbounds;
+ for(const n of doc.outbounds){
+  const stream=n.streamSettings,real=stream?.realitySettings;
+  if(stream?.network==='grpc'&&!stream.grpcSettings?.serviceName||
+   stream?.security==='reality'&&(!real?.publicKey||!real.shortId||!real.serverName||!real.fingerprint||
+    n.settings.vnext?.[0]?.users?.[0]?.flow!=='xtls-rprx-vision'))throw Error('EXPORT_INVALID_FORMAT');
+ }
  const rules=doc.routing.rules;
  const tags=new Map(doc.outbounds.map(n=>[n.tag,n.protocol]));
  const supported=n=>['shadowsocks','http','socks','trojan','vmess','vless'].includes(n.protocol);

@@ -10,6 +10,7 @@ import {pathFixture} from '../mihomo-kuma/test/path-wire-fixture.mjs';
 
 const [target,...steps]=process.argv.slice(2);
 assert.ok(['cmfa','v2rayng'].includes(target));
+const mieru=process.env.NM_ANDROID_MIERU==='1';
 const cmfa=target==='cmfa',sdk=join(import.meta.dirname,'../diagnostics/research');
 const exec=promisify(execFile);
 const env={...process.env,ANDROID_ADB_SERVER_PORT:'15037',ANDROID_USER_HOME:join(sdk,'nm-user-v1'),ANDROID_SDK_HOME:join(sdk,'nm-user-v1')};
@@ -23,11 +24,11 @@ function replay(){
  const actions=['open','1600','maybe=permission_deny.*button',cmfa?'maybe=Running text':'maybe=Stop service'];
  for(const version of ['initial','updated','rollback']){
   actions.push(version,...cmfa?
-   ['tap=Profile text','620,247','tap=Update text','2400','downloaded','back','tap=Tap to start','maybe=^OK','3100']:
+   ['tap=Profile text','620,247','tap=Update text','2400','downloaded','back','tap=Tap to start','maybe=^OK',mieru?'9000':'3100']:
    ['tap=Open navigation','tap=Subscriptions','tap=Update subscriptions','options','tap=^OK$','2500','downloaded','back',
     'maybe=import sub','252,324','tap=Start service','maybe=^OK','2500']);
   actions.push(version==='updated'?'probe=f2/b1':'probe=f1/b1');
-  if(version==='initial'){
+  if(version==='initial'&&(!mieru||process.env.NM_NO_OUTAGE!=='1')){
    if(cmfa)actions.push('first-down','7000','probe=f2/b1');
    actions.push('all-down','probe=blocked','recover');
   }
@@ -48,7 +49,7 @@ if(!steps.length||steps[0]==='setup'){
  }
  steps.push(...replay());
 }
-const data=await profiles(target);
+const data=await profiles(target,mieru);
 let version='initial',fetches=0;
 const server=http.createServer((req,res)=>{
  if(req.url!=='/lab'+(cmfa?'.yaml':'.json'))return res.writeHead(404).end();
@@ -76,7 +77,7 @@ async function probe(expected){
   const {stdout}=await exec('curl',['-q','--noproxy','',cmfa?'--proxy':'--socks5-hostname','127.0.0.1:'+port,
    '-si','--max-time','5',wire.url.replace('/health','/traffic')],{windowsHide:true}).catch(()=>({stdout:''}));
   const path=stdout.match(/x-test-route: (\S+)/i)?.[1]??'blocked';
-  console.log('traffic',path,'rejected',wire.fronts.map(f=>f.blocked),'unexpected',wire.unexpected.length,'externalBlocked',wire.refused.length);
+  console.log('traffic',path,'health',wire.health.slice(-4),'rejected',wire.fronts.map(f=>f.blocked),'unexpected',wire.unexpected.length,'externalBlocked',wire.refused.length);
   if(expected==='blocked')assert.ok(wire.fronts.reduce((sum,f)=>sum+f.blocked,0)>prior);
   if(wire.unexpected.length)console.log([...new Set(wire.unexpected.map(s=>s.includes(':')?'rejected port '+s.split(':').at(-1):s))]);
   assert.equal(path,expected);assert.equal(wire.unexpected.length,0);
@@ -84,10 +85,26 @@ async function probe(expected){
 }
 const wire=await pathFixture({after:fn=>cleanup.push(fn)},ports);
 try{
+ if(mieru){
+  const {startInstance}=await import('../mihomo-kuma/geo-instance.mjs');
+  const {createServer}=await import('node:net');
+  for(const [i,front] of wire.fronts.entries()){
+   const socket=createServer().listen(0,'127.0.0.1');
+   await once(socket,'listening');
+   const {port}=socket.address();
+   await new Promise(r=>socket.close(r));
+   const listener={name:'entry',type:'mieru',listen:'127.0.0.1',port,transport:'TCP',users:{['u'+i]:'p'+i}};
+   const start=()=>startInstance({listeners:[listener],proxies:[front.config],rules:['MATCH,'+front.key]},{kernel:'mihomo'});
+   let core=await start();
+   front.reset=async()=>{await core.close();core=await start();};
+   cleanup.push(()=>core.close());
+   front.receiverPort=port;
+  }
+ }
  server.listen(0,'127.0.0.1');await once(server,'listening');
  cleanup.push(()=>server.close());
  for(const [guest,local] of [[ports.feed,server.address().port],[ports.back,wire.back.config.port],
-   [ports.destination,wire.destination],...wire.fronts.map((f,i)=>[ports.fronts[i],f.config.port])]){
+   [ports.destination,wire.destination],...wire.fronts.map((f,i)=>[ports.fronts[i],f.receiverPort??f.config.port])]){
   await adb('reverse','--no-rebind','tcp:'+guest,'tcp:'+local);
   cleanup.push(()=>adb('reverse','--remove','tcp:'+guest));
  }
@@ -102,7 +119,12 @@ try{
   else if(step==='back')await shell('input','keyevent','BACK');
   else if(step==='first-down')wire.fronts[0].disabled=true;
   else if(step==='all-down')for(const f of wire.fronts)f.disabled=true;
-  else if(step==='recover')for(const f of wire.fronts)f.disabled=false;
+  else if(step==='recover'){
+   for(const f of wire.fronts){
+    f.disabled=false;
+    if(mieru&&process.env.NM_RESTART_RECEIVER==='1')await f.reset();
+   }
+  }
   else if(step==='options'){
    const list=await ui();
    assert.ok(list.some(r=>r.label.startsWith('Update subscription')));

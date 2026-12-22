@@ -83,6 +83,28 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
    saved.push({api,links,first});
   });
  }
+ await t.test('Shadowrocket Mieru publication and redacted skipped paths',async()=>{
+  f.feed.front=[
+   ...[1,2].map(i=>({name:'测试前置'+i,type:'mieru',transport:'TCP',server:'127.0.0.1',port:18210+i,username:'lab'+i,password:'fixture-private'})),
+   {name:'未转换',type:'snell',version:4,psk:'fixture-private',server:'127.0.0.1',port:18213}
+  ];
+  await f.advance(3700000);
+  const {id}=await f.control('/export-profiles?target=shadowrocket',{action:'create',name:'Mieru 实验'});
+  await page.goto(origin+'/chain-export?target=shadowrocket&profile='+id);await ready();
+  const details=page.locator('#previewBody details').filter({hasText:'跳过与阻断明细'});
+  await details.locator('summary').click();
+  assert.match(await details.innerText(),/snell/);
+  assert.doesNotMatch(await details.innerText(),/fixture-private|127\.0\.0\.1/);
+  for(const width of [390,1280]){
+   await page.setViewportSize({width,height:850});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#generate')]);
+  const output=await readFile(await download.path(),'utf8');await download.delete();
+  assert.equal(output.match(/ = mieru,/g)?.length,2);
+  assert.equal(output.match(/chain=前置/g)?.length,4);
+  assert.doesNotMatch(output,/snell|DIRECT/);
+ });
  assert.deepEqual(errors,[]);
  await f.restart();
  for(const {api,links,first} of saved){

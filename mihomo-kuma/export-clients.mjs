@@ -42,9 +42,9 @@ export const TARGETS=Object.keys(clients);
 // even for the same application. Never infer the mode from a file extension.
 const textProfile={nodes:false,mime:'text/plain',extension:'conf',dns:['default'],rules:'有序域名、CIDR 和 FINAL',
  transports:'TCP，严格 TLS',protocols:['ss','http','socks5','trojan'],policies:['select']};
-const xray={...textProfile,formats:['xray'],validator:'xray',version:'Xray 26.11.9',extension:'json',mime:'application/json',
+const xray={...textProfile,extensions:[],frontOnly:[],formats:['xray'],validator:'xray',version:'Xray 26.11.9',extension:'json',mime:'application/json',
  chain:'sockopt.dialerProxy',rules:'单条完整路径，TCP，拒绝 UDP',protocols:['ss','http','socks5','trojan','vmess','vless'],
- transports:'TCP、TLS、WS',single:true};
+ transports:'TCP、TLS、WS、gRPC、Reality Vision 子集',single:true};
 const variants={
  shadowrocket:{...textProfile,formats:['shadowrocket'],validator:'shadowrocket',version:'Shadowrocket 原生配置',
   protocols:[...textProfile.protocols,'vmess','vless'],transports:'TCP、VMess/VLESS WebSocket、VLESS Reality Vision 子集，链式拒绝 UDP 转发',chain:'chain',policies:['select','fallback'],
@@ -58,6 +58,28 @@ const variants={
  v2rayng:{...xray,importMode:'自定义 JSON 配置或完整配置订阅，本地 SOCKS 10808，先核对 App 导入结果'},
  openclash:{chain:'dialer-proxy'},clashmi:{chain:'dialer-proxy'},cmfa:{chain:'dialer-proxy'}
 };
+// Additions are opt-in at publication, even on existing subscriptions. QUIC
+// landings require a proven UDP-capable dialer, so only offer the first hop.
+function extend(c,types,description){
+ c.extensions=types.split(' ');
+ c.protocols=[...c.protocols,...c.extensions];
+ c.transports+='；实验性 '+description;
+ c.frontOnly=c.protocols.filter(t=>['hysteria','hysteria2','tuic','wireguard'].includes(t));
+}
+extend(variants.shadowrocket,'mieru hysteria2 tuic','Mieru TCP、HY2、TUIC v5（普通或前置）');
+variants.shadowrocket.frontOnly.push('mieru');
+extend(clients.generic,'mieru anytls tuic','mierus 简单链接、AnyTLS、TUIC v5');
+extend(clients.shadowrocket,'mieru anytls hysteria2 tuic socks5','mierus 简单链接、AnyTLS、HY2、TUIC v5、认证 SOCKS5');
+clients.shadowrocket.rocketFeed=true;
+for(const id of ['v2rayn','v2rayng'])extend(clients[id],'hysteria2','HY2 单端口');
+extend(clients.stash,'mieru anytls vless hysteria2 tuic snell ssh ssr hysteria wireguard','SSR、Hysteria、WireGuard、Mieru TCP、AnyTLS、VLESS、HY2、TUIC v5、Snell、固定主机密钥 SSH');
+extend(clients.singbox,'anytls hysteria2 tuic ssh hysteria','Hysteria、AnyTLS、HY2、TUIC v5、固定主机密钥 SSH、gRPC、Reality Vision，链式拒绝业务 UDP');
+extend(clients.surge,'anytls vmess vless snell hysteria2 tuic ssh','AnyTLS、VMess AEAD、VLESS 含 gRPC（iOS 6 / Mac 6.12 起）、Snell、HY2、TUIC v5、固定公钥 SSH');
+const loonExtra='mieru anytls vmess vless hysteria2 snell ssr';
+extend(clients.loon,'http socks5 '+loonExtra,'HTTP(S)、SOCKS5、SSR、Mieru TCP、AnyTLS、VMess、VLESS、HY2、Snell、gRPC（仅普通）');
+extend(variants.loon,loonExtra,'gRPC（仅普通）、SSR、Mieru TCP、AnyTLS、VMess、VLESS、HY2、Snell');
+const qx={...textProfile,validator:'qx-conf',formats:['qx-conf'],version:'Quantumult X sample.conf',importMode:'配置文件 → 下载完整配置，规则模式。server_remote 只更新服务器'};
+for(const c of [clients.quantumultx,qx])extend(c,'mieru anytls vmess vless hysteria2','Mieru TCP、AnyTLS、VMess AEAD、VLESS、HY2');
 // Evidence belongs to one tested target. Sharing a renderer or validator
 // does not automatically grant new applications the same verification.
 const mihomo='Mihomo 1.19.31',xrayBuild='Xray 26.11.9';
@@ -90,7 +112,7 @@ for(const id of ['stash','surge'])clients[id].experimentalTemplates=true;
 for(const [id,mode] of Object.entries({
  shadowrocket:{...variants.shadowrocket,policies:['select'],importMode:'配置 → 添加远程 .conf，使用配置分流。首页 Subscribe 只更新节点'},
  loon:{...variants.loon,importMode:'配置 → 导入完整 .lcf，使用规则模式'},
- quantumultx:{...textProfile,validator:'qx-conf',formats:['qx-conf'],version:'Quantumult X sample.conf',importMode:'配置文件 → 下载完整配置，规则模式。server_remote 只更新服务器'},
+ quantumultx:qx,
  v2rayn:variants.v2rayn,v2rayng:variants.v2rayng
 })){
  const {chain,...native}=mode;

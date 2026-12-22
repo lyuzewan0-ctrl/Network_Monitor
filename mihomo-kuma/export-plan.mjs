@@ -33,6 +33,21 @@ export function encodePlan(plan,built){
  if(['sing-box','surge','shadowrocket','loon-conf','qx-conf','xray'].includes(client.validator))return nativeConfig(plan,built);
  const clean={mode:'rule',proxies:plan.definitions,'proxy-groups':groups,rules};
  if(client.validator==='stash'){
+  for(const n of clean.proxies){
+   if(n.type==='ssh'){n.user=n.username;delete n.username;}
+   if(n.type==='hysteria'){
+    n['up-speed']=parseInt(n.up,10);n['down-speed']=parseInt(n.down,10);
+    delete n.up;delete n.down;
+   }
+   if(n.type==='mieru')n.transport='tcp';
+   if(n.type==='tuic')n.version=5;
+   if(n.type==='hysteria2'){n.auth=n.password;delete n.password;}
+   if(n.type==='vless'){
+    if(n.servername){n.sni=n.servername;delete n.servername;}
+    delete n.alterId;delete n.cipher;
+    if(n.encryption==='none')delete n.encryption;
+   }
+  }
   const tags=new Set(['DIRECT','REJECT',...groups.map(g=>g.name),...plan.definitions.map(n=>n.name)]);
   for(const group of groups){
    if(!group.proxies.length||group.proxies.some(n=>!tags.has(n)))built.errors.push('Stash 存在无法映射的组成员');
@@ -57,7 +72,7 @@ export function verifyFormat(config,output,client){
  if(client.experimental&&client.chain&&client.formats[0]!=='clash'&&!config.topology?.edges?.length)throw Error('EXPORT_INVALID_FORMAT');
  if(!client.formats.includes(config.format??'clash'))throw Error('EXPORT_INVALID_FORMAT');
  if(['sing-box','surge','shadowrocket','loon-conf','qx-conf','xray'].includes(client.validator))return validateNative(config,output);
- if(client.nodes)return validateNodes(config,output);
+ if(client.nodes)return validateNodes(config,output,client);
  if(client.validator==='stash'){
   if(!isDeepStrictEqual(yaml.parse(output),config)||!config.proxies.length)throw Error('EXPORT_INVALID_FORMAT');
   return;

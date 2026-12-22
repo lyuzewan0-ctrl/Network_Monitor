@@ -21,7 +21,7 @@ import {validateExport} from './export-validation.mjs';
 import {clientFor,clients,registryFor,clientSettings,exportTarget,isFixed} from './export-clients.mjs';
 import {applyScene,catalog,scenes,presets,scenario,defaultsFor} from './export-scenes.mjs';
 import {conversionCopy,rebuildTemplate,parseTemplate,fetchTemplate,revision,describeTemplate,withVersion,convertIni,cacheRules,editableCopy,diffTemplate} from './template-library.mjs';
-import {selectCompatible,rocketSelection} from './export-nodes.mjs';
+import {selectCompatible} from './export-compatibility.mjs';
 import {inspectChain} from './export-chain.mjs';
 import {exportPlan,encodePlan,verifyFormat} from './export-plan.mjs';
 // Desktop preflight and legacy UI fixtures iterate only the two chain targets.
@@ -245,8 +245,12 @@ export class ExportManager{
    const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
    viable=this.state.last.selected.filter(n=>eligible.has(n.id));
   }
+  if(reviewed&&!this.ordinary){
+   const order=new Map(reviewed.ids.map((key,i)=>[key,i]));
+   selection.selected.sort((a,b)=>order.get(a.id)-order.get(b.id));
+  }
   const reviewIds=selection.selected.map(n=>n.id);
-  const skipped=this.ordinary?selectCompatible(selection,data):rocketSelection(selection,data,s);
+  const skipped=selectCompatible(selection,data,s,this.ordinary);
   const bound=s.templateId?revision(this.templates(),s.templateId,s.templateHash):null;
   const template=bound&&bound.format!=='ini'?rebuildTemplate(bound,s):null;
   if(template?.destination&&template.destination!==this.target)selection.errors.push('该转换副本属于其他客户端，请使用原模板重新转换。');
@@ -254,8 +258,6 @@ export class ExportManager{
   if(reviewed&&!this.ordinary){
    // Recheck exclusions, proofs, versions and quotas without replacing the
    // reviewed membership in response to a new measurement.
-   const order=new Map(reviewed.ids.map((key,i)=>[key,i]));
-   selection.selected.sort((a,b)=>order.get(a.id)-order.get(b.id));
    if(s.mode==='follow'&&s.scope==='pool'&&selection.selected.some(n=>!n.pairMonitored&&!n.pinned))selection.errors.push('当前链式监控池已轮换，请重新预览');
    selection.settings=s;
   }
@@ -286,6 +288,19 @@ export class ExportManager{
    if(plan.rules.length>500)selection.warnings.push('业务出口摘要仅展示前 500 条规则，生成时保留完整顺序。');
   }
   const risks=skipped.map(({reason,count})=>'跳过 '+count+(this.ordinary?' 个节点':' 条完整组合，不补入其他路径')+' · '+reason);
+  // Each new protocol and role needs its own review. A legacy blanket
+  // confirmation must not enroll a subscription into an expanded dialect.
+  const extensions=plan.definitions.filter(n=>client.extensions?.includes(n.type)||
+    client.validator==='sing-box'&&n.udp!==undefined&&['vmess','vless','trojan','ss'].includes(n.type)||
+    ['loon','loon-conf'].includes(client.validator)&&n.type==='trojan'&&['ws','grpc'].includes(n.network)||
+    ['xray','sing-box','stash'].includes(client.validator)&&(n.network==='grpc'||n.flow||n['client-fingerprint']||n['ws-headers']||n['ws-path']||n.type==='vless'&&(n.alterId!==undefined||n.encryption!==undefined)));
+  const roles=[...new Set(extensions.map(n=>n.type+' '+(this.ordinary?'普通':n['dialer-proxy']?'后置':'前置')))].sort();
+  for(const role of roles)risks.push('实验性协议 · '+role+' · '+s.format+'，请核对客户端版本、认证、传输及刷新，尚未验证设备。');
+  // Include both ends. Even a credential change on a non-extended landing
+  // changes the approved path. The digest stays in the encrypted record.
+  const extensionHash=extensions.length?configHash(plan.definitions.map(({name,...node})=>node)):null;
+  if(!this.ordinary&&s.target==='cmfa'&&plan.definitions.some(n=>n.type==='mieru'))
+   risks.push('CMFA 2.11.38 的 Mieru 前置在模拟器更新后曾无法连接，即使健康探测成功也须检查实际流量。请在隔离设备复验，勿用于日常流量。');
   if(client.validator==='shadowrocket'){
    if(plan.definitions.some(n=>n['reality-opts']))risks.push('实验性 Reality Vision。请核对客户端是否完整识别公钥、短 ID、指纹和 Vision。');
    if(plan.definitions.some(n=>n.network==='ws'))risks.push('实验性 WebSocket。请核对客户端中的路径、Host 和 TLS。');
@@ -339,7 +354,7 @@ export class ExportManager{
    risks.push('已记录的出口 IP 变化或证据缺失，请重新核对。');
   if(!automatic&&freshRoute&&Object.values(s.business).includes('DIRECT'))risks.push('已选择显式直连。请核对业务优先级和兜底。');
   const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
-  const token=configHash({nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
+  const token=configHash({nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,reviewIds,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
@@ -365,7 +380,7 @@ export class ExportManager{
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
-  return {config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+  return {extensionHash,config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
@@ -435,6 +450,7 @@ export class ExportManager{
  });}
  checkRecord(record){
   const c=clientFor(this.target,this.ordinary,record.settings.format);
+  if(record.extensionHash&&!record.accepted?.some(r=>r.startsWith('实验性协议 · ')))throw Error('EXPORT_INVALID_RECORD');
   if(!needsConsent(c,record.settings))return;
   clientSettings(this.target,this.ordinary,record.settings);
   if(!record.accepted?.includes(experimentalWarning(c))||record.settings.format!==(record.config.format??'clash')||
@@ -450,7 +466,7 @@ export class ExportManager{
    let graph=config.topology;
    if(settings.format==='clash'){
     if(configHash(yaml.parse(record.output))!==record.configHash)throw Error();
-    graph=inspectChain({client:c,config,definitions:config.proxies,groups:config['proxy-groups'],rules:config.rules,paths,free});
+    graph=inspectChain({readback:true,client:c,config,definitions:config.proxies,groups:config['proxy-groups'],rules:config.rules,paths,free});
    }
    const via=new Map(graph.edges);
    if(via.size!==new Set(paths.map(n=>n.name)).size||paths.some(n=>!n.name||!via.get(n.name)||
@@ -485,6 +501,7 @@ export class ExportManager{
   const {config,selection,aliases}=prepared,old=this.state.last;
   if(automatic){
    this.checkExits(s,selection.selected);
+   if((old.extensionHash??null)!==prepared.extensionHash)throw Error('EXPORT_PREVIEW_BLOCKED');
    if(prepared.public.risks.some(r=>!old.accepted?.includes(r)))throw Error('EXPORT_PREVIEW_BLOCKED');
   }
   const hash=configHash(config),changed=!old||hash!==old.configHash;
@@ -528,7 +545,7 @@ export class ExportManager{
   if(old&&changed)next.previous=old;
   const confirmed=s.templateId?{...s,templateHash:prepared.public.template.hash}:s;
   const regionFallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
-  next.last={at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
+  next.last={extensionHash:prepared.extensionHash,at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
   this.checkRecord(next.last);
   if(!automatic){delete next.draft;delete next.draftAt;}
   await this.commit(next,changed);

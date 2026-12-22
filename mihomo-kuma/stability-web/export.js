@@ -537,6 +537,13 @@ function fold(parent,title){
 function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewBody');root.replaceChildren();
  if(p.client)root.append(E('p',[p.client.label,p.client.format,p.client.version,p.client.level].join(' · ')));
  tools?.preview(p);
+ if(p.compatibility){
+  const {before,after,backs,issues}=p.compatibility;
+  root.append(E('p','兼容筛选 · '+(ordinary?'节点':'完整路径')+' '+before+' → '+after));
+  if(backs.length)table(fold(root,'各后置剩余路径'),['后置代号','筛选前','保留'],backs.map(b=>[b.back,b.before,b.after]));
+  if(issues.length)table(fold(root,'跳过与阻断明细 · '+issues.length),['处理','前置代号','协议与位置','后置代号','格式','分类','原因','建议'],
+   issues.map(i=>[i.blocked?'阻断':'跳过',i.front,i.protocol+' · '+i.role,i.back,i.format,i.category,i.reason,i.advice]));
+ }
  if(tools&&!capability.nodes)root.append(E('p',tools.describe(p)));
  if(!ordinary&&p.policies?.length)root.append(E('p','后置 '+p.counts.backs+' 个 · '+p.policies.map(g=>g.name+' '+g.members.length+' 条 / '+policyTypes[g.type][0]).join('，')));
  if(p.routes?.length)table(fold(root,'业务出口与规则顺序'),['顺序','业务','出口','规则数'],p.routes.map((r,i)=>[i+1,r.label,(p.routing?.initialReject&&r.target!=='REJECT'?'初始拒绝 → ':'')+r.target,r.count]));
@@ -966,7 +973,8 @@ function displayFormat(format){
   filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
   $('publishedDownload').download=filename;
  }
- $('compatibility').textContent=c.importMode+' · '+c.level+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
+ $('compatibility').textContent=c.importMode+' · '+c.level+' · '+c.protocols.join('、')+'。'+c.transports+
+   (!ordinary&&c.frontOnly?.length?'。仅可用作前置 '+c.frontOnly.join('、'):'')+(c.nodes?'。仅更新节点，分流与 DNS 由客户端管理。':'')+
    (c.experimental?'。实验性发布，需在本次预览中确认。':c.experimentalTemplates?'。新内置模板为实验性功能，待真机验证，发布前需确认。':'');
 }
 function setupClient(s){

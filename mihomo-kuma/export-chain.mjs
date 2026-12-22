@@ -1,4 +1,4 @@
-import {checkNode,safeField} from './export-nodes.mjs';
+import {checkConversion} from './export-compatibility.mjs';
 import {ruleParts} from './export-template.mjs';
 
 // Check the *expanded* graph, including groups introduced by templates. A
@@ -33,13 +33,17 @@ export function inspectChain(plan){
    continue;
   }
   try{
-   if(node.udp===false&&client.validator!=='stash')delete node.udp;
-   checkNode(node,client);
-   if(['surge','shadowrocket','loon-conf'].includes(client.validator)){
-    if(node.network==='ws'&&client.validator!=='shadowrocket'||node.alpn)throw Error('传输参数不支持');
-    for(const field of [node.password,node.username])if(field!==undefined)safeField(field);
+   if(plan.readback&&client.validator==='stash'){
+    if(node.type==='ssh'&&node.username===undefined){node.username=node.user;delete node.user;}
+    if(node.type==='hysteria'&&node.up===undefined&&node.down===undefined){
+     node.up=node['up-speed']+' Mbps';node.down=node['down-speed']+' Mbps';
+     delete node['up-speed'];delete node['down-speed'];
+    }
+    if(node.type==='mieru'&&node.transport==='tcp')node.transport='TCP';
+    if(node.type==='hysteria2'&&node.auth!==undefined&&node.password===undefined){node.password=node.auth;delete node.auth;}
+    if(node.type==='tuic'&&node.version===5)delete node.version;
    }
-   if(client.validator==='xray'&&node.type==='vmess'&&node.alterId)throw Error('VMess 仅支持 AEAD');
+   checkConversion(node,client,!!via,true);
   }catch(err){
    const reason=/^[\u4e00-\u9fff A-Za-z0-9]+$/.test(err.message)?err.message:'连接参数无法无损转换';
    throw Error((via?'后置':'前置')+'无法转换 · '+reason+'。请调整入选组合。');

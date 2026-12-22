@@ -4,9 +4,13 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const ports={fronts:[18901,18902],back:18903,destination:18904,feed:18905};
-export async function profiles(target){
+export async function profiles(target,mieru=false){
  const node=(name,port)=>({config:{name,type:'http',server:'127.0.0.1',port}});
  const wire={fronts:ports.fronts.map((port,i)=>node('f'+(i+1),port)),back:node('b1',ports.back)};
+ if(mieru){
+  if(target!=='cmfa')throw Error('Mieru replay requires CMFA');
+  for(const [i,{config}] of wire.fronts.entries())Object.assign(config,{type:'mieru',transport:'TCP',username:'u'+i,password:'p'+i});
+ }
  const {m,evidence}=await chainClient(target,wire);
  const policy=['openclash','cmfa','clashmi'].includes(target)?
   {type:'fallback',interval:2,url:'http://127.0.0.1:'+ports.destination+'/health',timeout:1500}:{type:'select'};

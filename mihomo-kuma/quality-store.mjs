@@ -120,15 +120,16 @@ export class QualityStore{
     for(const r of rows)if(excludedAt(rules,node,r.at)){r.outcome='invalid';r.basis='manual';}
     return rows;
   }
-  history(id,version,days,now,c,node){
+  history(id,version,days,now,c,node,scores){
     check(typeof id==='string'&&typeof version==='string'&&[1,7,30,90,365].includes(days));
     const data=downloads(this.db,now-days*DAY+1,now);
     const rows=this.visible(data.forNode(id,node??{configVersion:version}),node??{key:id.split(':')[1]},this.exclusions());
     const hourly=Array.from({length:24},()=>[]);
     for(const r of rows)hourly[new Date(r.at).getHours()].push(r);
-    return {rows,summary:stats(rows,c),addresses:addressStats(rows,c),hourly:hourly.map(a=>stats(a,c))};
+    const score=id.startsWith('chain:')?scores?.chain:scores?.ordinary;
+    return {rows,summary:stats(rows,c,score),addresses:addressStats(rows,c,score),hourly:hourly.map(a=>stats(a,c,score))};
   }
-  ranking(nodes,days,now,c){
+  ranking(nodes,days,now,c,scores){
     check([1,7,30,90,365].includes(days));
     const data=downloads(this.db,now-days*DAY+1,now);
     const claimed=new Set(),rules=this.exclusions();
@@ -137,12 +138,12 @@ export class QualityStore{
       const rows=this.visible(data.forNode(id,node),node,rules);
       for(const r of rows)claimed.add(r.id);
       return {id,configVersion,name,kind,region,online,p95,riskScore,samples,excluded,
-        ...quality(node,stats(rows,c),c)};
+        ...quality(node,stats(rows,c,scores?.[kind]),c)};
     });
     for(const [id,list] of data.groups){
       for(const [configVersion,rows] of Map.groupBy(list.filter(r=>!claimed.has(r.id)),r=>r.version)){
         this.visible(rows,{key:id.split(':')[1]},rules);
-        result.push({id,configVersion,name:rows.at(-1).name,kind:id.split(':')[0],archived:true,...stats(rows,c)});
+        result.push({id,configVersion,name:rows.at(-1).name,kind:id.split(':')[0],archived:true,...stats(rows,c,scores?.[id.split(':')[0]])});
       }
     }
     return result.sort((a,b)=>(b.score??-1)-(a.score??-1));

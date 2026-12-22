@@ -36,14 +36,13 @@ export function downloads(db,start,now){
   return {...settings,groups,forNode,full};
 }
 
-export function addressStats(rows,c){
+export function addressStats(rows,c,score){
   return [...Map.groupBy(rows,r=>r.endpoint??r.host??'')].map(([address,group])=>({
-    address,hostOnly:!group[0].endpoint,...stats(group,c)
+    address,hostOnly:!group[0].endpoint,...stats(group,c,score)
   }));
 }
 
-// Different servers can have very different ceilings. Do not compare a partial
-// circuit against a complete circuit in automatic quality rotation.
+// Diagnostic field for custom rules. Built-in ranking accepts partial circuits.
 export function balanced(rows,c){
   if(!c.cross)return true;
   const counts=new Map(addresses(c).map(url=>[url,0]));

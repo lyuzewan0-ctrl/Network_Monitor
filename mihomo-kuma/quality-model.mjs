@@ -1,3 +1,4 @@
+import {formula} from './rule-formula.mjs';
 import {isIP} from 'node:net';
 import {createHash} from 'node:crypto';
 
@@ -150,7 +151,12 @@ export function classify(rows){
   return rows;
 }
 
-export function stats(rows,config){
+export const downloadFormula='(0.6 * mean + 0.4 * p20) / (1 + downsideCV)';
+
+const defaultScore=formula(downloadFormula,['mean','p20','downsideCV']);
+
+// Quality always includes valid failures, even for a success-only dashboard.
+export function stats(rows,config,score=defaultScore){
   if(rows.some(r=>!r.outcome))rows=classify(rows.map(r=>({...r})));
   const zeroFailures=config.zeroFailures!==false;
   const ok=rows.filter(r=>r.outcome==='success'),valid=rows.filter(r=>r.outcome!=='invalid');
@@ -158,12 +164,20 @@ export function stats(rows,config){
   const value=r=>r.outcome==='success'?r.mbps:0;
   const mean=a=>a.length?a.reduce((sum,r)=>sum+value(r),0)/a.length:null;
   const avg=mean(selected),tests=valid.length,count=ok.length;
-  const cv=selected.length<2||!avg?null:Math.sqrt(selected.reduce((sum,r)=>sum+(value(r)-avg)**2,0)/selected.length)/avg;
+  const variation=(a,m)=>a.length<2||!m?null:Math.sqrt(a.reduce((sum,r)=>sum+(value(r)-m)**2,0)/a.length)/m;
+  const cv=variation(selected,avg),effectiveAvg=mean(valid);
+  const effectiveCV=zeroFailures?cv:variation(valid,effectiveAvg);
+  // Nearest rank, consistent with P95.
+  const p20=tests?valid.map(value).sort((a,b)=>a-b)[Math.ceil(tests*.2)-1]:null;
+  const downsideCV=effectiveAvg>0?Math.sqrt(valid.reduce((sum,r)=>
+    sum+Math.max(0,effectiveAvg-value(r))**2,0)/tests)/effectiveAvg:null;
   const peak=selected.filter(r=>{const h=new Date(r.at).getHours();return h>=config.peakStart&&h<config.peakEnd;});
-  return {count,tests,attempts:rows.length,validFailures:tests-count,invalid:rows.length-tests,
-    effectiveAvg:mean(valid),successAvg:mean(ok),successRate:tests?count/tests:null,zeroFailures,
+  const result={count,tests,attempts:rows.length,validFailures:tests-count,invalid:rows.length-tests,
+    p20,downsideCV,effectiveCV,effectiveAvg,successAvg:mean(ok),successRate:tests?count/tests:null,zeroFailures,
     inherited:rows.filter(r=>r.inherited).length,avg,cv,peak:mean(peak),peakCount:peak.length,
     last:ok.at(-1)?.mbps??null,lastAt:ok.at(-1)?.at??null};
+  result.downloadScore=!tests?null:!count?0:score({...result,mean:effectiveAvg,cv:effectiveCV,successes:count});
+  return result;
 }
 
 export function quality(n,summary,c){

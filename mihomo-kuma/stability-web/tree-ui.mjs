@@ -45,6 +45,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
  const ranks=new Map(r.ranking.targets.map(n=>[n.key,n]));
  const visible=new Map(state.filtered.map(n=>[n.key,n]));
  const speed=state.columns.find(c=>c.key==='speed');
+ const download=state.columns.find(c=>c.key==='downloadScore');
  const variation=state.columns.find(c=>c.key==='speedCV');
  const fronts=new Map(r.tree.fronts.map(n=>[n.key,n.name]));
  for(const t of real)if(!fronts.has(t.frontKey))fronts.set(t.frontKey,t.name.split(' → ')[0]);
@@ -364,15 +365,15 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
   if(!open)continue;
   const wrap=el('div',null,'tree-paths'),table=el('table'),thead=el('thead'),tr=el('tr'),body=el('tbody');
   table.setAttribute('aria-label',name+' 的前置组合');
-  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],['failureRate','失败率'],['p95','P95 毫秒'],['speed',speed?.title??'均速 Mbps'],['speedCV','速度波动'],['','组合操作']]){
+  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],['failureRate','失败率'],['p95','P95 毫秒'],['speed',speed?.title??'均速 Mbps'],['speedCV','速度波动'],['downloadScore','下载质量分'],['','组合操作']]){
    const th=el('th');
    if(key===sortBy)th.setAttribute('aria-sort',dir===1?'ascending':'descending');
    if(!key)th.textContent=text;
-   else th.append(button(text+(sortBy===key?(dir===1?' ↑':' ↓'):''),()=>{dir=sortBy===key?-dir:key==='speed'?-1:1;sortBy=key;rebuild();},'tree-link'));
+   else th.append(button(text+(sortBy===key?(dir===1?' ↑':' ↓'):''),()=>{dir=sortBy===key?-dir:['speed','downloadScore'].includes(key)?-1:1;sortBy=key;rebuild();},'tree-link'));
    tr.append(th);
   }
   thead.append(tr);table.append(thead,body);wrap.append(table);group.append(wrap);
-  const value=t=>sortBy==='speed'?speed?.value(t):sortBy==='speedCV'?variation?.value(t):t[sortBy];
+  const value=t=>sortBy==='downloadScore'?download?.value(t):sortBy==='speed'?speed?.value(t):sortBy==='speedCV'?variation?.value(t):t[sortBy];
   shown.sort((a,b)=>value(a)==null?(value(b)==null?0:1):value(b)==null?-1:dir*(value(a)-value(b)));
   for(const t of shown){
    const path=el('tr'),front=labelFor(fronts,t.frontKey),fixed=g.locked.includes(t.frontKey);
@@ -392,8 +393,8 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
    actions.append(lock,exclude,button('加入导出',()=>exportPair(t),'tree-link'));
    path.append(td,el('td',stateText,outgoing||failed?'tree-out':stateText==='正式榜'?'tree-good':'tree-wait'),
      el('td',fmt(t.riskScore,2)),el('td',t.failureRate==null?'—':fmt(t.failureRate*100)+'%'),el('td',fmt(t.p95,0)),
-     el('td',fmt(speed?.value(t))),el('td',variation?.format(variation.value(t))??'—'),actions);
-   if(speed?.hint)path.children[5].title=path.children[6].title=speed.hint(t);
+     el('td',fmt(speed?.value(t))),el('td',variation?.format(variation.value(t))??'—'),el('td',fmt(download?.value(t))),actions);
+   if(speed?.hint)path.children[5].title=path.children[6].title=path.children[7].title=speed.hint(t);
    body.append(path);
   }
   const pending=g.locked.filter(key=>!paths.some(t=>t.frontKey===key));

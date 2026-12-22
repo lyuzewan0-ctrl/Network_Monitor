@@ -183,7 +183,7 @@ export function finishFocus(c,s,p,results,now){
   rows.push({frontKey:k,backKey:key});
   const group=s.focus.plan.find(g=>g.key===key);
   const fast=pref.groups&&exploreFast(s,group,c.candidateFronts(s,now));
-  if(!p.early)s.focus.next[key]=now+s.settings.rotationMs/(fast?2:1);
+  if(!p.early&&(!p.quality||p.quality.exchange))s.focus.next[key]=now+s.settings.rotationMs/(fast?2:1);
   s.focus.admitted??={};
   s.focus.admitted[key]??={};
   s.focus.admitted[key][k]=now;

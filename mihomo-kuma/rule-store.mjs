@@ -24,7 +24,7 @@ export function saveBook(store,input,now=Date.now()){
     let next;
     switch(input.action){
       case 'reset':next=defaultBook();break;
-      case 'rollback':next=history.find(v=>v.book.revision===input.to)?.book;break;
+      case 'rollback':next=structuredClone(history.find(v=>v.book.revision===input.to)?.book);break;
       case 'save':next=input.book;break;
       default:throw Error('INVALID_RULES');
     }
@@ -33,7 +33,7 @@ export function saveBook(store,input,now=Date.now()){
     const plan=next.plans.find(p=>p.id===next.active);
     if(plan.enabled&&([plan.ordinary,plan.chain].some(c=>c.mode==='auto')||plan.rules.some(r=>r.enabled&&r.run?.mode==='auto'))&&input.confirmAuto!==true)throw Error('CONFIRM_AUTO');
     const book={...next,revision:old.revision+1};
-    store.meta('ruleVersions',[{at:now,book:old},...history].slice(0,20));
+    store.meta('ruleVersions',[{at:now,book:store.meta('ruleBook')??old},...history].slice(0,20));
     store.meta('ruleBook',book);
     if(store.meta('ruleRequests'))store.meta('ruleRequests',{});
     return book;

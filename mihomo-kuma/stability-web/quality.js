@@ -143,7 +143,7 @@ const few=q=>(q.zeroFailures?q.tests:q.count)<2;
 function summaryText(q){
   if(!q)return '未加载匹配的测速资料';
   const status=!q.attempts?'尚未测速':!q.tests?'仅无效检测':!q.count?'测速全部失败':few(q)?'波动样本不足':'已测速';
-  return [status,basis(q),'成功 '+q.count+' / 有效 '+q.tests+' · 成功率 '+pct(q.successRate),
+  return [status,basis(q),'下载质量分 '+fmt(q.downloadScore,2)+' · P20 '+fmt(q.p20,2)+' Mbps · 下行波动率 '+pct(q.downsideCV),'成功 '+q.count+' / 有效 '+q.tests+' · 成功率 '+pct(q.successRate),
     '有效失败 '+q.validFailures+' · 无效 '+q.invalid+' · 继承 '+q.inherited,
     q.lastAt?'最近成功 '+fmt(q.last,2)+' Mbps · '+date(q.lastAt):''].filter(Boolean).join(' · ');
 }
@@ -204,13 +204,16 @@ export function qualityColumns(s,scope,c){
   const item=n=>archive?n:lookup(view,n);
   if(view==='chain')s.columns.push(c('currentState','最近检测',n=>ui.status(n.currentState),ui.badge));
   s.columns.push({...c('speed',state?.config.zeroFailures===false?'成功均速 Mbps':'有效均速 Mbps',n=>item(n)?.avg,v=>fmt(v,2)),hint:n=>summaryText(item(n))},
-    c('speedCV','速度波动',n=>item(n)?.cv,pct),c('peak','晚高峰 Mbps',n=>item(n)?.peak,v=>fmt(v,2)),
+    c('speedCV','速度波动 CV',n=>item(n)?.cv,pct),
+    c('downloadScore','下载质量分',n=>item(n)?.downloadScore,v=>fmt(v,2)),
+    c('p20','P20 Mbps',n=>item(n)?.p20,v=>fmt(v,2)),c('downsideCV','下行波动率',n=>item(n)?.downsideCV,pct),
+    c('peak','晚高峰 Mbps',n=>item(n)?.peak,v=>fmt(v,2)),
     c('lastSpeed','最近 Mbps',n=>item(n)?.last,v=>fmt(v,2)),c('lastAt','最近测速成功',n=>item(n)?.lastAt,date),
     c('speedCount','测速成功 / 尝试',n=>item(n)?item(n).count+' / '+item(n).attempts:null));
 }
 export function qualityCell(td,key,row){
   const q=lookup(ui.view(),row);
-  if(['speed','speedCV','peak','speedCount'].includes(key))td.title=summaryText(row.archived?row:q);
+  if(['speed','speedCV','downloadScore','p20','downsideCV','peak','speedCount'].includes(key))td.title=summaryText(row.archived?row:q);
   if(key==='medianSpeed')td.title='按所选口径统计有均速的当前组合，点击名称查看各组合均速';
   if(key==='name'&&['ordinary','chain'].includes(ui.view())){
     const code=ui.view()==='ordinary'?row.effectiveRegion:row.exit?.current?row.exit.region:null;
@@ -284,7 +287,7 @@ function settingsForm(){
   <details><summary>测速地址与统计 · ${c.cross?'交叉':'单址'} · ${basis(c)}</summary>
   <label>交叉测速<input id="cross" type="checkbox" ${c.cross?'checked':''}></label>
   <label>有效失败按 0 Mbps 计算<input id="zeroFailures" type="checkbox" ${c.zeroFailures?'checked':''}></label>
-  <p class="hint">每次只测一个地址。交叉时按启用顺序循环，关闭时使用选中的单址。计零影响均速与波动，保存后同步用于跟随设置的规则、轮换及优选。</p>
+  <p class="hint">每次只测一个地址。交叉时按启用顺序循环，关闭时使用选中的单址。此选项影响显示均速和 CV。下载质量分、P20 和下行波动率始终计入有效失败。</p>
   <div id="endpoints"></div>
   <button type="button" id="addEndpoint">添加测速地址</button>
   <div class="hint">使用公开二进制文件或测速端点。地址保存在本机，请勿填写凭据。默认端口 443，不跟随重定向。</div>
@@ -483,7 +486,7 @@ async function historyChart(content,n,days,c){
     <p class="metric">${esc(summaryText(s))}</p>
     <p>有效均速 ${fmt(s.effectiveAvg,2)} · 成功均速 ${fmt(s.successAvg,2)} · 波动 ${pct(s.cv)} · 晚高峰 ${fmt(s.peak,2)}</p>
     ${plot(rows)}
-    <p class="hint">趋势仅连成功值。晚高峰 ${c.peakStart}–${c.peakEnd} 时计入 ${s.peakCount} 条。波动需要至少两条入选样本且均速大于零。不同站点会影响总均速和波动，请对照分站结果。旧记录仅能核实域名。</p>
+    <p class="hint">下载质量分、P20 和下行波动率将有效失败计零。趋势仅连成功值。晚高峰 ${c.peakStart}–${c.peakEnd} 时计入 ${s.peakCount} 条。波动需要至少两条入选样本且均速大于零。不同站点会影响总均速和波动，请对照分站结果。旧记录仅能核实域名。</p>
     ${rows.length?'<h3>各测速地址</h3>'+table(['地址','有效均速','成功均速','成功 / 有效','成功率','波动','无效'],addresses.map(a=>[a.address+(a.hostOnly?'（仅域名）':''),fmt(a.effectiveAvg,2),fmt(a.successAvg,2),a.count+' / '+a.tests,pct(a.successRate),pct(a.cv),a.invalid]))+
     '<details><summary>分时统计 · 服务器本地时间</summary>'+table(['时段','成功 / 有效','均速 Mbps','波动'],hourly.flatMap((h,i)=>h.attempts?[[i+'–'+(i+1)+' 时',h.count+' / '+h.tests,fmt(h.avg,2),pct(h.cv)]]:[]))+'</details>'+
     '<h3>窗口内全部记录 · '+rows.length+' 条</h3>'+table(['时间','判定','原始 Mbps','MiB','秒','结束原因','归因依据','下载地址','配置版本'],rows.reverse().map(r=>[date(r.at),{success:'成功',failure:'有效失败',invalid:'无效'}[r.outcome],fmt(r.mbps,2),mib(r.bytes),fmt(r.elapsed/1000,2),

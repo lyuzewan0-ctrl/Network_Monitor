@@ -10,7 +10,8 @@ import {currentRules} from '../rule-store.mjs';
 import {defaultBook,DAY,schema} from '../rule-model.mjs';
 import {snapshot} from '../stability-analysis.mjs';
 import {ordinaryDecisions} from '../exclusion-decisions.mjs';
-import {clearExpiredChoices} from '../quality-chain.mjs';
+import {ruleReport} from '../rule-reports.mjs';
+import {chainReview,clearExpiredChoices} from '../quality-chain.mjs';
 
 const NOW=1800000000000;
 const run=(f,verify=async()=>true)=>finishQuality(f.rotation,{healthyKeys:f.keys,now:f.now,clock:()=>f.now,verify});
@@ -27,28 +28,74 @@ test('preview produces an audit only without probes, membership, due date or bud
   assert.deepEqual(f.rotation.state().quality.events,undefined);
   await run(f);assert.equal(f.store.meta('qualityReviews').length,1);
 });
-test('quality exchange uses same cycle budget, recheck, cooling, withdrawal window and persisted history',async t=>{
+test('quality exchange keeps FIFO and regular clock, rechecks and records evidence without extra cooling',async t=>{
   const f=await ordinaryFixture(t,{now:NOW,mode:'auto'});
   let checks=0;
   assert.equal(await run(f,n=>{checks++;return n.key==='n5';}),true);
   const s=f.rotation.state(),p=s.profiles.ordinary;
   assert.equal(checks,1);assert.equal(s.nextDue,NOW+60000);assert.equal(s.roundAdmissions,1);
-  assert.equal(s.quality.cooldown.n0,NOW+14*DAY);assert.equal(s.quality.events.length,1);
-  assert.ok(p.active.n5&&!p.active.n0);assert.ok(!f.rotation.queue(s,p,NOW+10*DAY).includes('n0'));
+  assert.deepEqual(s.quality.cooldown,{});assert.equal(s.quality.events.length,1);
+  assert.ok(p.active.n5&&!p.active.n0);assert.equal(f.rotation.queue({...s,roundExitedKeys:[]},p,NOW+DAY).at(-1),'n0');
   assert.ok(f.store.meta('qualityReviews')[0].checks[0].applied);
   assert.ok(ordinaryDecisions(f.store).find(d=>d.kind==='quality_rotation').windows.some(([a])=>a<=NOW-7*DAY));
   assert.equal(await run(f),false);
+});
+test('quality quota ignores the regular batch limit and keeps the FIFO exchange atomic',async t=>{
+  const f=await ordinaryFixture(t,{now:NOW,mode:'auto'}),p=f.book.plans[0];
+  p.batch=1;p.ordinary.percent=50;
+  f.store.meta('ruleBook',f.book);
+  const s=f.rotation.state();
+  s.quality={events:[{key:'n5',at:NOW-1}],cooldown:{n5:NOW+DAY}};
+  f.rotation.save(s);
+  const view=ruleReport(f.store,null,{pool:'ordinary',book:f.book,builtin:true},NOW);
+  assert.equal(view.count,3);assert.deepEqual(view.selected,['n0','n1','n2']);
+  const verified=[];
+  assert.equal(await run(f,n=>{verified.push(n.key);return true;}),true);
+  assert.deepEqual(verified,['n5','n6','n7']);
+  assert.deepEqual(active(f),['n3','n4','n5','n6','n7']);
+  assert.equal(f.rotation.state().nextDue,NOW+60000);
+  const decision=ordinaryDecisions(f.store).find(d=>d.kind==='quality_rotation');
+  assert.equal(decision.data.outgoing[0].bottomRank,1);
+  assert.equal(decision.data.outgoing[0].downloadScore,view.checks[0].score);
+});
+test('with one FIFO substitute, a region exploration slot never displaces the lowest quality',async t=>{
+  const f=await ordinaryFixture(t,{now:NOW,mode:'auto'}),s=f.rotation.state(),p=s.profiles.ordinary;
+  f.book.plans[0].ordinary.percent=40;f.store.meta('ruleBook',f.book);
+  p.nodes.n1.region='HK';p.queue=['n5'];
+  s.regionRules={HK:{enabled:true,mode:'explore',limit:1,slots:1}};
+  const {review}=ordinaryReview(f.rotation,s,NOW,currentRules(f.store));
+  assert.deepEqual(review.selected,['n0']);
+});
+test('active formula is consistent across selected-window dashboard, forecast, custom actions and replay',async t=>{
+  const f=await ordinaryFixture(t,{now:NOW}),p=f.book.plans[0];
+  p.ordinary.formula='100 - p20 + downsideCV';
+  p.rules=[{name:'quality',enabled:true,action:'tag',scope:'ordinary',tag:'Q',when:{field:'downloadScore',op:'gt',value:95}}];
+  f.store.meta('ruleBook',f.book);
+  const rules=currentRules(f.store),config={...f.q.settings().config,zeroFailures:false};
+  const node={...f.nodes[0],kind:'ordinary',id:'ordinary:n0'};
+  const dashboard=f.q.ranking([node],7,NOW,config,rules.quality).find(r=>!r.archived);
+  const history=f.q.history(node.id,node.configVersion,7,NOW,config,node,rules.quality);
+  const forecast=ruleReport(f.store,null,{book:f.book,pool:'ordinary',builtin:true},NOW);
+  const row=forecast.checks.find(r=>r.key===node.key);
+  assert.deepEqual(row.ruleTags,['Q']);assert.equal(row.score,dashboard.downloadScore);
+  assert.equal(history.summary.downloadScore,row.score);assert.deepEqual(forecast.selected,['n1']);
+  await run(f);p.ordinary.formula='p20';
+  const replay=ruleReport(f.store,null,{pool:'ordinary',book:f.book,at:NOW});
+  assert.equal(replay.checks[0].draft.score,row.p20);assert.equal(replay.checks[0].score,row.score);
+  assert.deepEqual(replay.selected,forecast.selected);
 });
 test('failed replacement, changed policy and pinned rows cannot cause removal',async t=>{
   for(const scenario of ['reject','change','pin','region']){
     const f=await ordinaryFixture(t,{now:NOW,mode:'auto'});
     if(scenario==='pin')f.rotation.configure({pin:{key:'n0',pinned:true}},NOW);
     if(scenario==='region')f.rotation.configure({regionRules:{JP:{enabled:true,limit:5,slots:1,mode:'explore'}}},NOW);
-    assert.equal(await run(f,()=>{
+    const applied=await run(f,()=>{
       if(scenario==='change')f.store.meta('ruleBook',{...defaultBook(),revision:1});
       return scenario!=='reject';
-    }),false);
-    assert.deepEqual(active(f),f.keys);
+    });
+    assert.equal(applied,scenario==='pin');
+    if(applied)assert.deepEqual(active(f),['n0','n2','n3','n4','n5']);
+    else assert.deepEqual(active(f),f.keys);
   }
 });
 test('interrupted quality commit recovers within proof TTL, stale pending operation rolls back',async t=>{
@@ -86,7 +133,7 @@ test('rules are shared by ranking, queue filtering and quality guard without alt
   assert.equal(report.ranked[0].riskScore,30);
   assert.ok(!f.rotation.queue(s,s.profiles.ordinary,NOW).includes('n5'));
   const review=ordinaryReview(f.rotation,s,NOW,currentRules(f.store)).review;
-  assert.ok(review.checks[0].ruleFlags.protect);assert.deepEqual(review.selected,[]);
+  assert.ok(review.checks[0].ruleFlags.protect);assert.deepEqual(review.selected,['n1']);
 });
 
 async function chainFixture(t){
@@ -115,6 +162,21 @@ async function chainFixture(t){
   book.plans[0].chain.mode='auto';book.revision=1;store.meta('ruleBook',book);
   f.batch=batch;return f;
 }
+test('chain quota uses configured capacity even when not all slots are assigned',async t=>{
+  const f=await chainFixture(t),s=f.c.state();
+  s.settings.preferences.budget=50;
+  const review=chainReview(f.c,s,f.batch,NOW,currentRules(f.store));
+  assert.equal(review.capacity,50);assert.equal(review.count,3);
+  assert.equal(review.selected.length,3);
+});
+test('balanced matrix exposes scores and ranks without breaking the cross product',async t=>{
+  const f=await chainFixture(t);
+  const b={...f.batch,focus:false},s=f.c.state();
+  const review=chainReview(f.c,s,b,NOW,currentRules(f.store),f.c.evaluation(f.batch,NOW));
+  assert.deepEqual(review.selected,[]);assert.match(review.hold,/矩阵/);
+  assert.equal(review.checks.filter(n=>n.bottomRank).length,b.targets.length);
+  assert.deepEqual(f.c.batch(),f.batch);
+});
 test('independent custom chain exchange keeps the built-in quality clock and locked peers intact',async t=>{
   const f=await chainFixture(t),p=f.book.plans[0],first=f.batch.targets[0];
   p.chain.mode='off';
@@ -130,8 +192,8 @@ test('independent custom chain exchange keeps the built-in quality clock and loc
   assert.ok(!b.targets.some(x=>x.key===first.key));
   assert.ok(f.batch.targets.slice(1).every(x=>b.targets.some(y=>y.key===x.key)));
 });
-test('independent chain rechecks one FIFO front, keeps all other pairs, applies path cooldown and per-back event',async t=>{
-  const f=await chainFixture(t),prior=f.batch.targets[0];
+test('independent chain rechecks one FIFO front, keeps all other pairs, preserves regular clock and records quality evidence',async t=>{
+  const f=await chainFixture(t),prior=f.batch.targets[0],next=f.c.state().focus.next[prior.backKey];
   await f.run();
   const s=f.c.state(),b=f.c.batch();
   assert.equal(b.targets.length,15);
@@ -139,22 +201,22 @@ test('independent chain rechecks one FIFO front, keeps all other pairs, applies 
   assert.ok(f.batch.targets.slice(1).every(t=>b.targets.some(n=>n.key===t.key&&n.observationSince===t.observationSince)));
   assert.equal(s.quality.events.length,1);
   assert.equal(s.quality.events[0].back,prior.backKey);
-  assert.equal(s.quality.cooldown[prior.key],f.now+14*DAY);
+  assert.deepEqual(s.quality.cooldown,{});
+  assert.equal(s.focus.next[prior.backKey],next);
   assert.equal(f.store.meta('qualityReviews')[0].checks.find(n=>n.key===prior.key).applied,true);
 });
-test('multiple quality paths are revalidated across successive rounds within independent back caps',async t=>{
-  const f=await chainFixture(t);
-  const selected=[f.batch.targets[0]];
-  for(const row of f.batch.targets){
-    if(selected.some(n=>n.backKey===row.backKey||n.frontKey===row.frontKey))continue;
-    f.store.qualityDb.prepare('UPDATE samples SET mbps=1 WHERE target=?').run('chain:'+row.key);
-    selected.push(row);if(selected.length===4)break;
-  }
-  for(let i=0;i<7;i++)await f.run();
+test('several bottom paths on one back get different replacement fronts, revalidated across rounds',async t=>{
+  const f=await chainFixture(t),back=f.batch.targets[0].backKey;
+  f.book.plans[0].chain.percent=20;f.store.meta('ruleBook',f.book);
+  for(const n of f.batch.targets.filter(n=>n.backKey===back))
+    f.store.qualityDb.prepare('UPDATE samples SET mbps=1 WHERE target=?').run('chain:'+n.key);
+  for(let i=0;i<5;i++)await f.run();
   const events=f.c.state().quality.events;
-  assert.equal(events.length,3);assert.equal(new Set(events.map(e=>e.back)).size,3);
+  assert.equal(events.length,3);assert.ok(events.every(e=>e.back===back));
   assert.equal(f.c.batch().targets.length,15);
-  assert.equal(f.store.meta('qualityReviews').length,1);
+  const reviews=f.store.meta('qualityReviews');
+  assert.equal(reviews.length,1);
+  assert.equal(new Set(reviews[0].checks.filter(n=>n.applied).map(n=>n.replacement)).size,3);
 });
 test('a changed plan releases stale verification and does not spend a slot',async t=>{
   const f=await chainFixture(t),s=f.c.state(),key=f.batch.targets[0].key;
@@ -178,7 +240,7 @@ test('withdrawal reverses ordinary and exact chain membership, quotas, cooldowns
     assert.ok(!f.store.meta('qualityReviews')[0].checks.some(r=>r.applied));
   }
 });
-test('no verified replacement keeps the original chain combination and spends no weekly quota',async t=>{
+test('no verified replacement keeps the original chain combination and records no exchange',async t=>{
   const f=await chainFixture(t);f.reject=true;await f.run();
   assert.equal(f.c.batch().id,f.batch.id);assert.ok(!f.c.state().quality.events?.length);
   assert.match(f.store.meta('qualityReviews')[0].checks.find(n=>n.key===f.batch.targets[0].key).outcome,/复核失败/);

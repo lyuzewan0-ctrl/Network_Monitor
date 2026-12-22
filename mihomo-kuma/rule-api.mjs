@@ -14,6 +14,14 @@ export async function ruleRequest(store,req,url,send,readReport,invalidate){
   };
   try{
     if(req.method==='GET'){
+      const forecast=url.searchParams.get('forecast');
+      if(forecast){
+        const review=await report({pool:forecast,builtin:true,book:readBook(store)});
+        if(!review)return json(null);
+        const {mode,next,due,count,capacity,settings,note,hold,error,selected,checks}=review;
+        return json({mode,next,due,count,capacity,settings,note,hold,error,
+          rows:selected.map(key=>checks.find(n=>n.key===key))});
+      }
       const pool=url.searchParams.get('history');
       return json(pool?await report({pool,history:true}):catalog());
     }

@@ -3,7 +3,7 @@ import {isIP} from 'node:net';
 import {analyzeNode,observationReader,evaluationStart} from './stability-analysis.mjs';
 import {versionFilter} from './observation-policy.mjs';
 import {activeRules} from './manual-exclusions.mjs';
-import {measurements} from './rule-quality.mjs';
+import {measurements,normalizeQuality} from './rule-quality.mjs';
 
 const hour=3600000;
 function connections(store,pool,rows,now,windows){
@@ -61,6 +61,7 @@ export function ruleFacts(store,pool,rows,now,rules,opts={}){
   const conn=windows.length&&!opts.entry?connections(store,pool,rows,now,windows):new Map();
   const config=rules.plan[pool],maps=new Map(),cache=new Map();
   const state=opts.state??(relevant.length?store.meta(pool==='ordinary'?'rotation':'chain')?.quality:null);
+  normalizeQuality(state);
   let sources,reputation,shared;
   if(relevant.length||rules.plan.scores?.length){
     if(pool==='ordinary')sources=store.meta('sources')?.nodes;
@@ -88,7 +89,7 @@ export function ruleFacts(store,pool,rows,now,rules,opts={}){
     const duration=h||config.window*24;
     const needsSpeed=h?hours('speed').includes(h):rules.usesSpeed&&(relevant.some(r=>r.speed&&!r.run.hours)||rules.plan.scores?.length);
     if(needsSpeed&&!cache.has(duration))cache.set(duration,duration===config.window*24&&opts.data?opts.data:
-      measurements(store,pool,rows,{...config,window:duration/24},now));
+      measurements(store,pool,rows,{...config,window:duration/24},now,rules.quality[pool],true));
     const data=cache.get(duration);
     error??=data?.error;
     const list=rows.map((r,i)=>({...base[i],...conn.get(h)?.[i],...data?.stats.get(r.key)}));

@@ -88,7 +88,30 @@ function dataView(root,data){
 }
 function showData(root,title,data){root.append(E('h3',title));dataView(root,data);}
 function diagnosticRaw(root,data){const d=E('details');d.className='raw-diagnostic';d.append(E('summary','原始 JSON（仅诊断）'));d.addEventListener('toggle',()=>{if(d.open&&!d.dataset.loaded){d.dataset.loaded='1';d.append(action('复制原始 JSON',async()=>{await navigator.clipboard.writeText(JSON.stringify(data,null,2));$('message').textContent='诊断 JSON 已复制';}),E('pre',JSON.stringify(data,null,2)));}});root.append(d);}
+function qualityForecast(root,pool){
+ const box=section(root,'下载质量 · 预计轮换');
+ box.addEventListener('toggle',async()=>{
+  if(!box.open)return;
+  const body=E('div','正在读取当前名单…');
+  box.querySelector('div')?.remove();box.append(body);
+  try{
+   const q=await json('/api/rules?forecast='+pool);
+   if(!q){body.textContent='尚无监控名单';return;}
+   const mode={auto:'自动轮换',preview:'仅模拟',off:'已关闭'}[q.mode];
+   body.textContent=mode+' · 每 '+q.settings.interval+' 天评价近 '+q.settings.window+' 天，至少 '+q.settings.samples+' 次有效测速。'+
+    '容量 '+q.capacity+' × '+q.settings.percent+'%，本轮 '+q.count+' 个名额。'+
+    (q.next?'下次评价 '+(q.due?'已到期':date(q.next))+'。':'')+(q.error??q.hold??q.note??'');
+   if(q.mode==='off')return;
+   if(!q.rows.length){body.append(E('p','暂无可执行的替换建议。'));return;}
+   compactTable(body,q.rows.map(n=>({预计轮出:n.name,下载质量分:num(n.score),有效测速:n.tests,
+    'P20 Mbps':num(n.p20),下行波动率:pct(n.downsideCV),预计轮入:n.replacement})));
+   body.append(E('p','仅按当前名单估算，执行时重新核验。'));
+  }catch{body.textContent='暂时无法读取下载质量预计名单。';}
+ });
+ return box;
+}
 function planning(root,r){
+ qualityForecast(root,'ordinary');
  root.append(E('h3','入池与出口核验'),E('p',preparationProgress(r)),E('p','首次导入和补位按 FIFO 与标注地区名额一次补齐，入池即开始监测和计时。启用核验后每轮在后台最多查询 1 个节点，复用有效缓存。失败约一小时后重试，地区超额在正常轮换时逐步纠正。'));
  compactTable(section(root,'地区名额'),quotaRows(r.regions));
  compactTable(section(root,'保护条件'),protectionRows(r));
@@ -101,6 +124,7 @@ function planning(root,r){
  evidence(root,'地区探索暂缓依据',r.preview.deferred);evidence(root,'候选跳过依据',(r.preview.incomingTentative?r.preview.forecastSkipped??[]:r.preview.skipped??[]).map(n=>({...n,name:r.queue.find(q=>q.key===n.key)?.name??n.key})));
 }
 function chainPlanning(root,r){
+ qualityForecast(root,'chain');
  const p=r.preview;if(!p)return;
  root.append(E('h3','前置与后置预计轮换'),E('p',matrixProgressText(r)),E('p',p.waitingReason+'；预计时间是条件下限，不是执行承诺。最终出口地区在组合实际轮入后查询；前置入场复核不代表最终出口地区。'));
  for(const [axis,label] of [['fronts','前置'],['backs','后置']]){
@@ -142,8 +166,12 @@ function setup(){
 function column(key,title,value=key,format=v=>v??'—'){return {key,title,value:typeof value==='function'?value:r=>r[value],format};}
 const c=column;
 function exitFor(target){const e=state.chain?.exits?.find(e=>e.key===target.key&&e.version===target.configVersion);return e?{...e,current:e.verified&&state.chain.now>=e.at&&state.chain.now-e.at<state.chain.settings.exitEveryMs}:null;}
+const chainForecast=qualityForecast($('main'),'chain');
+$('table-wrap').before(chainForecast);
 function build(){
  const r=state.rotation,a=state.analysis,ch=state.chain,scope=$('scope').value;
+ chainForecast.hidden=state.view!=='chain'||scope!=='plan';
+ if(chainForecast.hidden)chainForecast.open=false;
  $('notice').textContent='';
  $('notice').hidden=true;
  const notice=message=>{if(message){$('notice').textContent=message;$('notice').hidden=false;}};
@@ -717,7 +745,8 @@ function settings(){
  const rules=section(root,'高级规则 · 下载质量轮换');
  const link=E('a','打开规则方案、模拟与回放');
  link.href=state.view==='chain'?'/rules?pool=chain':'/rules';
- rules.append(E('p','默认只模拟下载质量轮换。现有地区名额、固定保护和常规周期继续有效。'),link);
+ rules.append(E('p','下载质量分越高越好。默认仅模拟，按全池末位轮出，独立计时。'),link);
+ qualityForecast(rules,state.view);
  qualitySettings(root);
  reputationSettings(root);
  probeSettings(root);

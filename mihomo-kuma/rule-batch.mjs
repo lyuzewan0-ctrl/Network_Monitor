@@ -20,7 +20,6 @@ function relativeFacts(rows,key){
 }
 function resolve(flags){
   if(flags.protect){delete flags.preferExit;flags.holdQuality=true;flags.holdEarly=true;flags.holdExplore=true;}
-  if(flags.holdQuality)delete flags.preferQuality;
   if(flags.blockEntry)delete flags.preferEntry;
   if(flags.blockExport)delete flags.preferExport;
   if(flags.blockSelect)delete flags.preferSelect;

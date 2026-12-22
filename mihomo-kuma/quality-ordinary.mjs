@@ -6,7 +6,6 @@ import {planRegions} from './regions.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
 import {currentRules} from './rule-store.mjs';
 import {qualityPlan,due,archiveReview} from './rule-quality.mjs';
-import {DAY} from './rule-model.mjs';
 
 export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const p=s.profiles[s.currentProfile],store=rotation.store,g=geoState(store);
@@ -19,11 +18,11 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const hold=!s.enabled?'轮换已暂停':s.pending||s.roundAdmissions||rows.length!==ordinaryCapacity(s)?'等待名单稳定':
     producer?.state!=='running'||!(now-producer.heartbeat<=70000&&producer.heartbeat<=now)||
     !rows.every(n=>healthy.has(n.key)&&ready(n))||rows.filter(n=>n.currentState==='success').length<.8*rows.length?'采集或健康对照不足':null;
-  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run);
+  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run,ordinaryCapacity(s));
   const worst=review.selected.map(key=>rows.find(n=>n.key===key));
   const queue=p?rotation.queue(s,p,now,false,rules).filter(k=>ready(p.nodes[k])):[];
   const plan=planRegions({worst,active:rows,queue,nodes:p?.nodes??{},rules:s.regionRules,
-    fairness:s.fairness,regionOf,batch:Math.min(ORDINARY_BATCH,rules.plan.batch)});
+    fairness:s.fairness,regionOf,rankedOnly:!review.jobs,batch:review.jobs?Math.min(ORDINARY_BATCH,rules.plan.batch):review.count});
   for(const n of review.checks)if(review.selected.includes(n.key)){
     const i=plan.outgoing.findIndex(r=>r.key===n.key);
     if(i<0)n.reason='受地区、轮次名额或替补限制';
@@ -88,9 +87,13 @@ export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,
     for(const k of outgoing){delete profile.active[k];profile.queue.push(k);if(profile.waiting)profile.waiting[k]=at;}
     for(const k of incoming)profile.active[k]={enteredAt:null,observeUntil:null,pinned:false};
     for(const region of Object.keys(plan.awards))latest.fairness.last[region]=++latest.fairness.sequence;
-    const scores=plan.outgoing.map(n=>({...n,scoreStart:Math.min(n.scoreStart,now-(review.hours??c.window*24)*3600000),decision:'download_quality'}));
+    const scores=plan.outgoing.map(n=>{
+      const {downloadScore,p20,downsideCV,cv,mean,tests,bottomRank}=review.checks.find(r=>r.key===n.key);
+      return {...n,downloadScore,p20,downsideCV,cv,mean,tests,bottomRank,
+        scoreStart:Math.min(n.scoreStart,now-(review.hours??c.window*24)*3600000),decision:'download_quality'};
+    });
     rotation.prepare(latest,'quality_rotation',outgoing,incoming,scores,at,
-      {reviewAt:now,exchanges:run?Object.fromEntries(review.checks.filter(n=>outgoing.includes(n.key)).map(n=>[n.key,n.exchange])):undefined,downloadRevision:review.basis?.revision,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
+      {ranking:!run,capacity:review.capacity,count:review.count,formula:c.formula,reviewAt:now,exchanges:run?Object.fromEntries(review.checks.filter(n=>outgoing.includes(n.key)).map(n=>[n.key,n.exchange])):undefined,downloadRevision:review.basis?.revision,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
         evidence:review.checks.filter(n=>outgoing.includes(n.key))});
     latest.roundAdmissions=(latest.roundAdmissions??0)+incoming.length;
     latest.roundExitedKeys=[...(latest.roundExitedKeys??[]),...outgoing];

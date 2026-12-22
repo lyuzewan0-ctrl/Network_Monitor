@@ -1,7 +1,7 @@
 import {basicNotice} from './rule-model.mjs';
 import {finishQuality} from './quality-ordinary.mjs';
 import {currentRules} from './rule-store.mjs';
-import {sameDownloadRevision,decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
+import {normalizeQuality,sameDownloadRevision,decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {checkingExit} from './geo-campaign.mjs';
 import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './pool-capacity.mjs';
@@ -41,7 +41,7 @@ export function mixCandidateSources(queue,nodes) {
 }
 const summary = n => Object.fromEntries(['key','name','monitor_id','samples','failures','riskScore','p95',
   'consecutivePenalty','longestFailure','firstDetection','lastDetection','enteredAt','scoreStart','scoredAt',
-  'effectiveRegion','decision','explorationRegion','earlyEvidence','coverage','rankingEligible','rankingReasons','ruleTags','ruleRevision','ruleHits'].map(k=>[k,n[k]??null]));
+  'effectiveRegion','decision','explorationRegion','earlyEvidence','downloadScore','p20','downsideCV','cv','mean','tests','bottomRank','coverage','rankingEligible','rankingReasons','ruleTags','ruleRevision','ruleHits'].map(k=>[k,n[k]??null]));
 
 function allowedEarly(s,n,now,plan){
   return plan.early&&!n.ruleFlags?.holdEarly&&s.early?.evidence[n.key]?.count>=plan.minFailures&&earlyEligible(s,n.key,now);
@@ -143,7 +143,7 @@ export class Rotation {
   }
   // Normalize legacy independent windows on every read/write, including while
   // applying an already committed batch. Do not reset schedule or node history.
-  state() { const s=this.store.meta('rotation');if(s)s.window=s.period;return s; }
+  state() { const s=this.store.meta('rotation');if(s){s.window=s.period;normalizeQuality(s.quality);}return s; }
   save(s) { syncFrontFifo(s.profiles[s.currentProfile]);s.window=s.period;this.store.meta('rotation',s); }
   log(kind, data, at, status='applied', id=randomUUID()) {
     this.store.db.prepare('INSERT INTO rotation_log VALUES (?,?,?,?,?)').run(id,at,kind,status,JSON.stringify({...data,exclusionRevision:readPolicy(this.store).revision}));
@@ -167,7 +167,7 @@ export class Rotation {
       const s=this.state();
       if(s.lastStartedAt && now-s.lastStartedAt>FRESH_MS){s.recoveryAfter=now;resetEarly(s);}
       s.lastStartedAt=now;this.save(s);
-      // Regular, early and quality exchanges share the same round budget.
+      // Account for pending exchanges before allowing regular or early churn.
       const pending=s.pending?this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id):null;
       s.roundAdmissions=['rotation','early_rotation','quality_rotation'].includes(pending?.kind)?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
       s.roundExitedKeys=[];this.save(s);
@@ -364,7 +364,7 @@ export class Rotation {
       const policy=readPolicy(this.store);
       const quality=entry.kind==='quality_rotation';
       const policyRules=currentRules(this.store);
-      const qualityOK=!quality||((detail.exchanges&&detail.downloadRevision==null)||sameDownloadRevision(this.store,detail.downloadRevision))&&!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
+      const qualityOK=!quality||(detail.ranking||detail.exchanges)&&((detail.exchanges&&detail.downloadRevision==null)||sameDownloadRevision(this.store,detail.downloadRevision))&&!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
         incoming.every(k=>p.nodes[k]?.configVersion===detail.incoming.find(n=>n.key===k)?.configVersion);
       const unchanged=detail.ruleRevision==null||detail.ruleRevision===policyRules.revision;
       const valid=qualityOK&&(!s.admissionRollback||unchanged)&&(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;

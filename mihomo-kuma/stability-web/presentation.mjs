@@ -246,13 +246,13 @@ export function defaultColumns(view,scope,mode='weighted'){
  if(view==='ordinary'){
   if(scope==='queue')return ['name','position','admission','source','exitRegion','verification'];
   const rate=mode==='timeout'?'timeoutRate':'failureRate';
-  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','speedCV','rank','exitRegion'];
+  return ['name',scope==='all'?'admission':'currentState',...(mode==='weighted'?['riskScore',rate]:[rate,'riskScore']),'p95','speed','downloadScore','speedCV','rank','exitRegion'];
  }
  if(view==='chain')return ({
   tree:['city','ipRisk'],
   fronts:['name','adjustedRisk','rank','plan','p95','medianSpeed','verifiedPaths','samples'],
   backs:['name','adjustedRisk','rank','plan','exitRegion','p95','medianSpeed','verifiedPaths','samples'],
-  combinations:['name','currentState','riskScore','failureRate','p95','speed','speedCV','rank','exitRegion','exitStatus','samples'],
+  combinations:['name','currentState','riskScore','failureRate','p95','speed','downloadScore','speedCV','rank','exitRegion','exitStatus','samples'],
   plan:['name','axis','plan','decision','notBefore'],
   fifo:['name','position','status','plan']
  })[scope];
@@ -337,3 +337,6 @@ export function initializeAppearance() {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, {once: true});
   else bind();
 }
+
+Object.assign(fieldNames,{quality:'下载质量轮换',downloadScore:'下载质量分',score:'评分',p20:'P20 Mbps',downsideCV:'下行波动率',
+  cv:'波动 CV',mean:'均速 Mbps',tests:'有效测速',bottomRank:'末位排名',formula:'评分公式',capacity:'池容量',validFailures:'有效测速失败'});

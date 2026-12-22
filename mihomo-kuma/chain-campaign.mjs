@@ -1,7 +1,7 @@
 import {reviewMatrix} from './quality-chain.mjs';
 import {basicNotice} from './rule-model.mjs';
 import {currentRules,readBook} from './rule-store.mjs';
-import {decorate,filterEntries} from './rule-quality.mjs';
+import {normalizeQuality,decorate,filterEntries} from './rule-quality.mjs';
 import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
 import {treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
 import {preferences} from './chain-preferences.mjs';
@@ -73,7 +73,7 @@ export function aggregates(rows,axis,batch,{latencies=new Map()}={}){
 }
 export class ChainCampaign{
   constructor(store,{clock=Date.now,settings={},rng,check}={}){Object.assign(this,{store,clock,settings,rng,check});}
-  state(){return this.store.meta('chain');}
+  state(){const s=this.store.meta('chain');normalizeQuality(s?.quality);return s;}
   save(s){
     // UI settings are written by another process. Never overwrite a newer
     // setting with a state snapshot captured before that UI transaction.

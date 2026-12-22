@@ -115,14 +115,17 @@ for(const kind of ['ordinary','chain'])test(kind+' fingerprint continuity, evide
   if(kind==='chain')assert.equal(downloads(q.db,0,now).forNode(a.id,inheritObservation(b,{configVersion:'x',observationVersion:version(base,'other')})).length,0);
   const plan=defaultPlan();
   plan[kind].formula='effectiveAvg + successAvg + successRate + tests + cv';
-  plan[kind].samples=2;plan[kind].span=.5;
+  plan[kind].samples=2;
   plan.rules=['tag','protect','preferExport','triggerQuality'].map(action=>({action,enabled:true,name:action,scope:'all',tag:action==='tag'?'x':'',
    when:{join:'all',items:[{field:'tests',op:'ge',value:2},{field:'successRate',op:'lt',value:.8},{field:'zeroFailures',op:'eq',value:1}]}}));
   const r=qualityPlan(s,kind,[b],compilePlan(plan),now).checks[0];
   assert.equal(r.mean,6);assert.equal(r.score,21.5);assert.equal(r.tests,2);assert.equal(r.cv,1);
-  assert.ok(r.ruleFlags.protect&&r.ruleFlags.preferExport&&r.ruleFlags.triggerQuality);assert.deepEqual(r.ruleTags,['x']);
-  delete plan[kind].basis;compilePlan(plan);
-  assert.equal(measurements(s,kind,[b],plan[kind],now).stats.get('a').tests,0);
+  assert.ok(r.ruleFlags.protect&&r.ruleFlags.preferExport&&!r.ruleFlags.triggerQuality);assert.deepEqual(r.ruleTags,['x']);
+  plan[kind].ruleMetrics={exact:true,speed:5};
+  const policy=compilePlan(plan);
+  const custom=measurements(s,kind,[b],plan[kind],now,policy.quality[kind],true).stats.get('a');
+  assert.equal(custom.tests,0);assert.equal(custom.downloadScore,r.score);
+  assert.equal(measurements(s,kind,[b],plan[kind],now).stats.get('a').tests,2);
   if(kind==='ordinary'){
    const row={...b,active:true};readSpeeds(file,[row],'1week',now,[]);
    assert.equal(row.mbps,undefined);assert.equal(row.download.effectiveAvg,6);
@@ -130,7 +133,7 @@ for(const kind of ['ordinary','chain'])test(kind+' fingerprint continuity, evide
   }
  }finally{q.close();s.close();}
 });
-test('legacy host stays unknown, new URLs remain separate and incomplete circuits are held',()=>{
+test('legacy host stays unknown, new URLs remain separate and incomplete circuits remain visible to custom rules',()=>{
  const q=new QualityStore(':memory:'),c=config(),n=node('a');
  try{
   q.db.prepare("INSERT INTO samples(target,version,at,reason,bytes,elapsed,mbps,host) VALUES(?,?,?,'LIMIT',1,1,12,'one.example.org')").run(n.id,n.configVersion,now-1);

@@ -19,8 +19,8 @@ function ordered(tasks){
 }
 
 export class QualityService{
-  constructor(store,reports,{clock=Date.now,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
-    Object.assign(this,{store,clock,sample,candidates});
+  constructor(store,reports,{clock=Date.now,rules=()=>null,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
+    Object.assign(this,{store,clock,sample,candidates,rules});
   }
   start(){
     this.timer=setInterval(()=>this.tick(),30000);
@@ -51,7 +51,7 @@ export class QualityService{
   status(known){
     const {config,revision}=this.store.settings(),now=this.clock();
     const head=this.store.db.prepare('SELECT id,status FROM runs ORDER BY id DESC LIMIT 1').get();
-    const stamp=head?head.id+'-'+head.status:'empty';
+    const stamp=(head?head.id+'-'+head.status:'empty')+'-'+(this.rules()?.revision??0);
     if(known===stamp)return {now,revision,stamp,current:this.current,error:this.error,used:this.store.used(now)};
     return {now,revision,stamp,...this.store.status(now),current:this.current,error:this.error,
       schedule:scheduled(config).map(t=>({id:t.id,next:t.enabled?dueAt(t,this.store.latest(t.id)):null}))};
@@ -64,11 +64,11 @@ export class QualityService{
       check(typeof id==='string'&&typeof version==='string');
       const nodes=await this.candidates(id.startsWith('chain:')?'chain':'ordinary');
       const node=nodes.find(n=>n.id===id&&n.configVersion===version);
-      return this.store.history(id,version,days,this.clock(),this.store.settings().config,node);
+      return this.store.history(id,version,days,this.clock(),this.store.settings().config,node,this.rules()?.quality);
     }
     check(!view);
     const nodes=await this.candidates('all'),{config}=this.store.settings();
-    return {...this.status(),config,nodes:this.store.ranking(nodes,days,this.clock(),config)};
+    return {...this.status(),config,nodes:this.store.ranking(nodes,days,this.clock(),config,this.rules()?.quality)};
   }
   action(input){
     if(input?.action==='cancel'){

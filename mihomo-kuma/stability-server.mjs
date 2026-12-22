@@ -1,3 +1,4 @@
+import {currentRules} from './rule-store.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {createHash} from 'node:crypto';
 import {createReportService} from './report-runtime.mjs';
@@ -217,7 +218,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Only the Web port owner schedules tests. Failure of the optional database
     // must not take down existing monitoring or subscription management.
     try{
-      server.quality=new QualityService(new QualityStore(undefined,()=>downloadExclusions(store)),reports);
+      server.quality=new QualityService(new QualityStore(undefined,()=>downloadExclusions(store)),reports,{rules:()=>currentRules(store)});
       server.quality.start();
     }catch{console.error('QUALITY_UNAVAILABLE');}
   });

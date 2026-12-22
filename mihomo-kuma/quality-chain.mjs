@@ -1,9 +1,9 @@
+import {targetFronts} from './pool-capacity.mjs';
 import {pendingJobs,jobRun,tickJobs} from './rule-schedule.mjs';
 import {omitted} from './stability-web/tree-plan.mjs';
 import {orderCandidates} from './chain-exploration.mjs';
 import {chainFailures} from './chain-early.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
-import {DAY} from './rule-model.mjs';
 import {currentRules} from './rule-store.mjs';
 import {qualityPlan,archiveReview,due,filterEntries,markReview,recordExchange} from './rule-quality.mjs';
 
@@ -33,14 +33,18 @@ export function chainReview(c,s,b,now,rules,report=c.evaluation(b,now),run){
     const sustained=report.backs.find(r=>r.key===n.backKey)?.sustained;
     return {...n,pinned:g?.locked?.includes(n.frontKey),eligible:ready,qualityHold:sustained?'后置持续异常':null};
   });
-  const review=qualityPlan(c.store,'chain',rows,rules,now,s.quality,hold,run);
+  const capacity=b.focus?s.settings.preferences.budget:targetFronts(s)*5;
+  const review=qualityPlan(c.store,'chain',rows,rules,now,s.quality,hold,run,capacity);
+  const reserved=new Map();
   const eligible=b.focus?c.candidateFronts(s,now).filter(k=>(s.cooldown.front[k]??0)<=now&&!f.failures[k]):[];
   review.selected=review.selected.filter(key=>{
     const n=review.checks.find(n=>n.key===key),g=f.plan.find(g=>g.key===n.backKey);
     if(g){
       const group={...g,rows:b.targets.filter(t=>t.backKey===g.key)};
-      const queue=frontQueue(c,s,group,eligible,now,rules);
+      const taken=reserved.get(g.key)??new Set();
+      const queue=frontQueue(c,s,group,eligible.filter(k=>!taken.has(k)),now,rules);
       if(group.rows.length===g.count&&queue.length){
+        taken.add(queue[0]);reserved.set(g.key,taken);
         n.replacement=c.pair(s,queue[0],g.key).name;
         return true;
       }
@@ -49,7 +53,7 @@ export function chainReview(c,s,b,now,rules,report=c.evaluation(b,now),run){
   });
   return review;
 }
-// A week can nominate several paths. The existing one-slot verification
+// One evaluation can nominate several paths. The existing one-slot verification
 // budget admits them on separate rounds, never by replacing an entire axis.
 // Preserve the complete matrix when individual paths cannot be replaced.
 export function reviewMatrix(c,s,b,now,report){
@@ -95,7 +99,9 @@ export function qualityChoice(c,s,b,now,rules,evaluate){
     state.exclusion=readPolicy(c.store).revision;
     state.todo=review.mode==='auto'?review.selected.map(k=>{
       const row=review.checks.find(n=>n.key===k);
-      return {key:k,version:row.version,back:row.backKey,exchange:row.exchange};
+      const {score,p20,mean,downsideCV,cv,tests,bottomRank}=row;
+      return {key:k,version:row.version,back:row.backKey,exchange:row.exchange,
+        evidence:{score,p20,mean,downsideCV,cv,tests,bottomRank,formula:config.formula,count:review.count,capacity:review.capacity}};
     }):[];
   }
   if(!state.todo?.length)return null;
@@ -110,7 +116,7 @@ export function qualityPending(c,s,b,choice,queue,now,rules){
   const incoming=c.pair(s,queue[0],choice.back);
   s.pending={kind:'focus',revision:s.settings.preferenceRevision,backs:[choice.back],candidates:[queue[0]],
     needed:1,checks:{},fromBatch:b.id,outgoing:choice.key,exclusionRevision:readPolicy(c.store).revision,
-    quality:{at:s.quality.jobAt??s.quality.at,exchange:choice.exchange,revision:rules.revision,version:choice.version,incoming:incoming.configVersion},
+    quality:{evidence:choice.evidence,at:s.quality.jobAt??s.quality.at,exchange:choice.exchange,revision:rules.revision,version:choice.version,incoming:incoming.configVersion},
     report:{windowStart:(s.quality.jobAt??s.quality.at)-(s.quality.hours??rules.plan.chain.window*24)*3600000,windowEnd:now}};
   s.reason=choice.exchange?'自定义轮换，等待替补前置和出口复核':'下载质量轮换，等待替补前置和出口复核';
 }

@@ -16,7 +16,7 @@ const date=at=>new Date(at).toLocaleString('zh-CN',{hour12:false});
 const decimal=x=>Number.isFinite(x)?String(Number(x.toFixed(2))):'—';
 const percent=x=>Number.isFinite(x)?decimal(x*100)+'%':'—';
 const errors={RULES_CHANGED:'其他窗口已修改方案。放弃本页修改后重新读取。',RULE_FORMULA:'公式无效，请检查可用变量、括号和参数数量。',
-  INVALID_RULES:'无法保存，请检查名称、条件、数值范围和最短跨度。跨度须小于测速窗口。',
+  INVALID_RULES:'无法保存，请检查名称、条件和数值范围。',
   CONFIRM_AUTO:'请明确确认启用自动轮换。',REVIEW_NOT_FOUND:'该记录已过期。'};
 let book,selected,schema,dirty=false,busy=false,generation=0,baseline;
 const plan=()=>book.plans.find(p=>p.id===selected);
@@ -60,7 +60,7 @@ function formula(o,key,label,names){
   field.oninput=()=>{o[key]=field.value;changed();};
   const row=title(label,field);row.className='formula';
   row.append(E('small','允许 + - * /、括号、min、max、abs、sqrt、clamp、共享参数和以下变量。'),
-    E('small',names.map(n=>n+' '+(schema.fields[n]??({speedLimit:'低速线',cvLimit:'波动上限',lowLimit:'占比下限'})[n])).join(' · ')));
+    E('small',names.map(n=>n+' '+schema.fields[n]).join(' · ')));
   return row;
 }
 function summary(){
@@ -73,22 +73,21 @@ function drawPools(){
   for(const [key,name] of Object.entries(pools)){
     const c=p[key],box=E('details'),grid=E('div',null,'parameters');
     const caption=E('summary');
-    const update=()=>caption.textContent=name+' · '+modes[c.mode]+' · 每 '+c.interval+' 天评价，7 天内最多 '+c.weekly+' 条';
+    const update=()=>caption.textContent=name+' · '+modes[c.mode]+' · 每 '+c.interval+' 天轮出 '+c.percent+'%';
     update();box.ontoggle=update;
     const mode=select(modes,c.mode,v=>{c.mode=v;summary();update();},name+'执行方式');
-    grid.append(title('执行方式',mode),title('统计口径',select({unified:'跟随下载测速设置',legacy:'旧版 · 同版本成功样本'},c.basis??'legacy',v=>c.basis=v,name+'统计口径')));
-    const specs={...schema.defaults};
-    if(key==='chain')specs.perBack=['同后置每 7 天上限',1,1,30,1];
-    for(const [k,[label,,...range]] of Object.entries(specs))grid.append(title(label,input(c,k,name+label,range)));
-    box.append(caption,grid,E('small','比例用 0 到 1 的小数。均速低于低速线且低速占比达标、CV 超限或命中触发规则时才考虑轮出。公式缺值不轮出。评分越高越优先。'),
-      formula(c,'formula','质量优先级公式',schema.qualityNames));
-    if(key==='chain')box.append(E('small','只替换通过复核的完整路径。同后置需有健康对照，均衡矩阵只提供建议。'));
+    grid.append(title('执行方式',mode));
+    for(const [k,[label,,...range]] of Object.entries(schema.defaults))grid.append(title(label,input(c,k,name+label,range)));
+    grid.addEventListener('input',update);
+    box.append(caption,grid,E('small','全池按分数从低到高轮出。按容量四舍五入，至少 1 条。有效失败计零，无效检测排除，全失败得 0 分。'),
+      formula(c,'formula','下载质量分公式（越高越好）',schema.qualityNames));
+    if(key==='chain')box.append(E('small','按完整组合排名，保留后置，逐条复核替补前置。均衡矩阵不拆组。'));
     $('pools').append(box);
   }
   $('policy').replaceChildren(line(...Object.entries({normal:'常规轮换',early:'持续故障提前轮出',explore:'后置探索轮换'})
     .map(([k,n])=>title(n,input(p,k,n)))));
   const params=E('div',null,'parameters');
-  params.append(title('普通池每轮上限',input(p,'batch','每轮上限',[1,5,1])),
+  params.append(title('普通池常规、故障及自定义轮换上限',input(p,'batch','每轮上限',[1,5,1])),
     title('提前轮出连续失败次数',input(p,'minFailures','连续失败次数',[30,1440,1])));
   $('policy').append(params,formula(p,'risk','风险公式（riskScore 指系统原始分）',schema.riskNames));
 }
@@ -107,7 +106,7 @@ const interval=(sort,n,every,hours=every,direction='asc')=>({trigger:'interval',
 const templates={
  '持续失败轮出':()=>makeRule('持续失败轮出','rotate',[['currentFailureStreak','ge',30]],{trigger:'monitor',sort:'currentFailureStreak',take:1,limit:1,cooldown:24}),
  '常规轮出':()=>makeRule('常规轮出','rotate',[['qualified','eq',1]],interval('riskScore',5,24,24,'desc')),
- '下载质量轮出':()=>makeRule('下载质量轮出','rotate',[['tests','ge',8],['effectiveAvg','lt',5]],interval('effectiveAvg',3,168)),
+ '下载质量轮出':()=>makeRule('下载质量轮出','rotate',[['tests','ge',5]],{...interval('downloadScore',5,96,168),percent:true,limit:30,cooldown:0}),
  '优秀节点':()=>makeRule('优秀节点','tag',[['tests','ge',8],['effectiveAvg','ge',30],['successRate','ge',.95]],{hours:168},'优秀节点'),
  '优秀节点保护':()=>makeRule('优秀节点保护','protect',[['tag','has','优秀节点']]),
  '广播 IP 限制':()=>makeRule('广播 IP 限制','blockExport',[['tag','has','广播IP']]),
@@ -135,7 +134,7 @@ function describe(r){
     ['daily','weekly'].includes(o.trigger)?(o.trigger==='weekly'?'日一二三四五六'[o.weekday]:'')+' '+o.time:''):'按原策略';
   return [(pools[r.scope]??'两个池'),when,o?.hours?'近 '+o.hours+' 小时':'跟随窗口',sentence(r.when),
     o?.sort?'按'+fields()[o.sort]+(o.direction==='desc'?'降序':'升序'):'',
-    o?.take?'取前 '+o.take+(o.percent?'%':' 名'):'',schema.actions[r.action]+(r.tag?'「'+r.tag+'」':'')+(o?.limit?'最多 '+o.limit+' 个':'')].filter(Boolean).join(' · ');
+    o?.take?'取前 '+o.take+(o.percent?'%':' 名'):'',(schema.actions[r.action]??'旧版质量动作（已停用）')+(r.tag?'「'+r.tag+'」':'')+(o?.limit?'最多 '+o.limit+' 个':'')].filter(Boolean).join(' · ');
 }
 function drawCondition(n,rule,depth,remove){
   const negate=button(n.not?'取消取反':'取反',()=>{n.not=!n.not;redraw();});
@@ -219,7 +218,7 @@ function move(r,step){
 }
 function drawEditor(box,r,i){
   const rules=plan().rules;
-  const action=select(schema.actions,r.action,v=>{
+  const action=select(schema.actions[r.action]?schema.actions:{[r.action]:'旧版质量动作（已停用）',...schema.actions},r.action,v=>{
     const cycle=n=>n.items?n.items.some(cycle):n.field==='tag';
     if(v==='tag'&&cycle(r.when)){action.value=r.action;message('请先移除引用标签的条件，避免循环。',true);return;}
     const o=updateRule(r);
@@ -250,7 +249,7 @@ function drawEditor(box,r,i){
     param('priority','优先级 · 大值先执行',0,999);
     if(r.action==='rotate')param('cooldown','冷却（小时）',0,4320);
     box.append(grid,E('small','比例条件用 0–1。排序跳过缺值，同分按成员标识。相对指标以当前池或候选集为基准。'));
-    if(r.action==='rotate')box.append(E('small','先筛选和排名，再扣除保护对象。仍需有效观察、健康对照和替补核验。普通池受每轮上限与地区名额限制，链式按后置分轮复核，均衡矩阵不拆组。自定义轮换独立于下载质量开关及周额度。'));
+    if(r.action==='rotate')box.append(E('small','先筛选和排名，再扣除保护对象。仍需有效观察、健康对照和替补核验。普通池受每轮上限与地区名额限制，链式按后置分轮复核，均衡矩阵不拆组。自定义轮换独立于内置下载质量轮换。'));
   }
   box.append(drawCondition(r.when,r,0));
   const controls=line(button('模拟此条',()=>simulate([i])),button('上移',()=>move(r,-1)),button('下移',()=>move(r,1)),
@@ -267,7 +266,7 @@ function drawEditor(box,r,i){
   }));
   box.append(controls);
 }
-const modeOf=r=>r.enabled?r.run?.mode??'auto':'off';
+const modeOf=r=>schema.actions[r.action]&&r.enabled?r.run?.mode??'auto':'off';
 function drawRules(){
   const root=$('rules'),rules=plan().rules;
   root.replaceChildren();
@@ -362,15 +361,26 @@ function show(review,replay){
   const summary=$('summary');
   if(!review){summary.textContent='此监控池尚未开始采集。';return;}
   const selected=new Set(review.selected);
+  const ranked=review.settings?.percent!=null;
+  const quota=r=>'容量 '+r.capacity+' × '+r.settings.percent+'%，本轮 '+r.count+' 个名额';
   summary.textContent=(replay?'历史回放 · ':'模拟 · ')+date(review.at)+' · '+review.plan+' · '+review.checks.length+
-    ' 条线路 · 建议轮出 '+selected.size+' 条'+(review.jobs?' · 按所选规则同时触发估算。':' · 可用周名额 '+review.remaining+'。')+(review.error??review.note??'')+
-    (review.basis&&!review.basis.legacy?' 设置 v'+review.basis.revision+' · '+(review.basis.cross?'交叉':'单址')+' · '+(review.basis.zeroFailures?'失败计零':'仅成功')+'。':' 旧版同版本成功样本。')+
-    (replay?' 保留当时的指标、判定和执行结果，另列当前草稿重算的风险与动作。':' 替补须在执行时通过复核。')+
-    (replay&&!review.comparable?' 统计口径、窗口或低速线已改变，历史不重算质量优先级。':'')+
-    (!replay&&review.next?' 原周期下次评价 '+date(review.next):'');
+    ' 条线路 · 建议轮出 '+selected.size+' 条 · '+(review.jobs?'按所选独立规则同时触发估算':ranked?quota(review):'旧版阈值评价')+'。'+
+    (review.error??review.hold??review.note??'')+
+    (ranked?' 有效失败计零，按下载质量分从低到高轮出。':'')+
+    (replay?' 保留当时的指标、判定和执行结果，另列草稿重算结果。':' 替补须在执行时通过复核。')+
+    (replay&&!review.comparable?' 历史缺少同口径指标或窗口已改变，无法重算下载质量分。':'')+
+    (!replay&&review.next?' 下次质量评价 '+(review.due?'已到期':date(review.next)):'');
   if(review.partial)summary.append(' 历史仅保留聚合值，无法还原独立窗口、完整候选或当时的所有字段。');
   function detail(label,text){
     const box=E('details');box.append(E('summary',label),E('p',text));$('normal').append(box);
+  }
+  if(review.quality){
+    const q=review.quality;
+    detail('独立计时的下载质量轮换 · '+modes[q.mode]+' · 建议轮出 '+q.selected.length+' 条',
+      quota(q)+'。'+(q.error??q.hold??(q.selected.map(k=>{
+        const n=q.checks.find(x=>x.key===k);
+        return n.name+'（'+decimal(n.score)+' 分） → '+n.replacement;
+      }).join('，')||'暂无建议')));
   }
   if(review.matches?.length)detail('条件命中与执行时间',review.matches.map(x=>x.name+' '+x.count+' 条').join(' · ')+
     review.schedule.map(x=>'　'+x.name+' 上次评价 '+(x.evaluated?date(x.evaluated):'尚未评价')+(x.next?' 下次 '+date(x.next):'')).join(''));
@@ -388,7 +398,7 @@ function show(review,replay){
     $('normal').append(box);
   }
   const body=$('decisions').tBodies[0];body.replaceChildren();
-  for(const n of review.checks.sort((a,b)=>Number(selected.has(b.key))-Number(selected.has(a.key))||(b.score??0)-(a.score??0))){
+  for(const n of review.checks.sort((a,b)=>Number(selected.has(b.key))-Number(selected.has(a.key))||(a.bottomRank??Infinity)-(b.bottomRank??Infinity))){
     const tr=E('tr'),name=E('td',n.name);
     if(n.ruleTags.length)name.append(E('small',n.ruleTags.join(' · ')));
     const pair=(a,b)=>{const cell=E('td',a);cell.append(E('small',b));return cell;};
@@ -400,8 +410,8 @@ function show(review,replay){
     if(n.controls)reason.append(E('small','同前置异常 '+n.controls.frontBad+'/'+n.controls.front+' · 同后置异常 '+n.controls.backBad+'/'+n.controls.back));
     if(n.ruleHits.length)reason.append(E('small',n.ruleHits.join('，')));
     if(n.successes!=null)reason.append(E('small','有效均速 '+decimal(n.effectiveAvg)+' · 成功均速 '+decimal(n.successAvg)+' · 成功率 '+percent(n.successRate)+' · 失败 '+n.validFailures+' · 无效 '+n.invalid+' · 继承 '+n.inherited));
-    if(n.score!=null)reason.append(E('small','质量优先级 '+decimal(n.score)));
-    if(replay)reason.append(E('small','草稿风险 '+decimal(n.draft.riskScore)+(n.draft.score==null?'':' · 质量优先级 '+decimal(n.draft.score))+' · '+(n.draft.ruleHits.join('，')||'无命中')));
+    if(!ranked&&n.score!=null)reason.append(E('small','旧版质量优先级 '+decimal(n.score)));
+    if(replay)reason.append(E('small','草稿风险 '+decimal(n.draft.riskScore)+(n.draft.score==null?'':' · 下载质量分 '+decimal(n.draft.score))+' · '+(n.draft.ruleHits.join('，')||'无命中')));
     if(n.ruleScores)reason.append(E('small',Object.entries(n.ruleScores).map(([k,v])=>(fields()[k]??k)+' '+decimal(v)).join(' · ')));
     const traces=n.draft?.trace??n.trace;
     if(traces?.length){
@@ -410,8 +420,8 @@ function show(review,replay){
         (t.rank?' · 第 '+t.rank+' 名':'')+'　'+Object.entries(t.fields).map(([k,v])=>(fields()[k]??k)+' '+(v??'缺失')).join('，')));
       reason.append(box);
     }else name.append(E('small','标识 '+n.key));
-    tr.append(name,pair(n.tests,decimal(n.span)),E('td',decimal(n.mean)),E('td',percent(n.cv)),
-      pair(percent(n.low),percent(n.rank)),pair(decimal(n.riskScore),n.baseRisk!==n.riskScore?'原 '+decimal(n.baseRisk):''),reason);
+    tr.append(name,pair(n.tests,n.validFailures==null?'—':n.validFailures),pair(decimal(n.mean),decimal(n.p20)),
+      pair(percent(n.cv),percent(n.downsideCV)),pair(ranked?decimal(n.score):'—',n.bottomRank?'倒数第 '+n.bottomRank:'—'),pair(decimal(n.riskScore),n.baseRisk!==n.riskScore?'原 '+decimal(n.baseRisk):''),reason);
     body.append(tr);
   }
   $('decisions').hidden=!review.checks.length;
@@ -456,7 +466,7 @@ $('raw').ontoggle=()=>{if($('raw').open)$('toJson').click();};
 $('fromJson').onclick=async()=>{
   try{
     const raw=JSON.parse($('json').value);
-    if(raw.version!=null&&![1,2].includes(raw.version))throw Error('不支持此版本。');
+    if(raw.version!=null&&![1,2,3].includes(raw.version))throw Error('不支持此版本。');
     const draft=raw.book??raw;draft.revision=book.revision;
     const token=generation;
     const data=await api({action:'validate',book:draft});

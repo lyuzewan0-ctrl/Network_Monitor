@@ -36,6 +36,11 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   assert.equal(await page.locator('#advanced').getAttribute('open'),null);
   await page.click('#simulate');await page.waitForSelector('#decisions tbody tr');
   assert.equal(await page.locator('#decisions tbody tr').count(),5);
+  assert.match(await page.innerText('#summary'),/容量 5 × 5%，本轮 1 个名额/);
+  assert.match(await page.innerText('#decisions'),/倒数第 1/);
+  assert.equal(await page.locator('#pools input[type=number]').count(),8);
+  assert.equal(await page.getByLabel('普通池轮换周期（天）').inputValue(),'4');
+  assert.equal(await page.getByLabel('链式池每轮轮出（%）').inputValue(),'5');
   await shot('rules');
   await page.click('#copy');
   for(let i=1;i<=10;i++){
@@ -51,7 +56,7 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.click('#raw>summary');
   await page.waitForFunction(()=>document.querySelector('#json').value);
   const draft=JSON.parse(await page.inputValue('#json'));
-  assert.equal(draft.version,2);
+  assert.equal(draft.version,3);
   assert.equal(draft.book.plans[1].rules[7].run.every,72);
   assert.equal(draft.book.plans[1].rules[7].run.hours,168);
   draft.book.active=draft.book.plans[1].id;
@@ -96,6 +101,9 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.goto(origin+'/');await page.waitForSelector('#grid tbody tr');
   await page.fill('#search','低速观察');assert.equal(await page.locator('#grid tbody tr').count(),1);
   await page.click('#settings');await page.getByText('高级规则 · 下载质量轮换',{exact:true}).click();
+  const forecast=page.locator('#detail details[open] > details').filter({hasText:'下载质量 · 预计轮换'}).first();
+  await forecast.locator('summary').click();
+  await page.waitForFunction(()=>document.querySelector('#detail').textContent.includes('本轮 1 个名额'));
   await page.getByText('打开规则方案、模拟与回放',{exact:true}).click();
   await page.click('#versions>summary');await page.waitForSelector('#history button');await page.locator('#history button').first().click();
   await page.waitForFunction(()=>document.querySelector('#active').textContent.includes('v2'));

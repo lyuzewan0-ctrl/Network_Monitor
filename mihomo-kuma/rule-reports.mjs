@@ -2,7 +2,6 @@ import {existsSync} from 'node:fs';
 import {ChainStore} from './chain-store.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 import {Rotation} from './rotation.mjs';
-import {sameDownloadRevision} from './rule-quality.mjs';
 import {engine,validateBook} from './rule-model.mjs';
 import {ordinaryReview} from './quality-ordinary.mjs';
 import {chainReview} from './quality-chain.mjs';
@@ -13,15 +12,13 @@ function replay(store,rules,pool,at){
   // Keep the original aggregates, guards, quotas and outcome immutable.
   // Reapply only the draft scoring formula and conditions on the frozen facts.
   const config=rules.plan[pool];
-  review.comparable=(review.basis?.legacy??true)===(config.basis!=='unified')&&
-    (config.basis!=='unified'||sameDownloadRevision(store,review.basis?.revision))&&
-    config.window===review.settings.window&&config.speed===review.settings.speed;
-  const decisions=rules.batch(pool,review.checks,{preview:true,explain:true,jobs:rules.jobs.map(r=>r.id)});
+  review.comparable=!!review.basis?.ranking&&config.window===review.settings.window;
+  const frozen=review.checks.map(n=>({...n,downloadScore:review.comparable?rules.quality[pool](n):null}));
+  const decisions=rules.batch(pool,frozen,{preview:true,explain:true,jobs:rules.jobs.map(r=>r.id)});
   review.partial=true;
   for(const [i,n] of review.checks.entries()){
     n.draft=decisions[i];
-    if(review.comparable&&n.balanced!==0&&n.tests>=config.samples&&n.span>=config.span&&n.age<=config.fresh)
-      n.draft.score=rules.quality[pool]({...n,speedLimit:config.speed,cvLimit:config.cv,lowLimit:config.low});
+    if(review.comparable)n.draft.score=frozen[i].downloadScore;
   }
   return review;
 }
@@ -31,10 +28,10 @@ function forecast(store,book,scope,now){
   if(scope.indices){
     plan.rules=plan.rules.filter((r,i)=>scope.indices.includes(i)||r.action==='tag'||r.action==='protect'||r.action.startsWith('hold')||r.action.startsWith('block'));
   }
-  for(const r of plan.rules)if(r.run?.mode==='preview')r.run.mode='auto';
+  if(!scope.builtin)for(const r of plan.rules)if(r.run?.mode==='preview')r.run.mode='auto';
   const rules=engine(book),view=Object.create(store);
-  rules.simulate=true;
-  const run={ids:rules.jobs.filter(r=>[scope.pool,'all'].includes(r.scope)).map(r=>r.id),preview:true};
+  rules.simulate=!scope.builtin;
+  const run={ids:scope.builtin?[]:rules.jobs.filter(r=>[scope.pool,'all'].includes(r.scope)).map(r=>r.id),preview:!scope.builtin};
   function annotate(review,state){
     review.schedule=rules.jobs.filter(r=>run.ids.includes(r.id)).map(r=>({name:r.name,...state?.ticks?.[plan.id+':'+r.id]}));
     review.matches=plan.rules.map((r,i)=>({name:r.name,count:review.checks.filter(n=>n.trace?.some(x=>x.order===i&&x.hit)).length}));
@@ -46,6 +43,8 @@ function forecast(store,book,scope,now){
     const r=new Rotation(view,{readOnly:true}),s=r.state();
     if(!s?.currentProfile)return null;
     const {review,scored}=ordinaryReview(r,s,now,rules,undefined,run);
+    if(scope.builtin)return review;
+    if(run.ids.length)review.quality=ordinaryReview(r,s,now,rules).review;
     const normal=r.candidatePlan(s,now,{kind:'normal',scored});
     const early=r.candidatePlan(s,now,{kind:'early',scored});
     review.normal={out:normal.outgoing.map(n=>n.name),into:normal.incoming.map(k=>s.profiles[s.currentProfile].nodes[k].name),
@@ -57,10 +56,11 @@ function forecast(store,book,scope,now){
   const b=campaign.batch();
   const report=campaign.evaluation(b,now);
   const review=chainReview(campaign,s,b,now,rules,report,run);
+  if(run.ids.length)review.quality=chainReview(campaign,s,b,now,rules,report);
   review.note=b.focus?'逐条前置复核，成功后才替换同后置下的组合':'均衡矩阵须保持完整，只分析路径，不自动拆组';
   return annotate(review,s.quality);
 }
-export function ruleReport(store,chainFile,{book,pool,at,history,indices,compare},now=Date.now()){
+export function ruleReport(store,chainFile,{book,pool,at,history,indices,compare,builtin},now=Date.now()){
   if(!['ordinary','chain'].includes(pool))throw Error('INVALID_RULES');
   if(!history)validateBook(book);
   let chain;
@@ -75,7 +75,7 @@ export function ruleReport(store,chainFile,{book,pool,at,history,indices,compare
       selected:r.selected.length,applied:r.checks.filter(n=>n.applied).length}));
     source.db.exec('BEGIN');
     try{
-      const result=forecast(source,book,{pool,at,indices},now);
+      const result=forecast(source,book,{pool,at,indices,builtin},now);
       if(result&&compare!=null)result.comparison=forecast(source,{...book,active:compare},{pool,at},now);
       return result;
     }

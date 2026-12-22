@@ -48,6 +48,7 @@ test('download controls, statistics, filters and address history on narrow layou
   assert.equal(config.cross,true);assert.equal(config.zeroFailures,false);
   assert.equal(config.url,'https://second.example.org/file');
   await page.waitForSelector('th:has-text("成功均速")');
+  await page.waitForSelector('th:has-text("下载质量分")');
   await page.click('#quality-filter>summary');
   await page.fill('#minEffective','10');
   assert.equal(await page.locator('#grid tbody tr').count(),4);
@@ -57,6 +58,7 @@ test('download controls, statistics, filters and address history on narrow layou
   await page.setViewportSize({width:390,height:844});
   await page.locator('#grid .name-button').first().click();
   await page.waitForSelector('.quality-data h3:has-text("各测速地址")');
+  assert.match(await page.innerText('.quality-data'),/下载质量分 .*P20 .*下行波动率/);
   assert.match(await page.innerText('.quality-data'),/全部记录 · 9 条/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
   assert.deepEqual(errors,[]);

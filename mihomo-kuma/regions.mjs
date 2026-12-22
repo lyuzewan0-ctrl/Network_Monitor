@@ -24,10 +24,12 @@ export function takeCandidates(queue,nodes,counts,rules,blocked,amount,regionOf)
   }
   return {incoming,skipped,final};
 }
-export function planRegions({worst,active,queue,nodes,rules={},fairness={},regionOf=n=>n.effectiveRegion??n.region??'OTHER',batch=5,startCounts=null,correctExcess=false}) {
+export function planRegions({worst,active,queue,nodes,rules={},fairness={},regionOf=n=>n.effectiveRegion??n.region??'OTHER',batch=5,startCounts=null,correctExcess=false,rankedOnly=false}) {
   const before=regionCounts(active,regionOf);
   const blocked=new Set(Object.keys(rules).filter(r=>rules[r].enabled&&rules[r].mode==='explore'&&((startCounts??before)[r]??0)>=rules[r].limit));
-  const priority=[...blocked];
+  // Quality exchanges preserve admission caps without moving a region
+  // ahead of a worse download score when only part of the batch fits.
+  const priority=rankedOnly?[]:[...blocked];
   // Include one eligible member of each over-quota region in ordinary
   // exchanges, including limit-only regions. Use existing fairness and
   // protection rules, without creating extra rotations or early exits.

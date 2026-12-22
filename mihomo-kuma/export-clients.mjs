@@ -47,7 +47,7 @@ const xray={...textProfile,formats:['xray'],validator:'xray',version:'Xray 26.11
  transports:'TCP、TLS、WS',single:true};
 const variants={
  shadowrocket:{...textProfile,formats:['shadowrocket'],validator:'shadowrocket',version:'Shadowrocket 原生配置',
-  protocols:[...textProfile.protocols,'vmess','vless'],chain:'chain',policies:['select','fallback'],
+  protocols:[...textProfile.protocols,'vmess','vless'],transports:'TCP、VMess/VLESS WebSocket、VLESS Reality Vision 子集，链式拒绝 UDP 转发',chain:'chain',policies:['select','fallback'],
   importMode:'配置 → 添加远程 .conf，使用配置模式，更新时重新载入整份配置。「核对两跳」组初始拒绝，核实「代理通过」及断链拒绝后再切换'},
  stash:{chain:'dialer-proxy',version:'Stash 主配置',importMode:'远程 YAML 配置，使用规则模式'},
  surge:{chain:'underlying-proxy',importMode:'安装完整配置，使用规则模式。更新请从原地址重载'},

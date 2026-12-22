@@ -264,5 +264,5 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   formatChanged(){client=getClient();renderLibrary(library);render();},
   preview(p){latest=p;render();},
   describe(p){return [p.template?p.template.name+' · '+p.template.hash.slice(0,8):state.scenes[p.scene]??'简洁模式',
-   'DNS · '+dnsNames[p.dnsMode], '跳过 '+p.skipped.reduce((sum,x)=>sum+x.count,0)+' 个不兼容节点'].join('　');}};
+   'DNS · '+dnsNames[p.dnsMode], '跳过 '+p.skipped.reduce((sum,x)=>sum+x.count,0)+(ordinary?' 个不兼容节点':' 条不兼容组合')].join('　');}};
 }

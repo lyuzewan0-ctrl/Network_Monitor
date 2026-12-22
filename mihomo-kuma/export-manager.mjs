@@ -21,7 +21,7 @@ import {validateExport} from './export-validation.mjs';
 import {clientFor,clients,registryFor,clientSettings,exportTarget,isFixed} from './export-clients.mjs';
 import {applyScene,catalog,scenes,presets,scenario,defaultsFor} from './export-scenes.mjs';
 import {conversionCopy,rebuildTemplate,parseTemplate,fetchTemplate,revision,describeTemplate,withVersion,convertIni,cacheRules,editableCopy,diffTemplate} from './template-library.mjs';
-import {selectCompatible} from './export-nodes.mjs';
+import {selectCompatible,rocketSelection} from './export-nodes.mjs';
 import {inspectChain} from './export-chain.mjs';
 import {exportPlan,encodePlan,verifyFormat} from './export-plan.mjs';
 // Desktop preflight and legacy UI fixtures iterate only the two chain targets.
@@ -245,7 +245,8 @@ export class ExportManager{
    const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
    viable=this.state.last.selected.filter(n=>eligible.has(n.id));
   }
-  const skipped=this.ordinary?selectCompatible(selection,data):[];
+  const reviewIds=selection.selected.map(n=>n.id);
+  const skipped=this.ordinary?selectCompatible(selection,data):rocketSelection(selection,data,s);
   const bound=s.templateId?revision(this.templates(),s.templateId,s.templateHash):null;
   const template=bound&&bound.format!=='ini'?rebuildTemplate(bound,s):null;
   if(template?.destination&&template.destination!==this.target)selection.errors.push('该转换副本属于其他客户端，请使用原模板重新转换。');
@@ -284,7 +285,12 @@ export class ExportManager{
    }
    if(plan.rules.length>500)selection.warnings.push('业务出口摘要仅展示前 500 条规则，生成时保留完整顺序。');
   }
-  const risks=skipped.map(({reason,count})=>'跳过 '+count+' 个节点 · '+reason);
+  const risks=skipped.map(({reason,count})=>'跳过 '+count+(this.ordinary?' 个节点':' 条完整组合，不补入其他路径')+' · '+reason);
+  if(client.validator==='shadowrocket'){
+   if(plan.definitions.some(n=>n['reality-opts']))risks.push('实验性 Reality Vision。请核对客户端是否完整识别公钥、短 ID、指纹和 Vision。');
+   if(plan.definitions.some(n=>n.network==='ws'))risks.push('实验性 WebSocket。请核对客户端中的路径、Host 和 TLS。');
+   if(!this.ordinary&&plan.definitions.some(n=>n.udp))risks.push('链式配置仅用于 TCP。已关闭相关节点的 UDP 转发，不支持时拒绝连接。');
+  }
   if(needsConsent(client,s))risks.push(experimentalWarning(client));
   if(template?.changes.length)risks.push('模板转换会重建绑定关系，请核对业务出口。');
   if(template&&!client.legacy&&client.validator!=='mihomo')risks.push('转换仅保留可映射的节点、策略组和分流规则，DNS 和本地设置交由客户端。');
@@ -337,7 +343,7 @@ export class ExportManager{
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
-   this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:current.map(n=>n.id)});
+   this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:reviewIds});
    while(this.previews.size>20)this.previews.delete(this.previews.keys().next().value);
   }
   // The editor also needs paths outside the current selection. Limit the
@@ -359,7 +365,7 @@ export class ExportManager{
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
-  return {config,selection,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+  return {config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
@@ -595,7 +601,7 @@ export class ExportManager{
       }
     }
     this.confirmation=null;
-    await this.issue(p,s,{ids:p.selection.selected.map(n=>n.id)},true);
+    await this.issue(p,s,{ids:p.reviewIds},true);
    }catch(e){
     this.confirmation=null;
     const error=automaticErrors.has(e.message)?e.message:'EXPORT_EVIDENCE_UNAVAILABLE';

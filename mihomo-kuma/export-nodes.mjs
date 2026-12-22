@@ -22,6 +22,74 @@ export function safeField(value){
  if(!text(value)||value.trim()!==value||/[,;#=\[\]"'\\]/.test(value))reject('字段含配置保留字符');
  return value;
 }
+// Only full Shadowrocket profiles can express these transport attributes.
+// Reject ambiguous legacy aliases, unsupported TLS combinations and INI
+// separators rather than quietly losing a path, SNI or a Reality parameter.
+const fingerprints=['chrome','firefox','safari','ios','android','edge'];
+export function rocketOptions(p,chain=false){
+ const extra=[],vless=p.type==='vless',ws=p['ws-opts'],reality=p['reality-opts'];
+ if(p.udp!==undefined){
+  if(typeof p.udp!=='boolean')reject('布尔参数无效');
+  if(p.udp)extra.push('udp='+(chain?0:1));
+ }
+ // Some Clash exporters include inert VMess defaults alongside VLESS.
+ // Only accept the explicit, non-encrypting VLESS form with that alias.
+ if(vless&&p.cipher!==undefined&&(p.cipher!=='auto'||p.encryption!=='none'||p.alterId!==0))
+  reject('VLESS 兼容字段冲突');
+ if(vless&&(p.encryption!==undefined&&p.encryption!=='none'||p.alterId!==undefined&&p.alterId!==0))
+  reject('VLESS 参数不支持');
+ const fp=p['client-fingerprint'];
+ if(fp!==undefined){
+  if(!p.tls||!fingerprints.includes(fp))reject('TLS 指纹不支持');
+  extra.push('client-fingerprint='+fp);
+ }
+ if(reality!==undefined||p.flow!==undefined){
+  if(!vless||!p.tls||!(p.sni||p.servername)||p.flow!=='xtls-rprx-vision'||(p.network??'tcp')!=='tcp')
+   reject('Reality 需要标准 VLESS Vision');
+  keys(reality,['public-key','short-id']);
+  const key=reality['public-key'],id=reality['short-id'];
+  if(!text(key)||!/^[-_A-Za-z0-9]{43}$/.test(key)||!text(id)||!/^(?:[0-9a-f]{2}){1,8}$/i.test(id))
+   reject('Reality 参数无效');
+  extra.push('xtls=2','publicKey='+key,'shortId='+id);
+ }
+ if(p.network==='ws'){
+  if(!['vmess','vless'].includes(p.type))reject('传输层不支持');
+  const path=ws?.path??'/',host=ws?.headers?.Host;
+  if(!text(path)||!/^\/[a-zA-Z0-9_./%~-]*$/.test(path)||host!==undefined&&(!text(host)||!/^[a-zA-Z0-9._-]+$/.test(host)))
+   reject('WS 路径或主机无法安全写入');
+  if(p['ws-headers']!==undefined){
+   keys(p['ws-headers'],['Host']);
+   if(!host||p['ws-headers'].Host!==host)reject('WS 主机参数冲突');
+  }
+  if(p['ws-path']!==undefined&&p['ws-path']!==path)reject('WS 路径参数冲突');
+  extra.push('obfs=websocket','obfs-uri='+path);
+  if(host)extra.push('obfs-host='+host);
+ }else if(p['ws-headers']!==undefined||p['ws-path']!==undefined)reject('WS 参数无效');
+ return extra;
+}
+
+// Apply to already ranked combinations only. Never refill from outside the
+// review, remove a user-pinned path or drop an entire egress group.
+export function rocketSelection(selection,data,s){
+ if(s.target!=='shadowrocket'||s.mode!=='follow'||s.routingMode!=='per-back'||!s.guided)return [];
+ const client=clientFor(s.target,false);
+ const fronts=new Map(Object.values(data.sources).filter(n=>n.kind==='front').flatMap(src=>(src.nodes??[]).map(n=>[n.key,n.config])));
+ const skipped=new Map(),required=new Set(selection.selected.map(n=>n.backKey));
+ const rows=selection.selected.filter(n=>{
+  const p=fronts.get(n.frontKey),fp=p?.['client-fingerprint'];
+  const reason=!p||p['dialer-proxy']?null:!client.protocols.includes(p.type)?'前置协议不支持':
+   p.type==='vless'&&fp!==undefined&&!fingerprints.includes(fp)?'前置 TLS 指纹不支持':null;
+  if(!reason||s.pinFronts.includes(n.frontKey)||s.pinPairs.includes(n.id))return true;
+  skipped.set(reason,(skipped.get(reason)??0)+1);return false;
+ });
+ if(!skipped.size)return [];
+ const backs=new Set(rows.map(n=>n.backKey));
+ if(backs.size!==required.size)selection.errors.push('部分后置已无可转换的完整路径，请调整选线。禁止替换后置或直接拨号。');
+ selection.selected=rows;
+ Object.assign(selection.counts,{fronts:new Set(rows.map(n=>n.frontKey)).size,backs:backs.size,pairs:rows.length});
+ if([...backs].some(k=>rows.filter(r=>r.backKey===k).length===1))selection.warnings.push('兼容筛选后有后置仅余一条路径，断开时该组不可用。');
+ return [...skipped].map(([reason,count])=>({reason,count}));
+}
 export function checkNode(p,c){
  if(!c.protocols.includes(p.type))reject('协议不支持');
  endpoint(p);
@@ -33,7 +101,10 @@ export function checkNode(p,c){
   vmess:['uuid','alterId','cipher','tls',...tls,...stream],vless:['uuid','tls',...tls,...stream],
   trojan:['password',...tls,...stream],hysteria2:['password',...tls]
  };
- keys(p,[...base,...fields[p.type],...(c.validator==='stash'?['udp']:[])]);
+ const rocket=c.validator==='shadowrocket'&&['vmess','vless'].includes(p.type);
+ const extras=rocket?['udp','ws-headers','ws-path','client-fingerprint',...p.type==='vless'?['alterId','cipher','encryption','flow','reality-opts']:[]]:[];
+ keys(p,[...base,...fields[p.type],...extras,...(c.validator==='stash'?['udp']:[])]);
+ if(rocket)rocketOptions(p);
  for(const k of ['tls','udp','skip-cert-verify'])if(p[k]!==undefined&&typeof p[k]!=='boolean')reject('布尔参数无效');
  if(p['skip-cert-verify'])reject('不转换跳过证书验证的节点');
  if(p.sni&&p.servername&&p.sni!==p.servername)reject('SNI 冲突');
@@ -86,7 +157,7 @@ export function selectCompatible(selection,data){
    if(c.validator==='uri')uri(p);
    if(c.validator==='xray'&&p.type==='vmess'&&p.alterId)reject('VMess 仅支持 AEAD');
    if(['surge','loon','qx','shadowrocket','loon-conf','qx-conf'].includes(c.validator)){
-    if(p.network==='ws'||p.alpn)reject('此客户端仅转换标准 TCP');
+    if(p.network==='ws'&&c.validator!=='shadowrocket'||p.alpn)reject('此客户端不支持当前传输参数');
     for(const field of [p.password,p.username,...['loon','qx','surge'].includes(c.validator)?[row.name]:[]])if(field!==undefined)safeField(field);
    }
    return true;

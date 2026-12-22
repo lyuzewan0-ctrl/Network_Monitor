@@ -1,10 +1,10 @@
-import {safeField} from './export-nodes.mjs';
+import {rocketOptions,safeField} from './export-nodes.mjs';
 const fail=()=>{throw Error('EXPORT_INVALID_FORMAT');};
 function label(value){
  if(/^(DIRECT|PROXY|REJECT|REJECT-DROP|GLOBAL|FINAL|PASS|COMPATIBLE)$/i.test(value)||/[\/\r\n\u2028\u2029]/.test(value))fail();
  return safeField(value);
 }
-function proxy(n,format,name){
+function proxy(n,format,name,chain=false){
  const rocket=format==='shadowrocket',loon=format==='loon-conf';
  const type=n.type==='http'&&n.tls?'https':loon&&n.type==='ss'?'Shadowsocks':n.type;
  const parts=[type,n.server,n.port],via=n['dialer-proxy'];
@@ -19,6 +19,7 @@ function proxy(n,format,name){
   parts.push(loon?'"'+pwd+'"':'password='+pwd);
  }
  if(n.sni||n.servername)parts.push((rocket?'peer=':'sni=')+(n.sni??n.servername));
+ if(rocket&&n.uuid)parts.push(...rocketOptions(n,chain));
  if(via&&!loon)parts.push((rocket?'chain=':'underlying-proxy=')+label(via));
  return label(name)+' = '+parts.join(', ');
 }
@@ -31,7 +32,7 @@ export function iniConfig({definitions,groups,format,topology},converted){
  if(loon)general.push('udp-fallback-mode = REJECT');
  const chains=[];
  const nodes=definitions.map((n,i)=>{
-  if(!loon||!n['dialer-proxy'])return proxy(n,format,n.name);
+  if(!loon||!n['dialer-proxy'])return proxy(n,format,n.name,!!topology);
   const land='NM-Landing-'+(i+1);
   if(names.has(land.toLowerCase()))fail();
   chains.push(label(n.name)+' = '+label(n['dialer-proxy'])+', '+land);

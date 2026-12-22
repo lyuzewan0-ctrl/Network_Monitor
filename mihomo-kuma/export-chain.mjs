@@ -36,7 +36,7 @@ export function inspectChain(plan){
    if(node.udp===false&&client.validator!=='stash')delete node.udp;
    checkNode(node,client);
    if(['surge','shadowrocket','loon-conf'].includes(client.validator)){
-    if(node.network==='ws'||node.alpn)throw Error('仅支持标准 TCP');
+    if(node.network==='ws'&&client.validator!=='shadowrocket'||node.alpn)throw Error('传输参数不支持');
     for(const field of [node.password,node.username])if(field!==undefined)safeField(field);
    }
    if(client.validator==='xray'&&node.type==='vmess'&&node.alterId)throw Error('VMess 仅支持 AEAD');

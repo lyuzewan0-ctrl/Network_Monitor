@@ -232,3 +232,39 @@ traffic f1/b1 rejected [ 25, 0 ] unexpected 0 externalBlocked 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ duration_ms 270441.5436
+
+[Shadowrocket 扩展适配后的独立故障复跑，五次顺序执行]
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6369.8347ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6373.0461ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6223.4283ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6399.2071ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6380.4607ms)
+ℹ f1/b1 → fallback f2/b1 → blocked → update f2/b1 → rollback f1/b1, bypass=0
+[补丁发布仓库回归]
+✔ Shadowrocket preserves Reality and WebSocket options with downstream guards and revalidation (14.6307ms)
+✔ Shadowrocket only drops incompatible unpinned combinations after selection, never a complete exit (7.8129ms)
+✔ ordinary Shadowrocket WebSocket and Vision remain separate from node feeds (7.6833ms)
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (6187.8828ms)
+✔ native profile matrix in isolated desktop and mobile browsers (146077.3786ms)
+ℹ tests 758
+ℹ pass 758
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ duration_ms 264001.3568
+[补丁合并回归]
+✔ Shadowrocket preserves Reality and WebSocket options with downstream guards and revalidation (14.9945ms)
+✔ Shadowrocket only drops incompatible unpinned combinations after selection, never a complete exit (8.5749ms)
+✔ ordinary Shadowrocket WebSocket and Vision remain separate from node feeds (8.0796ms)
+✔ clashmi real core loads exported bytes, front outage, replacement and rollback (5761.9043ms)
+✔ native profile matrix in isolated desktop and mobile browsers (153501.791ms)
+ℹ tests 776
+ℹ pass 776
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ duration_ms 275669.6298

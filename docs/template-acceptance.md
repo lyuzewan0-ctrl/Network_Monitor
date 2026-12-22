@@ -21,7 +21,9 @@ node --test --test-concurrency=3 mihomo-kuma/test/*export*.test.mjs mihomo-kuma/
 
 [中文教程](multi-client-export.md) · [脱敏日志节选](template-evidence.txt) · [实验室复跑](chain-lab.md#复跑准备) · [升级和回滚](multi-client-export.md#升级和回滚)
 
-2026-12-22 最终全量回归在发布仓库通过 755 项（274.3 秒），保留部署端差异的隔离合并副本通过 773 项（270.4 秒）。两轮均为 0 失败、0 取消、0 跳过。另有 Windows 实验室 96 项、浏览器矩阵 27 项（包含父用例）及移动发布等 4 项独立运行，均通过。两套全量回归均启用 `NM_TEMPLATE_KERNELS=1`，单独运行的项目与全量有重合。
+Shadowrocket 扩展适配后的最终整套回归，发布仓库 758 项（264.0 秒），保留部署端差异的合并副本 776 项（275.7 秒）。两轮全部通过，无跳过、取消或待办。扩展适配期间的并行回归曾在 Clash Mi 内核首次业务连接得到 HTTP 502。当时测试端已收到探测请求，仍不能证明内核完成探测。现要求每条路径均有成功延时记录且选中预期路径后才发出单次业务请求，故障切换还要求实际观测到前置拒绝。该用例顺序独立复跑五次均通过，之后再串行运行两套全量回归。先前失败轮次不计作通过。
+
+2026-12-22 首次上线前的全量回归在发布仓库通过 755 项（274.3 秒），保留部署端差异的隔离合并副本通过 773 项（270.4 秒）。两轮均为 0 失败、0 取消、0 跳过。另有 Windows 实验室 96 项、浏览器矩阵 27 项（包含父用例）及移动发布等 4 项独立运行，均通过。两套全量回归均启用 `NM_TEMPLATE_KERNELS=1`，单独运行的项目与全量有重合。
 
 下表每种可用格式均有生成与检查证据。普通完整配置 13 个，链式完整配置 12 个，通用节点只提供普通订阅。每一行的验证仅限写明的层次。所有目标均未做物理真机验证。
 
@@ -59,6 +61,12 @@ node --test --test-concurrency=3 mihomo-kuma/test/*export*.test.mjs mihomo-kuma/
 - [V3 两份 YAML](https://github.com/iluobei/miaomiaowu/tree/c60e03b6f38d00cbadb3b1ebd3a3a4446fe6d1a6/rule_templates)本轮 HTTPS 获取、解析及重建均成功，每份 16 个策略组、25 条规则。Fake-IP 与 Redir-Host 区分 DNS 模式，均有真实策略组、业务规则、GEO 与外部规则集。按入选成员替换 `__PROXY_NODES__` 和 `__PROXY_PROVIDERS__`，链式重建拨号关系，不能保留未解析的 `dialer-proxy-group`。Redir-Host 的旧组名仅在能明确映射时修复并提示。
 - 本轮外部依赖的 Custom_Proxy_Classical_IP 返回空载荷，两个 V3 的缓存请求均报 EXPORT_RULESET_EMPTY。ACL 方案报 EXPORT_RULESET_UNSUPPORTED。缓存缺失、GEO 依赖、不可转换的业务或直连策略都必须按实际预览处理。缓存成功的 domain、ipcidr、classical 子集在原 RULE-SET 位置展开，保留拒绝和顺序。离线内置模板独立可用，适合不希望依赖外部列表的设备。
 - [后端订阅处理](https://github.com/iluobei/miaomiaowu/blob/c60e03b6f38d00cbadb3b1ebd3a3a4446fe6d1a6/internal/handler/subscription.go)的 clash-to-shadowrocket 保留 Clash YAML 并把部分 mrs 引用改为 yaml。shadowrocket 走转换分支，[前端 Producer](https://github.com/iluobei/miaomiaowu/blob/c60e03b6f38d00cbadb3b1ebd3a3a4446fe6d1a6/miaomiaowu/src/lib/substore/producers/shadowrocket.ts)可生成 proxies YAML。仅凭目标名无法判定收到原生完整配置。本项目独立生成 .conf 的 General、Proxy、Proxy Group、Rule 和 FINAL。妙妙屋还提供 QX 等专用模板路径，QX 可填充 server_local。
+
+### Shadowrocket 扩展适配
+
+核对 [NodeKit 的配置字段实验 3daf298](https://github.com/bgpeer/nodekit/blob/3daf298a0cc2c82702c62e35a2d4fe380704f1c4/claude/tools/srtest.py)、[订阅生成器 fb5fde2](https://github.com/Suehn/mihomo-subscription-builder/blob/fb5fde2613e01b9f50782303aef506c04df21a3f/src/subscription_builder/models.py) 和 [SubSkiff 845cd65](https://github.com/jojhaa/SubSkiff/blob/845cd65ab91aa7f52748f4a7dbbd2d9a18692fbb/src/generator/shadowrocket.rs)。NodeKit 版本标注 MIT，SubSkiff 使用 GNU AGPL。另一仓库未确认许可。仅参考字段语义，未执行这些脚本或复制其实现。根据配置行实验使用 obfs=websocket、obfs-uri 和 obfs-host。Reality Vision 采用 publicKey、shortId、xtls=2、peer 和来源指定的 client-fingerprint。VLESS 若带 VMess 兼容项 cipher，仅接受 auto、alterId 0、encryption none 同时成立。其他组合不推测。上述资料为社区依据，本轮没有 iOS 实机或真实握手验证。
+
+新增合成用例检查原生完整配置与节点链接隔离、完整链路、保留 TLS 参数、拒绝冲突、固定成员和整组失效保护、风险变化及自动发布后的恢复。详见[参数限制和核对步骤](multi-client-export.md#shadowrocket-扩展协议核对)。
 
 ### 客户端参考
 

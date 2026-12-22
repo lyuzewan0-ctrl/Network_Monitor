@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fixture} from './export-fixture.mjs';
+import {fixture,now} from './export-fixture.mjs';
+import {ExportManager} from '../export-manager.mjs';
 import {chainClient,chainTargets,monitored} from './chain-client-fixture.mjs';
 import {clientFor,clientSettings,filenameFor} from '../export-clients.mjs';
 import {verifyFormat} from '../export-plan.mjs';
@@ -106,6 +107,89 @@ test('Shadowrocket native SS to authenticated SOCKS with fallback and reserved v
  assert.match(body,/ = fallback, .+interval=300, timeout=5, url=https:/);
  b.config.password='injected,chain=other';
  assert.ok((await m.prepare()).public.errors.length);
+});
+const rocketFront=()=>({name:'test',type:'vless',server:'example.org',port:443,
+ uuid:'12121212-1212-1212-1212-121212121212',tls:true,udp:true,network:'tcp',flow:'xtls-rprx-vision',
+ encryption:'none',cipher:'auto',alterId:0,'client-fingerprint':'chrome','skip-cert-verify':false,servername:'example.net',
+ 'reality-opts':{'public-key':'a'.repeat(42)+'A','short-id':'1122aabb'}});
+const webFront=()=>({name:'test',type:'vmess',server:'example.org',port:443,
+ uuid:'12121212-1212-1212-1212-121212121212',udp:true,network:'ws',alterId:0,cipher:'auto',
+ 'ws-path':'/fixture','ws-headers':{Host:'example.org'},'ws-opts':{path:'/fixture',headers:{Host:'example.org'}}});
+test('Shadowrocket preserves Reality and WebSocket options with downstream guards and revalidation',async()=>{
+ const {m,data,restart}=await chainClient('shadowrocket');
+ const [one,two]=data.sources.s.nodes;
+ one.config=rocketFront();two.config=webFront();
+ await m.draft({settings:{fixedBack:'b1',policy:{type:'fallback'}}});
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ assert.equal(p.counts.pairs,2);
+ assert.match(p.risks.join(' '),/Reality.*WebSocket.*UDP/);
+ assert.doesNotMatch(JSON.stringify(p),/aaa{30}|1122aabb|\/fixture|example\.net/);
+ await assert.rejects(m.generate(p.token),/CONFIRM_REQUIRED/);
+ const text=await m.generate(p.token,p.token);
+ assert.match(text,/peer=example\.net, udp=0, client-fingerprint=chrome, xtls=2, publicKey=a{42}A, shortId=1122aabb/);
+ assert.match(text,/udp=0, obfs=websocket, obfs-uri=\/fixture, obfs-host=example.org/);
+ assert.equal(text.match(/chain=前置/g).length,2);
+ assert.match(text,/FINAL,核对两跳 · 节点选择/);
+ assert.doesNotMatch(text,/DIRECT|udp=1/);
+ assert.equal((await restart()).publishedLast.output,text);
+ for(const delta of [{cipher:'aes-128-gcm'},{alterId:1},{flow:''},{'skip-cert-verify':true},{'reality-opts':{}},{encryption:'other'},{'reality-opts':{'public-key':'a'.repeat(43),'short-id':'ab,chain=bad'}}]){
+  one.config={...rocketFront(),...delta};
+  assert.ok((await m.prepare()).public.errors.length);
+  await assert.rejects(m.run(),/BLOCKED/);
+  assert.equal(m.publishedLast.output,text);
+ }
+ one.config=rocketFront();
+ for(const delta of [{'ws-headers':{Host:'other.example'}},{'ws-path':'/conflict'},
+   {'ws-opts':{path:'/test, chain=x'}},{'ws-opts':{path:'/fixture',headers:{Host:'a\n[Rule]'}}}]){
+  two.config={...webFront(),...delta};
+  assert.ok((await m.prepare()).public.errors.length);
+ }
+});
+test('Shadowrocket only drops incompatible unpinned combinations after selection, never a complete exit',async()=>{
+ const {m,data,evidence,restart}=await chainClient('shadowrocket');
+ const [a,b]=data.sources.s.nodes;
+ a.config=rocketFront();b.config={...b.config,type:'mieru'};
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ assert.equal(p.counts.pairs,1);
+ assert.equal(p.selected[0].frontKey,'f1');
+ assert.equal(p.skipped[0].count,1);
+ await assert.rejects(m.generate(p.token),/CONFIRM_REQUIRED/);
+ const first=await m.generate(p.token,p.token);
+ assert.doesNotMatch(first,/mieru|DIRECT|前置 f2/);
+ const next=await restart();
+ a.name='new';await next.run();
+ assert.equal(next.publishedLast.selected.length,1);
+ for(const pin of [{pinFronts:['f2']},{pinPairs:['f2::b1']},{routingMode:'fixed-paths',fixedPairs:['f2::b1']}]){
+  assert.ok((await next.prepare({...next.current(),...pin})).public.errors.length);
+ }
+ b.config={...rocketFront(),'client-fingerprint':'unsupported'};
+ await assert.rejects(next.run(),/BLOCKED/);
+ a.config.type='mieru';
+ assert.match((await next.prepare()).public.errors.join(' '),/无可转换的完整路径/);
+ await assert.rejects(next.run(),/BLOCKED/);
+ assert.equal(next.publishedLast.output,first);
+ data.sources.b.nodes.push(fixture().data.sources.b.nodes[1]);
+ Object.assign(evidence,monitored(data));a.config=rocketFront();
+ evidence.chain.ranking.targets.find(n=>n.frontKey==='f1'&&n.backKey==='b2').rankingEligible=false;
+ assert.match((await next.prepare()).public.errors.join(' '),/无可转换的完整路径/);
+});
+test('ordinary Shadowrocket WebSocket and Vision remain separate from node feeds',async()=>{
+ const {data}=fixture();
+ data.sources.s.nodes[0].config=rocketFront();data.sources.s.nodes[1].config=webFront();
+ const ordinary=data.sources.s.nodes.map((n,i)=>({key:n.key,active:true,configVersion:'v1',effectiveRegion:'JP',
+  samples:150,rankingEligible:true,riskScore:i,failureRate:0,p95:20}));
+ const m=await new ExportManager('.',{target:'shadowrocket',ordinary:true,profileId:'synthetic',library:()=>data,
+  evidence:()=>({ordinary}),clock:()=>now,vault:{read:async()=>({}),write:async()=>{}},publish:async()=>{}}).init();
+ const p=(await m.prepare()).public;
+ assert.deepEqual(p.errors,[]);
+ assert.equal(p.skipped.length,0);
+ const body=await m.generate(p.token,p.token);
+ assert.match(body,/udp=1, client-fingerprint=chrome, xtls=2/);
+ assert.match(body,/obfs-uri=\/fixture/);
+ assert.doesNotMatch(body,/chain=|核对两跳/);
+ await assert.rejects(m.draft({settings:{format:'base64'}}),/FORMAT_LOCKED/);
 });
 test('Shadowrocket conversion keeps the original template and guards every business rule',async()=>{
  const {m}=await chainClient('shadowrocket');

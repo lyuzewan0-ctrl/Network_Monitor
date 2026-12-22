@@ -88,11 +88,23 @@ for(const target of ['openclash','clashmi','cmfa','singbox','v2rayn','v2rayng'])
     const core=embedded?await startInstance(yaml.parse(raw),{kernel:'mihomo'}):await native(target,raw,wire);
     const request=embedded?()=>wire.request(core):core.request;
     try{
-     // /version can answer before the new Fallback group has completed
-     // its initial probe. Require a fresh chained health connection first.
+     // Reaching the health handler precedes the core receiving its
+     // response. Wait for every path's result before reading Fallback,
+     // matching the policy test. Never retry the actual traffic request.
      if(embedded){
-      for(let i=0;i<60&&!wire.health.slice(previousChecks).includes(expected);i++)await wait(100);
+      const group=yaml.parse(raw)['proxy-groups'].find(g=>g.type==='fallback');
+      const lookup=name=>core.get('/proxies/'+encodeURIComponent(name));
+      let ready=false;
+      for(let i=0;i<60;i++){
+       const states=await Promise.all(group.proxies.map(lookup));
+       if(states.every(item=>item.history.at(-1)?.delay>0)&&(await lookup(group.name)).now===group.proxies[0]){
+        ready=true;break;
+       }
+       await wait(100);
+      }
+      assert.ok(ready,'new Fallback has no completed health result or selected the wrong path');
       assert.ok(wire.health.slice(previousChecks).includes(expected),'new profile did not probe the expected path');
+      assert.deepEqual(wire.unexpected,[]);
      }
      assert.equal(await request(),expected);
      if(fail){
@@ -108,9 +120,11 @@ for(const target of ['openclash','clashmi','cmfa','singbox','v2rayn','v2rayng'])
       if(embedded){
        for(let i=0;i<90;i++){
         const status=await core.get('/proxies/'+encodeURIComponent(p.policies[0].name));
-        if(status.now===p.policies[0].members[1].name)break;
+        if(a.blocked>0&&status.now===p.policies[0].members[1].name)break;
         await wait(100);
        }
+       assert.ok(a.blocked>0);
+       assert.equal((await core.get('/proxies/'+encodeURIComponent(p.policies[0].name))).now,p.policies[0].members[1].name);
        assert.equal(await request(),'f2/b1');
       }
       b.disabled=true;

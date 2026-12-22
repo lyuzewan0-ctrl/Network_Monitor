@@ -1,6 +1,9 @@
+import {currentRules} from './rule-store.mjs';
+import {preferExit,markReview} from './rule-quality.mjs';
+import {clearExpiredChoices,frontQueue,qualityChoice,qualityPending,finishChoice,verifyChoice} from './quality-chain.mjs';
 import {chainFailures} from './chain-early.mjs';
-import {exploreFast,orderCandidates,rememberScores,rotateExit,syncResidencies} from './chain-exploration.mjs';
-import {retain,omitted} from './stability-web/tree-plan.mjs';
+import {exploreFast,rememberScores,rotateExit,syncResidencies} from './chain-exploration.mjs';
+import {retain} from './stability-web/tree-plan.mjs';
 import {exactPlan} from './chain-tree.mjs';
 import {quotas,trackChoice} from './chain-preferences.mjs';
 import {readPolicy} from './manual-exclusions.mjs';
@@ -45,8 +48,17 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
   const f=s.focus;
   const groups=f.plan.map(n=>({...n,rows:pairsFor(b.targets,n.key)}));
   const failures=chainFailures(c,s,b,now);
+  const rules=currentRules(c.store);
+  let evaluation=initialEvaluation;
+  const evaluate=()=>evaluation??=c.evaluation(b,now);
+  if(!rules.plan.early)failures.paths.clear();
+  for(const [key,t] of failures.paths)if(t.count<rules.plan.minFailures||
+    rules.custom&&evaluate().targets.find(r=>r.key===t.key)?.ruleFlags?.holdEarly)failures.paths.delete(key);
+  const full=groups.every(g=>g.rows.length===g.count);
+  const choice=full&&!failures.shared&&!failures.paths.size?qualityChoice(c,s,b,now,rules,evaluate):null;
   const priority=new Map([...failures.paths.keys()].map((k,i)=>[k,i]));
-  const options=groups.filter(g=>g.rows.length<g.count||!failures.shared&&(failures.paths.has(g.key)||now>=(f.next[g.key]??0)))
+  const options=groups.filter(g=>choice?choice.back===g.key:g.rows.length<g.count||!failures.shared&&
+    (failures.paths.has(g.key)||rules.plan.normal&&now>=(f.next[g.key]??0)))
     .sort((a,b)=>a.rows.length/a.count-b.rows.length/b.count||
       (priority.get(a.key)??groups.length)-(priority.get(b.key)??groups.length)||(f.next[a.key]??0)-(f.next[b.key]??0));
   s.pending=null;
@@ -55,19 +67,15 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
   if(failures.shared)s.reason='多个后置同时异常，暂停自动淘汰';
   if(!options.length)return;
   const candidates=(eligible??c.candidateFronts(s,now)).filter(k=>(s.cooldown.front[k]??0)<=now&&retriable(s,k,now));
-  let evaluation=initialEvaluation;
   for(const group of options){
     const {key,rows,count}=group;
     const back=s.backs.find(n=>n.key===key);
     if(!back||!c.allowed(back,now,now,s))continue;
     const locked=group.locked??[];
-    const reserved=locked.filter(k=>!rows.some(t=>t.frontKey===k));
     if(locked.length===count&&rows.length===count)continue;
-    const queue=candidates.filter(k=>!omitted(s.settings.preferences.omit,key,k)&&
-      (reserved.includes(k)||rows.length+reserved.length<count||rows.length===count)&&!rows.some(t=>t.frontKey===k)&&
-      (f.cooldown[key+'::'+k]??0)<=now&&c.allowed(c.pair(s,k,key),now,now,s));
+    const queue=frontQueue(c,s,group,candidates,now,rules);
     if(!queue.length)continue;
-    orderCandidates(c,s,group,queue,reserved,now);
+    if(choice)return qualityPending(c,s,b,choice,queue,now,rules);
     const early=rows.length>=count&&failures.paths.get(key);
     let outgoing=early||null;
     if(!early&&rows.length>=count){
@@ -84,10 +92,10 @@ function schedule(c,s,b,now,eligible,initialEvaluation){
       // no other back to act as a control.
       if(evaluation.backs.find(r=>r.key===key)?.sustained||
         scores.length>1&&scores.filter(r=>r.currentFailureStreak>=3).length>=.8*scores.length)continue;
-      outgoing=scores.filter(r=>ready(r)&&!locked.includes(r.frontKey)).at(-1);
+      outgoing=scores.filter(r=>ready(r)&&!locked.includes(r.frontKey)&&!r.ruleFlags?.protect).reverse().sort(preferExit)[0];
       if(!outgoing)continue;
     }
-    s.pending={kind:'focus',revision:s.settings.preferenceRevision,backs:[key],candidates:queue,needed:1,checks:{},fromBatch:b.id,
+    s.pending={kind:'focus',ruleRevision:rules.revision,ruleHits:outgoing?.ruleHits,revision:s.settings.preferenceRevision,backs:[key],candidates:queue,needed:1,checks:{},fromBatch:b.id,
       outgoing:outgoing?.key??null,exclusionRevision:readPolicy(c.store).revision,
       early:Boolean(early),report:early?{windowStart:early.first,windowEnd:now,failures:early.count}:
         outgoing?{windowStart:evaluation.windowStart,windowEnd:now}:null};
@@ -105,7 +113,9 @@ export function updateFocus(c,s,b,now,choice){
   const available=s.backs.map(n=>n.key);
   for(const key of Object.keys(focus.failures))if(now-focus.failures[key].at>s.settings.recheckFreshMs)delete focus.failures[key];
   let exploring=focus.plan.filter(n=>n.kind==='explore').map(n=>n.key);
-  if(!pref.groups&&now-focus.exploreAt>=s.settings.rotationMs){
+  const policy=currentRules(c.store);
+  clearExpiredChoices(c,s,now,policy);
+  if(policy.plan.explore&&!pref.groups&&now-focus.exploreAt>=s.settings.rotationMs){
     const other=available.filter(k=>!exploring.includes(k)&&!pref.items.some(n=>n.key===k)&&
       !focus.follow?.recent.some(n=>n.key===k));
     if(other.length){
@@ -137,7 +147,8 @@ export function updateFocus(c,s,b,now,choice){
     }
     if(b.focus&&focus.plan.some(g=>b.backs.includes(g.key))){
       const failures=chainFailures(c,s,b,now);
-      if(!failures.shared)rotation=rotateExit(c,s,b,focus.plan,now,eligible,()=>evaluation??=c.evaluation(b,now),failures.exit);
+      if(!failures.shared&&policy.plan.explore&&!s.quality?.todo?.length)
+        rotation=rotateExit(c,s,b,focus.plan,now,eligible,()=>evaluation??=c.evaluation(b,now),policy.plan.early?failures.exit:null);
     }
   }
   const current=reconcile(c,s,b,now,focus.plan,new Set(s.fronts.map(n=>n.key)));
@@ -148,6 +159,7 @@ export function updateFocus(c,s,b,now,choice){
 export function finishFocus(c,s,p,results,now){
   const pref=s.settings.preferences,b=c.batch(),key=p.backs[0];
   s.pending=null;
+  if(p.ruleRevision!=null&&p.ruleRevision!==currentRules(c.store).revision)return c.save(s);
   if(!pref?.enabled||p.revision!==s.settings.preferenceRevision||!b.focus||b.id!==p.fromBatch||p.exclusionRevision!==readPolicy(c.store).revision||
     p.report&&blocksEvaluation(c.store,p.report.windowStart,p.report.windowEnd))return c.save(s);
   const result=results.find(r=>!r.backKey&&p.candidates.includes(r.frontKey));
@@ -155,7 +167,11 @@ export function finishFocus(c,s,p,results,now){
   const k=result.frontKey,front=s.fronts.find(n=>n.key===k);
   if(!front||front.configVersion!==result.configVersion||!c.candidateFronts(s,now).includes(k)||
     !c.allowed(result,result.detectedAt??now,now,s)||!c.allowed(c.pair(s,k,key),now,now,s))return c.save(s);
+  if(p.quality&&!verifyChoice(c,s,b,p,k,now)){
+    markReview(c.store,p.quality.at,p.outgoing,'提交前复评未通过');return c.save(s);
+  }
   if(result.kind!=='success'||!result.exitVerified){
+    if(p.quality)markReview(c.store,p.quality.at,p.outgoing,'替补复核失败，原组合保留');
     s.focus.failures[k]={at:now,version:front.configVersion};
     s.reason='前置复核失败，保留原组合并尝试下一候选';return c.save(s);
   }
@@ -171,9 +187,11 @@ export function finishFocus(c,s,p,results,now){
   s.focus.admitted??={};
   s.focus.admitted[key]??={};
   s.focus.admitted[key][k]=now;
-  const next=openFocus(c,s,rows,now,p.early?'持续失败组合已更换前置':prior?'偏好后置独立轮换完成':'前置复核通过，组合开始观察');
+  if(p.quality)finishChoice(c,s,p,prior,now,currentRules(c.store).plan.chain);
+  const next=openFocus(c,s,rows,now,p.quality?'下载质量轮换完成':p.early?'持续失败组合已更换前置':prior?'偏好后置独立轮换完成':'前置复核通过，组合开始观察');
   const q=s.qualified.find(n=>n.key===k);
-  c.log(prior?'rotation':'expansion_admission',{fromBatch:b.id,fronts:next.fronts,backs:next.backs,
+  c.log(prior?'rotation':'expansion_admission',{ruleRevision:p.quality?.revision??p.ruleRevision,ruleHits:p.ruleHits,fromBatch:b.id,fronts:next.fronts,backs:next.backs,
+    ...(p.quality?{reason:'下载质量轮换',quality:p.quality}:{}),
     ...(p.early?{reason:'组合连续失败，提前更换前置'}:{}),backKey:key,inFront:k,outFront:prior?.frontKey??null,evaluation:p.report,
     admissionEvidence:[{key:k,times:[now],windows:[[q.windowStart??q.at-21600000,q.windowEnd??q.at]]}]},now);
   c.save(s);

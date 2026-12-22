@@ -562,11 +562,15 @@ function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewB
  }
  if(p.settings.routingMode!=='per-back')info.append(E('p',free?`链式结构：自由搭配。两个策略组可形成 ${p.possiblePairs} 个交叉组合；当前入选 ${p.counts.pairs} 个。下面的监测、核验和地区状态仅对应具体路径，不代表切换前置后的实时状态。`:'链式结构：固定组合。每个“前置 → 出口”保持具体拨号关系，业务策略组不直接选择前置。'));
  const names=E('details');names.append(E('summary','导出节点名称与拨号关系 · '+p.naming.length));table(names,['用途','导出名称','来源','通过此前置／策略组拨号'],p.naming.map(n=>[n.kind,n.name,n.source,n.dialer]));info.append(names);
- const excluded=E('details');excluded.append(E('summary',p.settings.guided?'排除原因':'数量缺口与排除原因'),E('p',(p.settings.guided?'':`数量缺口：前置 ${p.shortfall.fronts}、后置 ${p.shortfall.backs}、组合 ${p.shortfall.pairs}。`)+`排除组合：失效／停用 ${p.excluded.disabled}，手动排除 ${p.excluded.manual}，范围外 ${p.excluded.scope}，缺有效核验 ${p.excluded.verification}，缺组合成绩 ${p.excluded.evidence??0}，监控池裁剪 ${p.excluded.poolTrim??0}。`));info.append(excluded);
+ const excluded=E('details');excluded.append(E('summary',p.settings.guided?'排除原因':'数量缺口与排除原因'),E('p',(p.settings.guided?'':`数量缺口：前置 ${p.shortfall.fronts}、后置 ${p.shortfall.backs}、组合 ${p.shortfall.pairs}。`)+`排除组合：失效／停用 ${p.excluded.disabled}，手动排除 ${p.excluded.manual}，规则排除 ${p.excluded.rule??0}，范围外 ${p.excluded.scope}，缺有效核验 ${p.excluded.verification}，缺组合成绩 ${p.excluded.evidence??0}，监控池裁剪 ${p.excluded.poolTrim??0}。`));info.append(excluded);
  if(p.settings.routingMode==='per-back'&&!p.settings.guided)renderPolicies(fold(root,'按后置查看策略与路径'),p);
  else renderPolicyOverrides();
  }
  const summary=E('details');summary.append(E('summary','模板继承摘要'));table(summary,['处理','字段／策略组','说明'],p.notes.map(n=>[n.status,n.field,n.detail]));if(p.template)info.append(summary);
+ const tags=p.selected.filter(n=>n.ruleHits?.length);
+ const omitted=ordinary?p.members.filter(n=>n.ruleExcluded):[];
+ if(tags.length||omitted.length)table(fold(root,'规则与标签 · '+(tags.length+omitted.length)),['名称','决定','命中规则'],
+   [...tags,...omitted].map(n=>[n.name,n.ruleExcluded?'排除':'入选',n.ruleHits.join('，')]));
  const diff=fold(root,'配置变化');
  diff.append(E('p',p.lastAt?'相较上次 '+new Date(p.lastAt).toLocaleString('zh-CN')+'：配置'+(p.changes.configuration?'有变化':'无变化'):'首次生成，尚无上次成功记录。'));for(const [k,name]of [['added','新增组合'],['removed','移除组合'],['changed','连接配置变化'],['fields','配置字段变化']])list(diff,ordinary?name.replace('组合','节点'):name,p.changes[k]);
  if(ordinary)table(fold(root,'入选节点 · '+p.selected.length),['地区','导出名称','来源','风险分','P95','下载 Mbps'],p.selected.map(n=>[

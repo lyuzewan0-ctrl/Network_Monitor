@@ -49,7 +49,7 @@
 
 - 均速和晚高峰只统计成功样本。默认按服务器本地时间 19 时至 23 时，含起始不含结束。晚高峰和各小时都显示样本数。无样本显示「—」。
 - 波动 CV = 成功样本总体标准差 ÷ 算术均速。至少两条成功样本才计算，越小越稳。
-- 「质量筛选」支持均速、波动、延迟、在线状态和任务通过名单。原风险分越低越好，测速结果不参与稳定性评分和轮换。
+- 「质量筛选」支持均速、波动、延迟、在线状态和任务通过名单。原风险分越低越好。系统稳定性公式不使用测速结果。独立的[下载质量轮换与智能标签](RULES.md)默认仅模拟，自动轮换需要单独启用。
 
 ## 升级、验证和回滚
 
@@ -61,4 +61,4 @@
 
 ## 实现依据
 
-参考 [BestSub 下载探测](https://github.com/bestruirui/BestSub/blob/v2/pkg/probe/speed.go)、[步骤执行](https://github.com/bestruirui/BestSub/blob/v2/internal/task/step.go)和[任务输入](https://github.com/bestruirui/BestSub/blob/v2/internal/model/task.go)的时间与读取量双限制、有限并发、逐层筛选和上游结果引用。实现复用本项目报表、订阅库、内核和 Web 服务，无额外部署、节点标签或订阅格式。
+参考 [BestSub 下载探测](https://github.com/bestruirui/BestSub/blob/v2/pkg/probe/speed.go)、[步骤执行](https://github.com/bestruirui/BestSub/blob/v2/internal/task/step.go)和[任务输入](https://github.com/bestruirui/BestSub/blob/v2/internal/model/task.go)的时间与读取量双限制、有限并发、逐层筛选和上游结果引用。实现复用本项目报表、订阅库、内核和 Web 服务，无需额外部署或修改订阅格式。

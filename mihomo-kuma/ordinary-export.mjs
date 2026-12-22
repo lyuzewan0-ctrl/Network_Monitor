@@ -1,3 +1,4 @@
+import {compilePlan} from './rule-model.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
 import {settings} from './export-selection.mjs';
@@ -58,6 +59,7 @@ export const ordinaryCompare=by=>(a,b)=>
  (a.p95??Infinity)-(b.p95??Infinity)||a.id.localeCompare(b.id);
 
 export function selectOrdinary(data,evidence,s,now){
+ const rules=evidence.rulePlan&&compilePlan(evidence.rulePlan);
  const scores=new Map((evidence.ordinary??[]).map(n=>[n.key,n]));
  const errors=[],warnings=[],members=[],selected=[],groups=new Map();
  const manual=s.selectionMode==='manual',regional=s.selectionMode==='region';
@@ -66,7 +68,9 @@ export function selectOrdinary(data,evidence,s,now){
   const id=n.key,stat=scores.get(id),r=stat?.configVersion===n.configVersion?stat:null;
   const active=!!r?.active,area=r?.effectiveRegion??r?.region??n.region??region(n.name);
   const code=validRegion(area)?area:'OTHER';
-  const available=!!src.enabled&&n.present!==false&&!n.migrationOnly&&!n.config?.['dialer-proxy']&&
+  const decision=r?.ruleFlags?r:rules?.evaluate('ordinary',{name:n.name,region:code,sourceName:src.name});
+  const denied=decision?.ruleFlags?.blockExport;
+  const available=!denied&&!!src.enabled&&n.present!==false&&!n.migrationOnly&&!n.config?.['dialer-proxy']&&
    !r?.exclusionActive&&!excludedAt(evidence.exclusions??[],{key:id,sourceId:src.id},now);
   const rated=active&&pathEvidence(r,n.configVersion,true,s.policy).policySource==='chain'&&r.failureRate!==1;
   const waiting=active&&awaitingRotation(r.enteredAt,evidence.lastRotationAt);
@@ -75,6 +79,8 @@ export function selectOrdinary(data,evidence,s,now){
    eligible,qualified:available&&rated,awaitingRotation:waiting,pinned:!manual&&wanted.has(id),fixed:manual&&wanted.has(id),
    p95:r?.p95??null,failureRate:r?.failureRate??null,riskScore:r?.riskScore??null,
    mbps:r?.mbps??null,speedAt:r?.speedAt??null,policySource:'ordinary',policyScore:rated?r.riskScore:null};
+  if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,ruleExcluded:!!denied});
+  if(denied&&wanted.has(id))errors.push('指定节点命中导出排除规则：'+n.name);
   if(active||wanted.has(id)||excluded.has(id)||available)members.push(row);
   missing.delete(id);
   if(!available||excluded.has(id)){

@@ -25,7 +25,7 @@ export class UnifiedChainSources{
  async init(){await this.refresh();return this;}
  async refresh(){
   const d=await this.vault.read();if(!d.sources)throw Error('LIBRARY_UNAVAILABLE');
-  const fronts=Object.values(d.sources).filter(s=>s.enabled&&s.kind==='front').flatMap(s=>s.nodes),backs=Object.values(d.sources).filter(s=>s.enabled&&s.kind==='back').flatMap(s=>s.nodes);
+  const fronts=Object.values(d.sources).filter(s=>s.enabled&&s.kind==='front').flatMap(s=>s.nodes.map(n=>({...n,sourceName:s.name}))),backs=Object.values(d.sources).filter(s=>s.enabled&&s.kind==='back').flatMap(s=>s.nodes.map(n=>({...n,sourceName:s.name})));
   this.data={fronts:fronts.map(n=>({...n,key:n.chainKey??n.key,ordinaryKey:n.key,ordinarySourceId:n.sourceId,sourceId:n.chainSourceId??n.sourceId,configVersion:n.chainVersion??n.configVersion,observationVersion:observationIdentity(n.chainConfig??n.config,{dns:d.chain.dns??{}}),observationVersions:n.chainKey?n.chainObservationVersions:n.observationVersions,versionSince:n.chainKey?n.chainVersionSince:n.versionSince,config:n.chainConfig??n.config})),backs,selected:d.chain.selected,createdAt:d.chain.createdAt,refreshedAt:Math.max(0,...Object.values(d.sources).map(s=>s.lastSuccessAt??0)),dns:d.chain.dns??{}};
   const store=new StabilityStore(this.ordinaryFile,{readOnly:true});try{
    // Read qualifications and the FIFO queue from one ordinary pool snapshot.
@@ -33,7 +33,7 @@ export class UnifiedChainSources{
    this.qualified=qualifiedDirect(store,fronts);const s=store.meta('rotation'),p=s?.profiles[s.currentProfile];
    this.frontQueue=syncFrontFifo(p).map(k=>fronts.find(n=>n.key===k)).filter(n=>n&&!n.migrationOnly).map(n=>({key:n.chainKey??n.key,ordinaryKey:n.key,enteredAt:p.active[n.key].enteredAt}));}finally{store.close();}return true;
  }
- metadata(){const clean=({key,sourceId,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince})=>({key,sourceId,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince});return {fronts:this.data.fronts.map(clean),backs:this.data.backs.map(clean),selected:this.data.selected,createdAt:this.data.createdAt,qualified:this.qualified,frontQueue:this.frontQueue,unified:true};}
+ metadata(){const clean=({key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince})=>({key,sourceId,sourceName,name,configVersion,ordinaryKey,ordinarySourceId,observationVersion,observationVersions,versionSince});return {fronts:this.data.fronts.map(clean),backs:this.data.backs.map(clean),selected:this.data.selected,createdAt:this.data.createdAt,qualified:this.qualified,frontQueue:this.frontQueue,unified:true};}
  front(key){return this.data.fronts.find(n=>n.key===key);}
  back(key){return this.data.backs.find(n=>n.key===key);}
 }

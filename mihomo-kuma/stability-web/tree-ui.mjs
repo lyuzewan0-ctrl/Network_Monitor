@@ -381,7 +381,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
    const failed=['timeout','connection_failure','http_status'].includes(t.currentState);
    const stateText=excluded?'待排除':outgoing?'预计轮出':t.exclusionActive?'排除时段':failed?'离线':t.currentState!=='success'?'待检测':t.rankingEligible?'正式榜':'观察中';
    const td=el('td'),actions=el('td');
-   td.append(button(front,()=>details(t),'tree-link'));td.firstChild.title=t.name;if(fixed&&!editing)td.append(el('small',' 已固定'));
+   td.append(button(front,()=>details(t),'tree-link'));td.firstChild.title=t.name;if(t.ruleTags?.length)td.append(el('small',' '+t.ruleTags.join(' · ')));if(fixed&&!editing)td.append(el('small',' 已固定'));
    const lock=button(fixed?'★ 已固定':'固定',()=>editGroup(g,n=>{n.locked=fixed?n.locked.filter(v=>v!==t.frontKey):[...n.locked,t.frontKey];}),'tree-link');
    lock.disabled=!editable||!g.count||excluded||(!fixed&&g.count<=g.locked.length);
    const exclude=button(excluded?'撤销排除':'排除',()=>update(p=>{

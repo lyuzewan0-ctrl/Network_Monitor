@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>规则方案 · Network Monitor</title>
+<link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/rules.css">
+<script type="module" src="/rules.js"></script></head>
+<body class="page-form">
+<a class="skip-link" href="#main">跳转到内容</a>
+<header class="app-header"><a class="app-brand" href="/"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a>
+<div class="header-tools"><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label></div></header>
+<nav class="app-nav" aria-label="应用导航"><a href="/">普通监控</a><a href="/chain">链式监控</a><a href="/subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history">历史记录</a><a href="/chain-export">配置导出</a></nav>
+<main id="main" tabindex="-1">
+<div class="line heading"><h1>规则方案</h1><span id="active"></span><a href="/" id="back">返回监控</a></div>
+<p id="message" role="status">正在读取方案…</p>
+<div class="layout" id="layout" hidden>
+<div class="library">
+<section class="card">
+<h2>我的方案</h2>
+<div id="plans"></div>
+<div class="line"><button id="copy">复制方案</button><button id="new">新建</button></div>
+</section>
+<section class="card">
+<h3>版本记录</h3>
+<p>回滚会生成新版本，保留监控历史和冷却记录。</p>
+<div id="history"></div>
+<button id="reset">恢复系统默认</button>
+</section>
+</div>
+<div class="editor">
+<section class="card">
+<div class="line"><label>方案名称 <input id="name" maxlength="48"></label><label><input type="checkbox" id="enabled">启用方案</label><button id="remove">删除</button></div>
+<div class="line actions"><button class="primary" id="apply">保存并使用</button><button id="save">保存修改</button><button id="cancel">放弃修改</button></div>
+<p id="hint"></p>
+<details><summary>系统默认规则</summary><dl id="system"></dl></details>
+</section>
+<section class="card">
+<div class="line"><h2>下载质量轮换</h2><span id="modeHint"></span></div>
+<p>普通池和链式池单独评价。只模拟时不发起探测，也不改变名单。</p>
+<div id="pools"></div>
+<details id="advanced"><summary>高级规则 · 评分、条件与自动标签</summary>
+<div id="policy"></div>
+<h3>共享参数</h3><p>名称以 p_ 开头，后接 1–24 个英文字母、数字或下划线。可在公式或数值条件中复用。改名后请同步更新引用。</p>
+<div id="parameters"></div><button id="addParam">添加参数</button><h3>条件与动作</h3>
+<p>先统一计算标签，再匹配动作。保护和排除优先。缺少字段时条件不成立，标签规则不能引用标签。</p>
+<div id="rules"></div><div class="line"><button id="add">添加规则</button><button id="example">添加低速标签示例</button></div>
+</details>
+</section>
+<section class="card" id="results">
+<div class="line"><h2>模拟与回放</h2><label>监控池 <select id="pool"><option value="ordinary">普通池</option><option value="chain">链式池</option></select></label></div>
+<div class="line actions"><select aria-label="回放记录" id="review"><option value="">当前名单</option></select><button id="simulate" class="primary">模拟当前方案</button></div>
+<p id="summary" aria-live="polite">模拟会使用当前编辑内容，不会保存或发布。</p>
+<div id="normal"></div>
+<div class="table-scroll" tabindex="0"><table id="decisions" hidden><thead><tr><th>线路 / 标签</th><th>有效次数<br>跨度（天）</th><th>均速<br>Mbps</th><th>波动<br>CV</th><th>低速占比<br>慢速百分位</th><th>风险分</th><th>判定与依据</th></tr></thead><tbody></tbody></table></div>
+</section>
+</div></div>
+</main></body></html>

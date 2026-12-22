@@ -118,7 +118,14 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       rotation.sync(after);
       await rotation.apply(onProgress);
       await rotation.undoExclusions(onProgress);
-      await rotation.finishRound({onProgress,roundId,sampledKeys:selected.map(n=>n.key),healthyKeys:results.filter(r=>
+      await rotation.finishRound({onProgress,roundId,verifyQuality:async candidate=>{
+        const node=after.nodes.find(n=>n.key===candidate.key&&n.configVersion===candidate.configVersion);
+        if(!healthy||!node?.id)return false;
+        const result=await probeNode(node);
+        const inventory=await discoverLive();
+        return classify(result)==='success'&&inventory.profile===after.profile&&
+          inventory.nodes.some(n=>n.key===node.key&&n.configVersion===node.configVersion&&n.id===node.id);
+      },sampledKeys:selected.map(n=>n.key),healthyKeys:results.filter(r=>
         after.nodes.some(n=>n.key===r.key&&n.id===r.id)&&VALID_TYPES.has(classify(r))).map(r=>r.key)});
       status.monitoredKeys=rotation.selected(after).map(n=>n.key);
       await persist(status);

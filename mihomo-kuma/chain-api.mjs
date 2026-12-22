@@ -1,3 +1,4 @@
+import {readBook} from './rule-store.mjs';
 import {existsSync} from 'node:fs';
 import {ChainStore,CHAIN_DB} from './chain-store.mjs';
 import {markChainAdmissions} from './export-rotation.mjs';
@@ -9,6 +10,7 @@ export function chainReport(options={},file=CHAIN_DB){
   if(!existsSync(file))return {state:'not_started'};
   const store=new ChainStore(file,{readOnly:true,exclusionFile:options.exclusionFile});try{
     store.db.exec('PRAGMA cache_size=-32768');
+    const book=readBook(store);store.readRuleBook=()=>book;
     const policy=store.readExclusionPolicy();store.readExclusionPolicy=()=>policy;
     store.db.exec('BEGIN');try{
       const report=new ChainCampaign(store,{check:options.check}).report(options);

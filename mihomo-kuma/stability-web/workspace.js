@@ -250,7 +250,7 @@ function filterSummary(){
 }
 function render(){
  const terms=$('search').value.toLowerCase().split(/\s+/).filter(Boolean),ordinary=state.view==='ordinary';
- state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.lookup?.subdivision,r.lookup?.city,r.exit?.ip,r.exit?.region,r.exit?.subdivision,r.exit?.city,r.regionSummary?.label,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value)&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
+ state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,...(r.ruleTags??[]),r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.lookup?.subdivision,r.lookup?.city,r.exit?.ip,r.exit?.region,r.exit?.subdivision,r.exit?.city,r.regionSummary?.label,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value)&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
  const sort=state.sort??(ordinary?{key:$('scope').value==='queue'?'position':$('score').value==='weighted'?'riskScore':$('score').value==='failure'?'failureRate':'timeoutRate',dir:1}:null);
  const sc=state.columns.find(c=>c.key===sort?.key);if(sc)state.filtered.sort((a,b)=>{const av=sc.value(a),bv=sc.value(b);return av==null?(bv==null?0:1):bv==null?-1:(typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv),'zh-CN'))*sort.dir;});
  const useTree=state.view==='chain'&&$('scope').value==='tree'&&!!state.chain?.tree&&!!treeUI;
@@ -286,7 +286,7 @@ function render(){
  if(state.view==='subscriptions')tr.append(E('th','操作'));
  $('grid').tHead.replaceChildren(tr);
  const body=document.createDocumentFragment();for(const row of state.filtered){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label','选择 '+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);
-  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);if(ordinary&&row.role==='active'&&(inlineRank||!row.rankingEligible))td.append(badge(row.rankingEligible?'正式榜':'观察中'));if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}
+  for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);for(const tag of row.ruleTags??[])td.append(badge(tag));if(ordinary&&row.role==='active'&&(inlineRank||!row.rankingEligible))td.append(badge(row.rankingEligible?'正式榜':'观察中'));if(row.exclusionActive){const tag=badge('排除中');tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}
   if(state.view==='subscriptions'){
    const actions=E('td');
    const update=action('立即更新',async()=>{
@@ -319,6 +319,9 @@ function evidence(root,title,data){
 }
 function details(n){
  const root=panel(n.name);
+ if(n.ruleHits?.length||n.baseRisk!=null&&n.baseRisk!==n.riskScore)fields(root,{
+   智能标签:n.ruleTags.join(' · ')||'无',系统风险分:num(n.baseRisk),规则风险分:num(n.riskScore),命中规则:n.ruleHits.join('，')||'自定义公式'});
+ if(n.ruleDataError)root.append(E('p',n.ruleDataError));
  if(state.view==='history'&&(n.steps||n.archived)){qualityDetails(root,n);return;}
  if(state.view==='subscriptions'){subscriptionPanel(root,n);return;}
  if(state.view==='history'){fields(root,{时间:date(n.at??n.started_at),...(n.status||n.phase?{状态:textValue('status',n.status??n.phase)}:{}),...(n.reason?{原因:textValue('reason',n.reason)}:{})});evidence(root,'历史记录与依据',n);return;}
@@ -704,6 +707,10 @@ function reputationSettings(root){
 function settings(){
 
  const root=panel($('settings').textContent);
+ const rules=section(root,'高级规则 · 下载质量轮换');
+ const link=E('a','打开规则方案、模拟与回放');
+ link.href=state.view==='chain'?'/rules?pool=chain':'/rules';
+ rules.append(E('p','默认只模拟下载质量轮换。现有地区名额、固定保护和常规周期继续有效。'),link);
  qualitySettings(root);
  reputationSettings(root);
  probeSettings(root);

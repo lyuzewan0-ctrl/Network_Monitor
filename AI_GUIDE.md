@@ -137,6 +137,10 @@ Concord 此版本的 REST 接口不返回原生节点 ID 或前置拨号信息�
 
 Concord 从专用临时目录读取配置。启动期间对该目录设置仅运行账户和 SYSTEM 可访问的 ACL，文件以 Windows DeleteOnClose 方式打开，启动后立即释放并清理。校验出现行为变化警告或节点缺失即拒绝使用该实例。
 
+## 规则方案与质量轮换
+
+升级前阅读[规则与质量轮换](mihomo-kuma/RULES.md)。规则编辑和模拟在看板 /rules，设置由普通库管理，链式和导出共用。两池质量轮换默认仅模拟。保留原设置、定期评估记录和质量冷却。部署时更新订阅服务、两个采集器及 Web 的同一版本代码。规则可能影响后续自动发布，核对时不要触发真实下载、改写订阅或发布。
+
 ## 数据与升级
 
 升级前请阅读[双内核部署和发布手册](mihomo-kuma/DUAL-PUBLICATION.md)。现有 Mihomo 订阅地址、访问令牌和已发布内容继续有效。两个目标的自动发布均默认关闭。
@@ -144,6 +148,7 @@ Concord 从专用临时目录读取配置。启动期间对该目录设置仅运
 - 普通历史：`mihomo-kuma/runtime/stability.sqlite`。
 - 链式历史：`mihomo-kuma/runtime/chain.sqlite`。
 - 系统网络历史：`proxy-sync/runtime/connectivity.sqlite`。
+- [测速与质量](mihomo-kuma/QUALITY.md)使用独立的 `mihomo-kuma/runtime/quality.sqlite`。由 Web 服务负责调度，当前默认开启监控池定时测速。质量轮换默认只模拟。升级前如存在该库，一并做 SQLite 在线备份。不要让两套 Web 调度器共用一个运行目录。
 - 订阅/模板/访问令牌：`mihomo-kuma/runtime/*.dpapi`，不得公开。
 
 升级前请备份本地配置、加密凭据和数据库，妥善保护访问权限。不要将真实订阅、已生成的配置或数据库上传到公共仓库。

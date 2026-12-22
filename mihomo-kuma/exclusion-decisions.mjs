@@ -10,7 +10,7 @@ const keys=rows=>(rows??[]).map(n=>typeof n==='string'?n:n.key);
 const range=(start,end)=>Number.isFinite(start)&&Number.isFinite(end)?[start,end]:null;
 export function ordinaryDecisions(store){
   if(!store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='rotation_log'").get())return [];
-  return store.db.prepare("SELECT rowid sequence,* FROM rotation_log WHERE kind IN ('rotation','early_rotation','configuration','capacity') AND status='applied' ORDER BY rowid").all().map(row=>{
+  return store.db.prepare("SELECT rowid sequence,* FROM rotation_log WHERE kind IN ('rotation','early_rotation','quality_rotation','configuration','capacity') AND status='applied' ORDER BY rowid").all().map(row=>{
     const d=JSON.parse(row.data),end=d.scoredAt??row.at;
     const windows=[...(row.kind==='configuration'?[]:d.outgoing??[]).map(n=>row.kind==='early_rotation'&&n.earlyEvidence?range(n.earlyEvidence.firstAt,n.earlyEvidence.lastAt):range(n.scoreStart,n.scoredAt??end)),...(d.admissionEvidence??[]).flatMap(n=>n.times.map(t=>range(t,t)))].filter(Boolean);
     if(!windows.length&&['rotation','early_rotation'].includes(row.kind))windows.push([end-(HOURS[d.window]??24)*3600000,end]);
@@ -55,6 +55,22 @@ export function withdrawalPreview(store,chain,rule){
 
 // Called only by the collector, between rounds. Desired membership and the
 // durable pending operation are committed together; local retries reuse the operation ID.
+function undoQuality(store,s,id,at){
+  const q=s.quality;
+  if(!q)return;
+  const removed=(q.events??[]).filter(e=>e.id===id);
+  q.events=(q.events??[]).filter(e=>e.id!==id);
+  for(const row of removed)if(!q.events.some(e=>e.key===row.key))delete q.cooldown[row.key];
+  const reviews=store.meta('qualityReviews')??[];
+  const review=reviews.find(r=>r.at===at);
+  if(review){
+    for(const row of review.checks)if(row.applied&&(removed.some(e=>e.key===row.key)||!removed.length&&review.pool==='ordinary')){
+      row.applied=false;row.outcome='手动排除已撤回轮换';
+      if(!q.events.some(e=>e.key===row.key))delete q.cooldown[row.key];
+    }
+    store.meta('qualityReviews',reviews);
+  }
+}
 export async function undoOrdinary(rotation,onProgress=()=>{},now=Date.now()){
   const store=rotation.store;
   if(rotation.state().pending)await rotation.apply(onProgress);
@@ -73,6 +89,7 @@ export async function undoOrdinary(rotation,onProgress=()=>{},now=Date.now()){
           if(!p.active[k]){p.active[k]={enteredAt:null,observeUntil:null,pinned:false,preserveHistory:false};restored.push(k);}
           p.queue=p.queue.filter(q=>q!==k);if(s.early?.cooldowns)delete s.early.cooldowns[k];
         }
+        if(d.kind==='quality_rotation')undoQuality(store,s,d.id,d.data.reviewAt);
         if(s.early)s.early.events=s.early.events.filter(e=>e.id!==d.id);
       }
       if(Object.keys(p?.active??{}).length>MAX_CAPACITY)throw Error('EXCLUSION_UNDO_CAPACITY');
@@ -112,6 +129,7 @@ export function undoChain(campaign,now=campaign.clock()){
     const snapshot=decisions[0]?.before;
     const sparse=b.focus||snapshot?.focus||decisions.some(d=>d.after.focus);
     if(sparse&&snapshot){
+      for(const d of decisions)if(d.data.quality?.at&&d.data.quality?.version)undoQuality(store,s,d.data.fromBatch,d.data.quality.at);
       const rows=snapshot.targets.filter(t=>s.fronts.some(n=>n.key===t.frontKey)&&s.backs.some(n=>n.key===t.backKey));
       for(const d of decisions)store.db.prepare('UPDATE chain_log SET body=? WHERE id=?').run(JSON.stringify({...d.data,revertedBy:rule.id,revertedAt:now}),d.id);
       const fs=[...new Set(rows.map(t=>t.frontKey))],bs=[...new Set(rows.map(t=>t.backKey).filter(Boolean))];

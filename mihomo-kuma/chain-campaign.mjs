@@ -1,3 +1,6 @@
+import {reviewMatrix} from './quality-chain.mjs';
+import {currentRules,readBook} from './rule-store.mjs';
+import {decorate,filterEntries} from './rule-quality.mjs';
 import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
 import {treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
 import {preferences} from './chain-preferences.mjs';
@@ -22,6 +25,7 @@ export function targetsFor(state,frontKeys,backKeys=[]){
   return frontKeys.flatMap(f=>{
     const front=state.fronts.find(n=>n.key===f);
     return backKeys.length?backKeys.map(b=>{const back=state.backs.find(n=>n.key===b);return {key:linkKey(front,back),frontKey:f,backKey:b,
+      sourceName:[front.sourceName,back.sourceName].filter(Boolean).join(' → ')||undefined,
       sourceId:digest([front.sourceId,back.sourceId]),configVersion:digest([front.configVersion,back.configVersion]),observationVersion:digest([front.observationVersion??front.configVersion,back.observationVersion??back.configVersion]),versionSince:Math.max(front.versionSince??0,back.versionSince??0),name:front.name+' → '+back.name};}):
       [{key:digest(['chain-direct-v1',front.sourceId,f]),frontKey:f,backKey:null,sourceId:front.sourceId,configVersion:front.configVersion,observationVersion:front.observationVersion??front.configVersion,versionSince:front.versionSince??0,name:front.name}];
   });
@@ -141,18 +145,26 @@ export class ChainCampaign{
   }
   policyNode(t,s=this.state()){const front=s.fronts.find(n=>n.key===t.frontKey),back=s.backs.find(n=>n.key===t.backKey);return {...t,sourceIds:[front?.sourceId,front?.ordinarySourceId,back?.sourceId],nodeKeys:[front?.ordinaryKey,back?.ordinaryKey]};}
   allowed(t,at,now=this.clock(),state){const r=activeRules(this.store),n=this.policyNode(t,state);return !blocksEvaluation(this.store,at,at)&&proofAllowed(r,n,at,now);}
+  matrixAllowed(s,front,backs,now){
+    if(!s.quality?.cooldown)return true;
+    return !backs.some(b=>s.backs.some(n=>n.key===b)&&s.fronts.some(n=>n.key===front)&&
+      (s.quality.cooldown[this.pair(s,front,b).key]??0)>now);
+  }
   candidateFronts(s=this.state(),now=this.clock()){
+    const matrix=s.quality?.cooldown&&!s.settings.preferences?.enabled?(s.pending?.backs??this.batch(s.batchId)?.backs):null;
+    const entries=keys=>filterEntries(currentRules(this.store),'chain',matrix?keys.filter(k=>this.matrixAllowed(s,k,matrix,now)):keys,k=>s.fronts.find(f=>f.key===k)??{});
     if(!s.unified){
       const frozen=activeRules(this.store).length&&s.frozen?this.evaluation(this.batch(s.frozen.batchId),now).targets.filter(r=>r.rankingEligible).map(r=>r.frontKey):s.frozen?.rows.map(r=>r.frontKey)??s.screenFronts;
-      return frozen.filter(k=>this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},now));
+      return entries(frozen.filter(k=>this.allowed({...s.fronts.find(n=>n.key===k),frontKey:k},now)));
     }
-    return (s.frontQueue??[]).filter(q=>this.allowed({...s.fronts.find(n=>n.key===q.key),frontKey:q.key},now)).filter(q=>(s.qualified??[]).some(r=>r.key===q.key&&(r.exclusionRevision??0)===readPolicy(this.store).revision&&!blocksEvaluation(this.store,r.windowStart??r.at-6*3600000,r.windowEnd??r.at)&&now-r.at<=3600000&&s.fronts.some(n=>n.key===r.key&&n.configVersion===r.configVersion))).map(r=>r.key);
+    return entries((s.frontQueue??[]).filter(q=>this.allowed({...s.fronts.find(n=>n.key===q.key),frontKey:q.key},now)).filter(q=>(s.qualified??[]).some(r=>r.key===q.key&&(r.exclusionRevision??0)===readPolicy(this.store).revision&&!blocksEvaluation(this.store,r.windowStart??r.at-6*3600000,r.windowEnd??r.at)&&now-r.at<=3600000&&s.fronts.some(n=>n.key===r.key&&n.configVersion===r.configVersion))).map(r=>r.key));
   }
   withPolicySnapshot(fn){
     // A policy lookup may open the ordinary SQLite database. Evaluate all
     // alternatives against one revision, then recheck on admission.
     const store=Object.create(this.store),policy=readPolicy(this.store);
     store.readExclusionPolicy=()=>policy;
+    const book=readBook(this.store);store.readRuleBook=()=>book;
     const view=Object.create(this);
     view.store=store;
     return fn(view);
@@ -169,8 +181,8 @@ export class ChainCampaign{
       if(s.exploration)syncResidencies(s,[],now,readPolicy(this.store).revision);
       delete s.focus;
       if(b.focus){
-        const fronts=b.fronts.filter(k=>s.fronts.some(n=>n.key===k)).slice(0,chainFronts(s));
         const backs=b.backs.filter(k=>s.backs.some(n=>n.key===k)).slice(0,5);
+        const fronts=b.fronts.filter(k=>s.fronts.some(n=>n.key===k)&&this.matrixAllowed(s,k,backs,now)).slice(0,chainFronts(s));
         this.store.transaction(()=>{
           this.open(s,'steady',fronts.length&&backs.length?fronts:[],backs,now,'恢复均衡探索');
           s.expansion={fromBatch:b.id,evaluatedAt:now};this.prepareExpansion(s,now);this.save(s);
@@ -224,7 +236,7 @@ export class ChainCampaign{
   prepareExpansion(s,now,checks=s.pending?.kind==='grow'?s.pending.checks:{}){
     let b=this.batch(s.batchId);
     const backs=[...b.backs];
-    backs.push(...s.backs.filter(n=>this.allowed(n,now)).filter(n=>!backs.includes(n.key)&&(s.cooldown.back[n.key]??0)<=now).slice(0,5-backs.length).map(n=>n.key));
+    backs.push(...s.backs.filter(n=>this.allowed(n,now)&&b.fronts.every(k=>this.matrixAllowed(s,k,[n.key],now))).filter(n=>!backs.includes(n.key)&&(s.cooldown.back[n.key]??0)<=now).slice(0,5-backs.length).map(n=>n.key));
     if(backs.length!==b.backs.length)b=this.open(s,'steady',b.fronts,backs,now,'逐步补齐9×5');
     s.repair=null;
     if(b.fronts.length===chainFronts(s)&&b.backs.length===5){
@@ -303,6 +315,16 @@ export class ChainCampaign{
       }
       return {...analysis,...(realtime?{currentState:realtime.currentState,currentFailureStreak:realtime.currentFailureStreak}:{}),batchId:batch.id,observationElapsedMs:end-(t.observationSince??batch.startedAt)-excludedDuration(rules,t,t.observationSince??batch.startedAt,end),observationDueAt:(t.observationUntil??(t.observationSince??batch.startedAt)+batch.durationMs)+excludedDuration(rules,t,t.observationSince??batch.startedAt,end)};
     });
+    const policy=currentRules(this.store);
+    if(policy.custom){
+      const exits=this.latestExits({targets:batch.targets,state:s});
+      for(const n of rows){
+        const exit=exits.find(e=>e.key===n.key&&e.version===n.configVersion);
+        if(exit)n.region=chainRegionReport(n,exit,end,s.settings.exitEveryMs).region;
+      }
+      decorate(this.store,'chain',rows,end,policy);
+      for(const path of paths)path.raw=rows.find(r=>r.key===path.target.key);
+    }
     const commonMatrix=batch.fronts.length>=2&&batch.backs.length>=5&&batch.fronts.length*batch.backs.length===rows.length&&
       batch.fronts.every(f=>batch.backs.every(b=>rows.filter(r=>r.frontKey===f&&r.backKey===b).length===1));
     const decisionExclusionHold=blocksEvaluation(this.store,start,end);
@@ -314,8 +336,12 @@ export class ChainCampaign{
       const evidence=partnerEvidence(batch,paths,rounds);
       // Reuse the raw scorer so a masked failure breaks a run, including across
       // restart and exclusion boundaries. Never mutate stored or raw results.
-      const rescore=({target,since,score},mask)=>score(readPath(target,since).map(r=>mask.has(r.round_id)&&r.admitted&&r.provenance==='production'&&r.kind!=='success'
+      const rescore=({target,since,score},mask)=>{
+        const result=score(readPath(target,since).map(r=>mask.has(r.round_id)&&r.admitted&&r.provenance==='production'&&r.kind!=='success'
         ?{...r,admitted:0,exclusion:'PARTNER_OUTAGE'}:r));
+        if(policy.custom)Object.assign(result,policy.evaluate('chain',result));
+        return result;
+      };
       correctPartners(fronts,'front',paths,evidence,rescore);
       correctPartners(backs,'back',paths,evidence,rescore);
     }
@@ -330,7 +356,10 @@ export class ChainCampaign{
     if(this.state().focus||this.batch().focus||this.state().settings.preferences?.enabled)return;
     if(this.applyCapacity())return;
     const s=this.state();if(s.pending||s.repair&&!(s.unified&&s.phase==='back_screen'))return;
-    const b=this.batch(),report=this.evaluation(b),now=this.clock();if(blocksEvaluation(this.store,report.windowStart,report.windowEnd)){s.reason='轮换评价窗口包含已排除时段，继续采样等待窗口移出';this.save(s);return;}if(!report.complete){s.reason=report.elapsedMs<report.durationMs?'观察周期尚未结束':'有效覆盖不足，延长观察';this.save(s);return;}
+    const b=this.batch(),report=this.evaluation(b),now=this.clock();
+    reviewMatrix(this,s,b,now,report);
+    if(blocksEvaluation(this.store,report.windowStart,report.windowEnd)){s.reason='轮换评价窗口包含已排除时段，继续采样等待窗口移出';this.save(s);return;}if(!report.complete){s.reason=report.elapsedMs<report.durationMs?'观察周期尚未结束':'有效覆盖不足，延长观察';this.save(s);return;}
+    if(b.phase==='steady'&&!currentRules(this.store).plan.normal){s.reason='方案已暂停常规轮换';this.save(s);return;}
     this.store.transaction(()=>{
       this.log('evaluated',{batchId:b.id,phase:b.phase,windowStart:report.windowStart,windowEnd:now,fronts:report.fronts,backs:report.backs,coverage:report.coverage});
       if(s.phase==='front_screen'){
@@ -354,8 +383,12 @@ export class ChainCampaign{
         s.reason='后置初筛完成，使用链式预算复核普通池 FIFO 前置';this.log('recheck_started',{kind:'promote',backs,batchId:b.id});
       }else{
         const {outFront,outBack,reason}=report.rotation;
+        const rules=currentRules(this.store);
+        if(!rules.plan.normal||report.targets.some(n=>(n.frontKey===outFront||n.backKey===outBack)&&n.ruleFlags?.protect)){
+          s.reason='轮换受规则保护';this.save(s);return;
+        }
         const fronts=outFront?this.candidateFronts(s,now).filter(k=>!b.fronts.includes(k)&&(s.cooldown.front[k]??0)<=now):[];
-        const available=outBack?s.backs.filter(n=>this.allowed(n,now)&&!b.backs.includes(n.key)&&(s.cooldown.back[n.key]??0)<=now):[];
+        const available=outBack?s.backs.filter(n=>this.allowed(n,now)&&b.fronts.every(k=>this.matrixAllowed(s,k,[n.key],now))&&!b.backs.includes(n.key)&&(s.cooldown.back[n.key]??0)<=now):[];
         const untested=available.filter(n=>!s.testedBacks.includes(n.key));
         const incoming=outBack?draw(untested.length?untested:available,1,this.rng)[0]:null;
         if((outFront&&!fronts.length)||(outBack&&!incoming)){
@@ -526,7 +559,8 @@ export class ChainCampaign{
     const logs=table?[]:this.store.db.prepare('SELECT at,kind,body FROM chain_log ORDER BY at DESC,rowid DESC LIMIT 40').all().map(r=>({at:r.at,kind:r.kind,...JSON.parse(r.body)}));
     const round=this.store.meta('chainRound'),current=batch.id===s.batchId?batch:this.batch();
     const plan=chainPlan(s.settings,current,round,producer?.session,now);
-    return {state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
+    const policy=currentRules(this.store);
+    return {ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
       focus:s.focus?{plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
@@ -534,7 +568,7 @@ export class ChainCampaign{
         lastActive:s.focus.follow?.lastActive,at:s.focus.follow?.at,scheduledBack:s.pending?.kind==='focus'?s.pending.backs[0]:null}:null,
       maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},
       frontQueue:(s.frontQueue??[]).map((q,i)=>({...q,position:i+1,name:s.fronts.find(n=>n.key===q.key)?.name??q.key,skipReason:batch.fronts.includes(q.key)?'current_member':(s.cooldown.front[q.key]??0)>now?'cooldown':!eligibleFrontSet.has(q.key)?'ordinary_unqualified':s.pending?.checks[q.key]&&!s.pending.checks[q.key].up&&now-s.pending.checks[q.key].at<=s.settings.recheckFreshMs?'recheck_failed':null})),
-      settings:s.settings,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,batch,evaluation,ranking,frozen:s.frozen,qualifiedFronts:s.qualified?.length??null,repair:s.repair??null,
+      settings:s.settings,scoreVersion:policy.custom?SCORE_VERSION+'+rules-'+policy.revision:SCORE_VERSION,rankingPolicy:RANKING_POLICY,batch,evaluation,ranking,frozen:s.frozen,qualifiedFronts:s.qualified?.length??null,repair:s.repair??null,
       capacityPlan:this.capacityPreview(targetFronts(s),now,batch.id===s.batchId?evaluation:undefined),
       matrixPlan:batch.focus?{fronts:null,backs:s.focus?.plan.length??0,combinations:s.settings.preferences?.budget,
         currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,

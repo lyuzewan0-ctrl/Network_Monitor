@@ -7,6 +7,7 @@ import {snapshot} from './stability-analysis.mjs';
 import {activeRules} from './manual-exclusions.mjs';
 import {chainReport} from './chain-api.mjs';
 import {safeName,yaml} from './subscription-model.mjs';
+import {currentRules} from './rule-store.mjs';
 import {configHash} from './source-catalog.mjs';
 import {digest} from './core.mjs';
 import {settings,selectExport,chainFrontIdentity,monitoredPins} from './export-selection.mjs';
@@ -33,21 +34,25 @@ export function exportVault(root,target='mihomo',ordinary=false){
 export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
  const now=asOf??Date.now();
  const file=path.join(root,'runtime','stability.sqlite');
- const store=new StabilityStore(file,{readOnly:true});let report,exclusions;
- try{report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
+ const store=new StabilityStore(file,{readOnly:true});let report,exclusions,policy;
+ try{policy=currentRules(store);report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
  // Avoid sending thousands of per-minute timelines over worker IPC.
  const ordinary=['ranked','unstable','insufficient','paused'].flatMap(k=>report[k]??[]).map(
   n=>{
    const {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     effectiveRegion,p95,failureRate}=n;
    return {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+    ruleFlags:n.ruleFlags,ruleTags:n.ruleTags,ruleHits:n.ruleHits,ruleDataError:n.ruleDataError,
     effectiveRegion,p95,failureRate};
   });
+ const unreliable=rows=>policy.filtersExport&&policy.usesSpeed&&rows.some(n=>n.ruleDataError);
+ if(onlyOrdinary&&unreliable(ordinary))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
+ const ruleContext=policy.custom?{rulePlan:policy.plan,ruleRevision:policy.revision}:{};
  if(onlyOrdinary){
   const lastRotationAt=report.lastRotationAt;
   try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
-  catch{return {ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
-  return {ordinary,exclusions,lastRotationAt,healthy:report.collection.ok};
+  catch{return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
+  return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok};
  }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.
@@ -56,7 +61,9 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
  const round=chain?.round,age=chainNow-round?.completedAt;
  const healthy=report.collection.ok&&(!chain?.batch?.targets.length||chain.state==='running'&&!chain.sourceError&&
   round?.batchId===chain.batch.id&&round.purpose!=='recheck'&&!round.error&&!round.collectionErrors&&age>=0&&age<=Math.max(90000,round.periodMs*1.5));
- return {ordinary,exclusions,chain,healthy};
+ if(unreliable(chain?.ranking?.targets??[]))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
+ if(policy.revision!==chain?.ruleRevision&&chain?.batch)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
+ return {...ruleContext,ordinary,exclusions,chain,healthy};
 }
 function publicSettings(s){
  const result=structuredClone(s);delete result.local.secret;
@@ -277,7 +284,7 @@ export class ExportManager{
    risks.push('已记录的固定出口 IP 已变化或缺少有效核验，请先核实后置和出口。');
   const changes=differences(last,config,current);
   const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
-  const token=configHash({nonce,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
+  const token=configHash({nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
    exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
@@ -299,7 +306,7 @@ export class ExportManager{
    const stats=ranks.get(t.key),r=current&&stats?.configVersion===version?stats:null;
    const qualified=available.has(frontKey)&&available.has(back.key)&&pathEvidence(r,version,current,s.policy).policySource==='chain';
    const awaitingRotation=!!t.awaitingRotation;
-   const eligible=qualified&&(!awaitingRotation||s.allowNewAdmissions||s.routingMode!=='per-back');
+   const eligible=!r?.ruleFlags?.blockExport&&qualified&&(!awaitingRotation||s.allowNewAdmissions||s.routingMode!=='per-back');
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });

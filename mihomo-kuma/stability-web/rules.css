@@ -1,0 +1,61 @@
+.skip-link:not(:focus) {clip-path:inset(100%)}
+main#main {max-width:1340px; padding-bottom:64px}
+.line {display:flex; flex-wrap:wrap; align-items:center; gap:10px}
+.heading #back {margin-left:auto}
+.heading span,#modeHint {color:var(--accent);font-weight:600}
+#message {color:var(--muted);margin:8px 0 16px;min-height:24px}
+#message.warn,#summary.warn {color:#a4262c;font-weight:600}
+.layout {display:grid;grid-template-columns:250px minmax(0,1fr);gap:20px;align-items:start}
+.card {background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--panel-space);margin-bottom:16px;min-width:0}
+.card h2,.card h3 {margin:0}
+.card h3 {margin-top:14px}
+.card h3:first-child {margin-top:0}
+.card p,.card small,dd {color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+.card p {margin:8px 0 12px}
+.card small {font-size:12px;display:block;white-space:normal}
+.card details {border-top:1px solid var(--border);margin-top:14px;padding-top:14px}
+.card summary {font-weight:600;color:#274360;line-height:1.8}
+.card details[open]>summary {margin-bottom:12px}
+.card dt {font-weight:600}
+.card dd {margin:4px 0 12px}
+.actions,#plans,#history {margin:14px 0}
+#plans button,#history button {width:100%;text-align:left;overflow-wrap:anywhere;margin-bottom:6px}
+#plans button[aria-pressed="true"] {color:#0f578e;background:var(--accent-soft);border-color:#90bce4}
+#history {max-height:245px;overflow:auto}
+#history button {border:0}
+#remove {margin-left:auto}
+#modeHint {font-size:13px}
+.parameters {display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin:14px 0}
+.parameters label,.formula {display:grid;gap:5px;font-size:13px;min-width:0}
+.parameters input,.parameters select,textarea {width:100%;min-width:0}
+textarea {font:14px/1.6 Consolas,monospace;resize:vertical}
+.formula {padding:10px 0}
+.formula small {line-height:1.7}
+.rule {padding:14px;border-radius:6px;background:#f7f9fb;margin:12px 0;border:1px solid var(--border)}
+.rule .line,#parameters .line {margin:8px 0}
+.rule input:not([type=checkbox]) {width:154px}
+.rule .group {border-left:3px solid #cadff2;padding:2px 0 2px 12px;margin:8px 0}
+.rule .group button {min-height:30px;padding:3px 8px}
+.card input,.card select {min-width:0}
+#normal {margin-bottom:12px}
+#normal details {margin:8px 0;padding:8px 0}
+#results .table-scroll {overflow:auto;max-height:66vh}
+#decisions {font-size:var(--table-font);width:100%;min-width:755px;table-layout:auto}
+#decisions th,#decisions td {text-align:right;vertical-align:middle;height:auto;padding:var(--cell-space);white-space:normal;line-height:1.55}
+#decisions :is(th,td):is(:first-child,:last-child) {text-align:left;overflow-wrap:anywhere;min-width:145px;max-width:270px}
+#decisions th {position:sticky;top:0;background:#f2f6fa}
+#decisions tr.chosen td {background:#edf6fe}
+#decisions strong {color:var(--accent);font-weight:600}
+@media(max-width:860px){
+ .layout {display:flex;flex-direction:column;gap:0}
+ .editor,.library {width:100%;min-width:0}
+ .library {display:contents}
+ .library .card {width:100%}
+ .library .card:nth-child(2) {order:3}
+ .rule {padding:9px}
+ .rule .group {padding-left:6px}
+ #remove {margin-left:0}
+ .card label {max-width:100%}
+ .parameters {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #review {width:100%}
+}

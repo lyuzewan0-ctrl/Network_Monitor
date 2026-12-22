@@ -1,3 +1,6 @@
+import {finishQuality} from './quality-ordinary.mjs';
+import {currentRules} from './rule-store.mjs';
+import {decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {checkingExit} from './geo-campaign.mjs';
 import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './pool-capacity.mjs';
@@ -37,7 +40,11 @@ export function mixCandidateSources(queue,nodes) {
 }
 const summary = n => Object.fromEntries(['key','name','monitor_id','samples','failures','riskScore','p95',
   'consecutivePenalty','longestFailure','firstDetection','lastDetection','enteredAt','scoreStart','scoredAt',
-  'effectiveRegion','decision','explorationRegion','earlyEvidence','coverage','rankingEligible','rankingReasons'].map(k=>[k,n[k]??null]));
+  'effectiveRegion','decision','explorationRegion','earlyEvidence','coverage','rankingEligible','rankingReasons','ruleTags','ruleRevision','ruleHits'].map(k=>[k,n[k]??null]));
+
+function allowedEarly(s,n,now,plan){
+  return plan.early&&!n.ruleFlags?.holdEarly&&s.early?.evidence[n.key]?.count>=plan.minFailures&&earlyEligible(s,n.key,now);
+}
 
 export class Rotation {
   constructor(store,{readOnly=false,excludedNames=config.filters.excludedNodeNames}={}) {
@@ -145,8 +152,10 @@ export class Rotation {
     this.store.transaction(()=>{
       const s=this.state(); s.recoveryAfter=now; s.retryAt=null;
       resetEarly(s);
+      const pendingQuality=s.pending&&this.store.db.prepare('SELECT kind FROM rotation_log WHERE id=?').get(s.pending.id)?.kind==='quality_rotation';
       this.log('restart',{freshSamplesRequired:30,overdue:Boolean(s.nextDue && s.nextDue<=now)},now);
       this.save(s);
+      if(pendingQuality)this.revalidatePending(now,true);
     });
   }
   collectionError(now=Date.now()) {
@@ -157,9 +166,9 @@ export class Rotation {
       const s=this.state();
       if(s.lastStartedAt && now-s.lastStartedAt>FRESH_MS){s.recoveryAfter=now;resetEarly(s);}
       s.lastStartedAt=now;this.save(s);
-      // Only normal and early exchanges share the five-slot rotation budget.
+      // Regular, early and quality exchanges share the same round budget.
       const pending=s.pending?this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id):null;
-      s.roundAdmissions=['rotation','early_rotation'].includes(pending?.kind)?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
+      s.roundAdmissions=['rotation','early_rotation','quality_rotation'].includes(pending?.kind)?Math.min(BATCH,JSON.parse(pending.data).incoming.length):0;
       s.roundExitedKeys=[];this.save(s);
       return {adaptiveConcurrency:s.adaptiveConcurrency,concurrencyGeneration:s.concurrencyGeneration};
     });
@@ -252,16 +261,19 @@ export class Rotation {
     if(s.pending)this.store.db.prepare("UPDATE rotation_log SET status='superseded' WHERE id=?").run(s.pending.id);
     const p=s.profiles[s.currentProfile];
     const geolocation=geoState(this.store);
-    const data={admissionEvidence:incoming.map(key=>{
+    const policy=currentRules(this.store);
+    const data={ruleRevision:policy.revision,admissionEvidence:incoming.map(key=>{
       const node=p.nodes[key],valid=geolocation.results?.[key]?.valid;
-      const usedLookup=['rotation','early_rotation'].includes(kind)&&node&&regionDetails(node,geolocation,now).regionBasis==='lookup';
+      const usedLookup=['rotation','early_rotation','quality_rotation'].includes(kind)&&node&&regionDetails(node,geolocation,now).regionBasis==='lookup';
       return {key,times:usedLookup?[valid.queriedAt,valid.verifiedAt]:[]};
-    }),undoBefore:s.admissionRollback??null,profile:s.currentProfile,period:s.period,window:s.window,scoreVersion:SCORE_VERSION,rankingPolicy:RANKING_POLICY,
+    }),undoBefore:s.admissionRollback??null,profile:s.currentProfile,period:s.period,window:s.window,scoreVersion:policy.custom?SCORE_VERSION+'+rules-'+policy.revision:SCORE_VERSION,rankingPolicy:RANKING_POLICY,
       outgoing:outgoing.map(k=>scores.find(n=>n.key===k)?summary(scores.find(n=>n.key===k)):{key:k}),
       incoming:incoming.map(k=>p.nodes[k]??{key:k}),...details};
     const id=this.log(kind,data,now,'applying');
-    this.archive(id,scores.filter(n=>outgoing.includes(n.key)),now);
-    for(const key of outgoing)this.store.event('paused',now,key,'rotation:'+id+':'+key);
+    if(kind!=='quality_rotation'){
+      this.archive(id,scores.filter(n=>outgoing.includes(n.key)),now);
+      for(const key of outgoing)this.store.event('paused',now,key,'rotation:'+id+':'+key);
+    }
     s.pending={id,profile:s.currentProfile,at:now,resetCycle:kind==='rotation'||Boolean(details.resetSchedule)};
   }
   // Inventory reconciliation is called only outside probe execution. A pending
@@ -339,21 +351,28 @@ export class Rotation {
     if(s.currentProfile!==live.profile)return [];
     return [...new Map(live.nodes.filter(n=>s.profiles[s.currentProfile]?.active[n.key]).map(n=>[n.key,n])).values()];
   }
-  revalidatePending(now) {
+  revalidatePending(now,restarted=false) {
     return this.store.transaction(()=>{
       const s=this.state(),p=s.profiles[s.currentProfile],g=geoState(this.store);if(!s.pending)return false;
       const entry=this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id);
       if(entry.kind==='exclusion_undo')return false;
       const detail=JSON.parse(entry.data);
       const incoming=detail.incoming.filter(n=>p.active[n.key]?.enteredAt==null).map(n=>n.key);
-      const regionOf=['rotation','early_rotation'].includes(entry.kind)?n=>regionDetails(n,g,now).effectiveRegion:labelRegion;
+      const regionOf=['rotation','early_rotation','quality_rotation'].includes(entry.kind)?n=>regionDetails(n,g,now).effectiveRegion:labelRegion;
       const counts=regionCounts(Object.keys(p.active).filter(k=>!incoming.includes(k)).map(k=>p.nodes[k]),regionOf);
       const policy=readPolicy(this.store);
-      const valid=(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;
+      const quality=entry.kind==='quality_rotation';
+      const policyRules=currentRules(this.store);
+      const qualityOK=!quality||!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
+        incoming.every(k=>p.nodes[k]?.configVersion===detail.incoming.find(n=>n.key===k)?.configVersion);
+      const unchanged=detail.ruleRevision==null||detail.ruleRevision===policyRules.revision;
+      const valid=qualityOK&&(!s.admissionRollback||unchanged)&&(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;
       if(valid)return false;
+      if(quality)for(const n of detail.outgoing)markReview(this.store,detail.reviewAt,n.key,'计划变更或证据过期，已取消');
+      if(quality)s.roundAdmissions=Math.max(0,(s.roundAdmissions??0)-detail.incoming.length);
       if(s.admissionRollback){p.active=s.admissionRollback.profile.active;p.frontFifo=s.admissionRollback.profile.frontFifo;s.nextDue=s.admissionRollback.nextDue;s.fairness=s.admissionRollback.fairness;if(s.admissionRollback.early)s.early=s.admissionRollback.early;s.roundExitedKeys=(s.roundExitedKeys??[]).filter(k=>!detail.outgoing.some(n=>n.key===k));}else for(const k of incoming)delete p.active[k];
       p.queue=[...new Set([...(s.admissionQueueBefore??[]),...p.queue])].filter(k=>p.nodes[k]&&!p.active[k]);
-      this.prepare(s,'admission_deferred',incoming,[],[],now,{reason:'admission_rules_changed'});
+      this.prepare(s,'admission_deferred',quality?[]:incoming,[],[],now,{reason:'admission_rules_changed'});
       s.admissionRollback=null;s.retryAt=now+RETRY_MS;this.save(s);return true;
     });
   }
@@ -376,6 +395,13 @@ export class Rotation {
       if(latest.pending){
         const entry=this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(latest.pending.id);
         const details=JSON.parse(entry.data);
+        if(entry.kind==='quality_rotation'){
+          const config=currentRules(this.store).plan.ordinary;
+          this.archive(latest.pending.id,details.outgoing,now);
+          for(const n of details.outgoing)this.store.event('paused',now,n.key,'rotation:'+latest.pending.id+':'+n.key);
+          recordExchange(latest.quality,details.outgoing,now,config,latest.pending.id);
+          for(const n of details.outgoing)markReview(this.store,details.reviewAt,n.key,'已验证并轮出',true);
+        }
         if(entry.kind==='early_rotation'){
           const e=earlyState(latest),event=e.events.find(v=>v.id===latest.pending.id);
           if(event)event.at=now;
@@ -396,13 +422,19 @@ export class Rotation {
       this.save(latest);
     });
   }
-  queue(s,p,now,includeNew=false){const rules=activeRules(this.store);return candidateQueue(s,p,now,includeNew).filter(k=>!excludedAt(rules,p.nodes[k],now));}
-  scores(s,now,check) {
+  queue(s,p,now,includeNew=false,custom=currentRules(this.store)){
+    const rules=activeRules(this.store);
+    const keys=candidateQueue(s,p,now,includeNew).filter(k=>!excludedAt(rules,p.nodes[k],now)&&(s.quality?.cooldown?.[k]??0)<=now);
+    if(!custom.filtersEntry)return keys;
+    const geo=geoState(this.store);
+    return filterEntries(custom,'ordinary',keys,k=>({...p.nodes[k],...regionDetails(p.nodes[k],geo,now)}),this.store,now);
+  }
+  scores(s,now,check,custom=currentRules(this.store)) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
     const read=observationReader(this.store.db),rules=activeRules(this.store);
     const producer=this.store.meta('producer');
-    return Object.entries(p.active).map(([key,entry])=>{
+    const rows=Object.entries(p.active).map(([key,entry])=>{
       check?.();
       const node=this.store.db.prepare('SELECT * FROM nodes WHERE key=?').get(key)??{...p.nodes[key],active:1,first_seen:now};
       const start=evaluationStart(entry,now,WINDOWS[s.window]);
@@ -421,13 +453,21 @@ export class Rotation {
       else if(!score.evaluationEligible)reason=score.rankingReasons[0];
       return {...score,...p.nodes[key],...entry,freshSamples:fresh.length,reason,eligible:!reason,scoreStart:start,scoredAt:now};
     });
+    if(custom.custom){
+      const geo=geoState(this.store);
+      for(const row of rows)Object.assign(row,regionDetails(row,geo,now));
+      decorate(this.store,'ordinary',rows,now,custom);
+      for(const row of rows)if(row.ruleFlags.protect&&row.eligible){row.eligible=false;row.reason='rule_protected';}
+    }
+    return rows;
   }
   candidatePlan(s,now,{kind='auto',healthyKeys=null,startCounts,geolocation=geoState(this.store),check}={}) {
     const p=s.profiles[s.currentProfile],g=geolocation;
     const regionOf=n=>regionDetails(n,g,now).effectiveRegion;
     const enriched=this.scores(s,now,check).map(n=>({...n,...regionDetails(n,g,now)}));
     const queue=p?this.queue(s,p,now):[],nodes=p?.nodes??{};
-    const remaining=Math.max(0,BATCH-(s.roundAdmissions??0));
+    const custom=currentRules(this.store).plan;
+    const remaining=Math.max(0,custom.batch-(s.roundAdmissions??0));
     const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length;
     if(vacant<0)return {kind:'capacity',count:0,incoming:[],outgoing:[],awards:{},deferred:[],blocked:[],skipped:[],enriched,worst:[]};
     if(kind==='auto'&&p&&vacant>0){
@@ -435,9 +475,9 @@ export class Rotation {
       return {...plan,kind:'vacancy',count:plan.incoming.length,outgoing:[],awards:{},deferred:[],blocked:[],enriched,worst:[]};
     }
     const healthy=healthyKeys===null?null:new Set(healthyKeys);
-    const normal=()=>evictionOrder(enriched.filter(n=>n.eligible&&(!healthy||healthy.has(n.key))));
+    const normal=()=>custom.normal?evictionOrder(enriched.filter(n=>n.eligible&&(!healthy||healthy.has(n.key)))).sort(preferExit):[];
     const early=()=>{
-      const worst=enriched.filter(n=>earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt, s.early?.evidence[n.key]?.lastAt)&&!n.exclusionActive&&!activeRules(this.store).some(r=>excludedDuration([r],n,s.early?.evidence[n.key]?.firstAt??now,now)>0));
+      const worst=enriched.filter(n=>allowedEarly(s,n,now,custom)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt, s.early?.evidence[n.key]?.lastAt)&&!n.exclusionActive&&!activeRules(this.store).some(r=>excludedDuration([r],n,s.early?.evidence[n.key]?.firstAt??now,now)>0));
       if(worst.length<2)return worst;
       const success=this.store.db.prepare("SELECT 1 FROM records WHERE node_key=? AND profile=? AND detected_at>=? AND admitted=1 AND provenance='production' AND kind='success' LIMIT 1");
       const seen=new Map(worst.map(n=>[n.key,Number(!!success.get(n.key,s.currentProfile,n.enteredAt))]));
@@ -480,7 +520,7 @@ export class Rotation {
       awards:available?plan.awards:{},deferred:plan.deferred,skipped:plan.skipped,regions,
       reason:!available?'collector':!p?.queue.length?'queue_empty':!plan.count&&!worst.length?'insufficient':!plan.count?'candidate_constraints':!ready?'candidate_constraints':null};
   }
-  async finishRound({now=Date.now(),onProgress=()=>{},healthyKeys=[],roundId=null,sampledKeys=[]}={}) {
+  async finishRound({now=Date.now(),onProgress=()=>{},healthyKeys=[],roundId=null,sampledKeys=[],verifyQuality}={}) {
     if(await this.undoExclusions(onProgress,now))return true;
     if(await this.finishCapacity(now,onProgress))return true;
     const capacityState=this.state();
@@ -492,7 +532,7 @@ export class Rotation {
       natural=recordEarlyRound(this.store,s,{roundId,now,sampledKeys});
       const p0=s.profiles[s.currentProfile],g=geoState(this.store);
       startCounts=regionCounts(Object.keys(p0?.active??{}).map(k=>p0.nodes[k]),n=>regionDetails(n,g,now).effectiveRegion);
-      if(!s.enabled||s.pending||!s.nextDue||now<s.nextDue||now<(s.retryAt??0)){this.save(s);return;}
+      if(!s.enabled||s.pending||!s.nextDue||now<s.nextDue||now<(s.retryAt??0)||!currentRules(this.store).plan.normal){this.save(s);return;}
       const view=this.preview(s,now,healthyKeys,'normal');
       // Only nodes with valid observations in the just-completed round can go.
       const p=s.profiles[s.currentProfile];
@@ -519,6 +559,7 @@ export class Rotation {
     });
     if(apply)await this.apply(onProgress);
     const early=natural?await this.finishEarly({now:Date.now(),onProgress,startCounts}):false;
+    if(!apply&&!early&&natural)return finishQuality(this,{now,healthyKeys,onProgress,verify:verifyQuality});
     return apply||early;
   }
   async finishEarly({now,onProgress,startCounts}) {
@@ -551,6 +592,7 @@ export class Rotation {
     this.store.db.exec('BEGIN');
     try {
       const s=this.state(),p=s.profiles[s.currentProfile],g=geoState(this.store);
+      const policy=currentRules(this.store);
       const execution=this.candidatePlan(s,now,{geolocation:g,check});
       const view=this.preview(s,now,null,'auto',{plan:execution,geolocation:g});
       const expected=this.expectedAdmission(s,now,{plan:execution,geolocation:g});
@@ -559,7 +601,7 @@ export class Rotation {
       const queue=(p?.queue??[]).map((key,index)=>{
         const row=history.get(key);
         const monitor=this.store.db.prepare('SELECT monitor_id FROM nodes WHERE key=?').get(key);
-        return {...p.nodes[key],...regionDetails(p.nodes[key],g,now),...admissionStatus(p.nodes[key],g,now),position:index+1,cooldownUntil:earlyState(s).cooldowns[key]??null,monitorId:monitor?.monitor_id??null,
+        return {...p.nodes[key],...regionDetails(p.nodes[key],g,now),...admissionStatus(p.nodes[key],g,now),position:index+1,cooldownUntil:Math.max(earlyState(s).cooldowns[key]??0,s.quality?.cooldown?.[key]??0)||null,monitorId:monitor?.monitor_id??null,
           historical:row?{...JSON.parse(row.data),archivedAt:row.at}:null};
       });
       if(p&&!s.pending){
@@ -588,7 +630,7 @@ export class Rotation {
         geolocation:{enabled:g.enabled,useLookup:g.useLookup,manualQueued:g.jobs.length,
           queued:g.jobs.length},
         earlyRotation:{thresholds:earlyThresholds(s),events:earlyState(s).events,allowance:earlyAllowance(s,now),lastRoundId:earlyState(s).lastRoundId},
-        scoreVersion:SCORE_VERSION,active:view.scores.map(n=>({...n,...admissionStatus(n,g,now),earlyEvidence:earlyState(s).evidence[n.key]??null,earlyEligible:earlyEligible(s,n.key,now)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt,s.early?.evidence[n.key]?.lastAt)})),queue,preview:{...view,scores:undefined},logs:withCursor,
+        scoreVersion:policy.custom?SCORE_VERSION+'+rules-'+policy.revision:SCORE_VERSION,active:view.scores.map(n=>({...n,...admissionStatus(n,g,now),earlyEvidence:earlyState(s).evidence[n.key]??null,earlyEligible:allowedEarly(s,n,now,policy.plan)&&!blocksEvaluation(this.store,s.early?.evidence[n.key]?.firstAt,s.early?.evidence[n.key]?.lastAt)})),queue,preview:{...view,scores:undefined},logs:withCursor,
         nextLogCursor:limit&&withCursor.length===limit?withCursor.at(-1).cursor:null};
     } finally {this.store.db.exec('COMMIT');}
   }

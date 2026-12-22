@@ -1,4 +1,6 @@
 import {activeRules,matches,excludedAt,excludedDuration,evaluationRecords,exclusionEvents} from './manual-exclusions.mjs';
+import {decorate} from './rule-quality.mjs';
+import {currentRules} from './rule-store.mjs';
 import {collectionHealth} from './collection-health.mjs';
 import {versionFilter,withEvidence} from './observation-policy.mjs';
 import { VALID_TYPES, BREAK_TYPES } from './stability-store.mjs';
@@ -149,12 +151,14 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
         return {...score,
           ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null};
       });
+    const rules=currentRules(store);
+    decorate(store,'ordinary',nodes.filter(n=>n.active),now,rules);
     const lastRotationAt=rotation?.currentProfile&&store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rotation_log'").get()
       ?store.db.prepare(`SELECT coalesce(json_extract(data,'$.appliedAt'),at) AS applied
         FROM rotation_log WHERE kind='rotation' AND status='applied'
         AND json_extract(data,'$.profile')=? AND json_array_length(data,'$.incoming')>0
         ORDER BY rowid DESC LIMIT 1`).get(rotation.currentProfile)?.applied??null:null;
-    return { now, window, mode, region, strict, scoreVersion: SCORE_VERSION,lastRotationAt,
+    return { now, window, mode, region, strict, scoreVersion: rules.custom?SCORE_VERSION+'+rules-'+rules.revision:SCORE_VERSION,lastRotationAt,
       rankingPolicy: {...RANKING_POLICY,minObservedMs:duration*RANKING_POLICY.minSpanRatio},
       historyStart: store.meta('historyStart'), producer, collection:collectionHealth(store,now),
       retentionDays: 15, historyPolicy: '仅使用直接留存的真实检测；旧 Kuma 心跳缺少检测身份与原始检测时间，未计入。',

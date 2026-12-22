@@ -1,3 +1,4 @@
+import {compilePlan} from './rule-model.mjs';
 import {digest} from './core.mjs';
 import {chainRegionReport} from './chain-regions.mjs';
 import {signature} from './subscription-model.mjs';
@@ -86,6 +87,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:targets.some(t=>t.frontKey===(n.chainKey??n.key)||t.backKey===n.key)}));
  for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n))errors.push('固定成员缺失、失效或停用：'+(n?.name??k));}
  if(fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
+ const policyRules=evidence.rulePlan&&compilePlan(evidence.rulePlan);
  const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0,...(independent?{evidence:0}:{})};
  for(const f of fronts){
   const {key:ck,source:fs,version:fv}=chainFrontIdentity(f);
@@ -99,14 +101,17 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
    const verified=!!(!proof?.manualExcluded&&proof?.verified&&proof.ip&&now>=proof.at&&now-proof.at<freshMs&&proofAllowed(rules,subject,proof.at,now));
    const pinned=pinnedPairs.has(id)||pinnedFronts.has(f.key)||pinnedBacks.has(b.key),fixed=fixedPairs.has(id);
    const inScope=(!scopeKeys||scopeKeys.has(b.key))&&(s.mode==='fixed'?fixed:pinned||s.scope==='pool-first'||s.scope==='pool'&&current);
+   const decision=current&&r?.configVersion===version&&r.ruleFlags?r:
+     policyRules?.evaluate('chain',{name:f.name+' → '+b.name,sourceName:[f.sourceName,b.sourceName].filter(Boolean).join(' → ')});
    let exclusion;
-   if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
+   if(decision?.ruleFlags?.blockExport){exclusion='rule';excluded.rule??=0;}
+   else if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
    else if(excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
    else if(!inScope)exclusion='scope';
    else if(s.verifiedOnly&&!verified)exclusion='verification';
    if(exclusion){
     excluded[exclusion]++;
-    const reason={disabled:'成员失效或停用',manual:'手动排除',scope:'范围不符',verification:'缺少有效路径核验'}[exclusion];
+    const reason={rule:'命中导出排除规则',disabled:'成员失效或停用',manual:'手动排除',scope:'范围不符',verification:'缺少有效路径核验'}[exclusion];
     if(fixed||pinnedPairs.has(id))errors.push('固定组合被排除：'+f.name+' → '+b.name+'（'+reason+'）');
     continue;
    }
@@ -133,7 +138,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     if(fixed)errors.push('组合已重新入监，请重新预览：'+f.name+' → '+b.name);
     continue;
    }
-   candidates.push({awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   candidates.push({...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',

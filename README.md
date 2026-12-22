@@ -21,6 +21,8 @@
 
 [IP Geolocation by DB-IP](https://db-ip.com/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [数据说明](THIRD_PARTY_NOTICES.md)
 
+**[规则方案与下载质量轮换](mihomo-kuma/RULES.md)**　在「监控设置 → 高级规则」中按需编辑评分、条件和智能标签，或直接打开[模拟与回放](http://127.0.0.1:3012/rules)。两池默认仅模拟，沿用原有轮换和导出设置。自动下载测速和自动质量轮换是独立开关。
+
 ## 快速开始
 
 准备一台 **Windows x64** 电脑，安装 [Node.js 24 或更高版本](https://nodejs.org/zh-cn/download)。无需启动 Clash 客户端，也无需安装 Uptime Kuma。

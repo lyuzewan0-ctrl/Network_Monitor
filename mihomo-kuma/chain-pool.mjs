@@ -154,7 +154,7 @@ export class ChainPool{
     if(!error){if(purpose==='recheck'||growing){await this.beforeRecheckCommit();const pending=this.campaign.state().pending;
       if(focused||pending?.kind==='focus'){
         if(!focused||pending?.kind!=='focus'||pending.fromBatch!==batch.id||pending.backs[0]!==s.pending.backs[0]||
-          pending.revision!==s.pending.revision||pending.outgoing!==s.pending.outgoing||pending.exclusionRevision!==s.pending.exclusionRevision)return this.store.meta('chainRound');
+          pending.ruleRevision!==s.pending.ruleRevision||JSON.stringify(pending.quality)!==JSON.stringify(s.pending.quality)||pending.revision!==s.pending.revision||pending.outgoing!==s.pending.outgoing||pending.exclusionRevision!==s.pending.exclusionRevision)return this.store.meta('chainRound');
       }
       this.campaign.finishRechecks(growing?results.filter(t=>!t.backKey):results);}else this.campaign.advance();}
     return this.store.meta('chainRound');

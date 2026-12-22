@@ -20,6 +20,7 @@ import {openMultiSession} from './multi-geo.mjs';
 import {ROOT} from './local.mjs';
 import {chainCapacityPreview,chainReport,chainSettings,chainCSV} from './chain-api.mjs';
 import {subscriptionRequest} from './subscription-api.mjs';
+import {ruleRequest} from './rule-api.mjs';
 import {QualityStore} from './quality-store.mjs';
 import {QualityService,qualityRequest} from './quality-service.mjs';
 import {ReputationService,reputationRequest} from './reputation.mjs';
@@ -43,6 +44,9 @@ assets.set('/tree-ui.mjs',['tree-ui.mjs','text/javascript; charset=utf-8']);
 assets.set('/workspace.js',['workspace.js','text/javascript; charset=utf-8']);
 assets.set('/workspace.css',['workspace.css','text/css; charset=utf-8']);
 assets.set('/quality',['quality.html','text/html; charset=utf-8']);
+assets.set('/rules',['rules.html','text/html; charset=utf-8']);
+assets.set('/rules.js',['rules.js','text/javascript; charset=utf-8']);
+assets.set('/rules.css',['rules.css','text/css; charset=utf-8']);
 assets.set('/quality.js',['quality.js','text/javascript; charset=utf-8']);
 assets.set('/quality.css',['quality.css','text/css; charset=utf-8']);
 assets.set('/chain-export',['export.html','text/html; charset=utf-8']);
@@ -73,6 +77,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if(req.method==='GET'&&url.pathname==='/api/connectivity')return send(200,JSON.stringify(await connectivityReport(url)),{'Content-Type':'application/json; charset=utf-8'});
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
       if(url.pathname==='/api/reputation')return await reputationRequest(server.reputation,req,send);
+      if(url.pathname==='/api/rules')return ruleRequest(store,req,url,send,reports?readReport:null,invalidate);
       if(url.pathname==='/api/quality')return qualityRequest(server.quality,req,url,send);
       if(url.pathname==='/api/exclusions'){
         if(req.method==='GET')return send(200,JSON.stringify(exclusionRequest(store)),{'Content-Type':'application/json; charset=utf-8'});

@@ -1,6 +1,7 @@
 import {initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
 import {ViewRefresh,loadOrdinary,WindowPreview} from './view-refresh.mjs';
 import {initializeAppearance,tableColumns,exitReputation} from './presentation.mjs';
+import {createComparison} from './subscription-comparison.mjs';
 initializeAppearance();
 'use strict';
 import {fieldNames,valueNames,textValue,quotaRows,protectionRows,exchangeRows,admissionText,preparationText,preparationProgress,chainExchangeRows,chainMemberPlan,regionLabel,ordinaryRegion,ordinaryExitIP,finalRegion,finalRegionStatus,backRegionSummary,backRegionPathState,chainWindowText,matrixProgressText} from './presentation.mjs';
@@ -115,6 +116,7 @@ function badge(text){const e=E('span',text);e.className='badge '+(/失败|异常
 let treeUI,manageTree;
 function setup(){
  manageTree=null;
+ $('subscription-comparison').hidden=true;
  $('tree-help').hidden=$('quality-runs').hidden=true;
  if(state.view==='subscriptions')$('stop').hidden=true;
  $('tree-board').hidden=true;$('table-wrap').hidden=false;$('columns').hidden=false;
@@ -205,7 +207,7 @@ function build(){
   const failed=state.rows.filter(n=>n.enabled&&n.error).length;
   if(failed)notice(`${failed} 个来源更新异常，点击名称查看原因`);
   $('summary').textContent=state.rows.length+' 个来源 · '+state.rows.filter(n=>n.enabled).length+' 个已启用';
-  $('note').textContent='点击来源名称查看设置。刷新只读取状态，点击「立即更新」可重新获取该来源。';
+  $('note').textContent='点击来源名称查看设置。刷新只读取状态，点击「立即更新」可重新获取该来源。勾选表格可限定对比范围。正式榜要求有效样本和观察跨度达到窗口门槛，入榜不代表表现良好。';
  }else if(state.view==='history'&&r&&ch){
   $('batch-label').hidden=!['batches','events','frozen'].includes(scope);
   if(scope==='rotation'){state.rows=[...new Map([...r.logs,...state.older].map(n=>[n.id,n])).values()].map(n=>({...n,key:n.id,name:valueNames[n.kind]??n.kind}));state.columns=[c('name','事件'),c('at','时间','at',date),c('status','状态',r=>textValue('status',r.status),badge),c('outgoing','轮出',r=>r.data.outgoing?.map(n=>n.name??n.key).join(' / ')),c('incoming','轮入',r=>r.data.incoming?.map(n=>n.name??n.key).join(' / ')),c('reason','原因',r=>textValue('reason',r.data.reason))];}
@@ -241,7 +243,8 @@ function filterSummary(){
   tags.append(b);
  }
  add('source','','all');add('region','','all');add('chain-rank','','all');add('back-choice','后置');
- add('minSpeed','均速 ≥');add('maxCv','波动 ≤');add('maxDelay','延迟 ≤');add('online','仅在线');add('results','通过名单');
+ add('minSpeed','均速 ≥');add('minEffective','有效均速 ≥');add('minSuccess','成功均速 ≥');
+ add('minTests','有效次数 ≥');add('minRate','成功率 % ≥');add('speedState','');add('maxCv','波动 ≤');add('maxDelay','延迟 ≤');add('online','仅在线');add('results','通过名单');
  const reset=()=>{for(const clear of entries)clear();state.sort=null;build();};
  $('reset-quality').onclick=reset;
  $('reset-quality').hidden=!entries.length;
@@ -274,6 +277,7 @@ function render(){
  const inlineRank=ordinary&&chosen.some(c=>c.key==='rank');
  const columns=inlineRank?chosen.filter(c=>c.key!=='rank'):chosen;
  const visible=state.filtered.filter(r=>state.selected.has(r.key)).length;
+ if(state.view==='subscriptions')renderComparison();
  const tr=E('tr'),selectCell=E('th'),all=checkbox(visible>0&&visible===state.filtered.length);
  all.id='select-all';all.setAttribute('aria-label','全选筛选结果');all.title='全选筛选结果';
  all.indeterminate=visible>0&&visible<state.filtered.length;all.disabled=!state.filtered.length;
@@ -396,6 +400,8 @@ function details(n){
   void json('/api/node-history?key='+encodeURIComponent(n.key)).then(h=>{if($('detail-title').textContent!==n.name)return;evidence(root,'自然检测历史（最近100条）',h.samples);evidence(root,'历次轮出摘要',h.rotations);}).catch(()=>{});
  }else{const proof=section(root,'组合路径核验');proof.append(E('p','组合实际轮入后才核验最终出口地区。路径证明绑定具体前置 → 后置及版本，沿用6小时有效期；相同出口 IP 的地区缓存可复用7天。地区查询失败单独重试，不计作节点连接失败。'));if(n.exit)fields(proof,{最终出口IP:n.exit.ip,最终出口地区:finalRegion(n.exit),地区数据来源:n.exit.regionLookup?.source??'—',地区库月份:n.exit.regionLookup?.edition??'—',地区核验状态:finalRegionStatus(n.exit),地区查询时间:date(n.exit.regionQueriedAt),地区查询异常:n.exit.regionError?textValue('error',n.exit.regionError):'无',地区重试不早于:date(n.exit.regionRetryAt),路径核验:n.exitStatus,核验时间:date(n.exit.at),核验有效至:date(n.exit.at+state.chain.settings.exitEveryMs),当前版本:n.version});if(n.verifiedPaths!=null)proof.append(E('p',`已核验组合 ${n.verifiedPaths}/${n.partners}；以下证据分别属于具体路径。`));evidence(proof,'组合路径核验依据',n.exit??state.chain.batch.targets.filter(t=>t.frontKey===n.key||t.backKey===n.key).map(t=>({name:t.name,exit:exitFor(t)})));evidence(root,'完整观察与评分记录',n);}
 }
+const {load:loadComparison,render:renderComparison,stop:stopComparison}=createComparison({$,E,state,json,date,readPreferences});
+
 const snapshots=new Map(),viewPreferences=new Map();
 const snapshotKey=(view,period)=>['ordinary','chain'].includes(view)?view+'/'+period:view;
 async function loadView(key,signal,rotation){
@@ -455,7 +461,7 @@ const refreshLoop=new ViewRefresh({
  },
  apply:result=>{Object.assign(state,result.payload);if(state.view==='history')state.cursor??=state.rotation.nextLogCursor;
   snapshots.set(snapshotKey(result.view,result.window),result);$('error').hidden=true;build();$('updated').textContent='读取于 '+date(result.at);
-  void syncQuality();queueMicrotask(prepareWindows);}
+  void syncQuality();void loadComparison();queueMicrotask(prepareWindows);}
 });
 function refresh(){return refreshLoop.refresh();}
 function switchWindow(){
@@ -468,7 +474,7 @@ function switchWindow(){
 }
 function navigate(view,push=true){
  if(!Object.hasOwn(labels,view))return;
- refreshLoop.cancel();closePanel();resetFilters();
+ refreshLoop.cancel();stopComparison();closePanel();resetFilters();
  const ids=['scope','window','score','search','source','region','chain-rank'];
  viewPreferences.set(state.view,{fields:Object.fromEntries(ids.map(id=>[id,$(id).value])),sort:state.sort,selected:state.selected,older:state.older,cursor:state.cursor});
  state.view=view;state.rotation=null;state.analysis=null;state.chain=null;state.subscriptions=null;state.rows=[];state.filtered=[];state.columns=[];state.sort=null;state.selected=new Set();state.verification='all';state.older=[];state.cursor=null;
@@ -484,8 +490,8 @@ function navigate(view,push=true){
 }
 for(const link of document.querySelectorAll('nav a[data-view]'))link.addEventListener('click',event=>{if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;event.preventDefault();if(link.dataset.view!==state.view)navigate(link.dataset.view);});
 window.addEventListener('popstate',()=>navigate(location.pathname==='/chain'?'chain':location.pathname==='/subscriptions'?'subscriptions':location.pathname==='/history'?'history':'ordinary',false));
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopPreview();refreshLoop.pause();}else if(!state.paused)void refresh();});
-window.addEventListener('pagehide',()=>{stopPreview();refreshLoop.cancel();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopPreview();stopComparison();refreshLoop.pause();}else if(!state.paused)void refresh();});
+window.addEventListener('pagehide',()=>{stopPreview();stopComparison();refreshLoop.cancel();});
 async function write(url,input){try{const r=await json(url,input);snapshots.clear();$('message').textContent='操作已保存；在现有调度边界生效。';await refresh();return r;}catch(e){fail(e);throw e;}}
 function action(label,fn){const b=E('button',label);b.type='button';b.onclick=()=>Promise.resolve().then(fn).catch(fail);return b;}
 function checkbox(value){const i=E('input');i.type='checkbox';i.checked=value;return i;}
@@ -764,7 +770,7 @@ initQuality({
    if(state.analysis||state.chain)build();
  }
 });
-setup();$('close-detail').onclick=closePanel;document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;if(help.open)closeHelp();else closePanel();});$('refresh').onclick=()=>{void refresh();void syncQuality(true);};$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused){stopPreview();refreshLoop.pause();}else void refresh();};$('search').oninput=render;
+setup();$('close-detail').onclick=closePanel;document.addEventListener('keydown',e=>{if(e.key!=='Escape'||document.querySelector('dialog[open]'))return;if(help.open)closeHelp();else closePanel();});$('refresh').onclick=()=>{void refresh();void loadComparison(true);void syncQuality(true);};$('pause').onclick=()=>{state.paused=!state.paused;$('pause').textContent=state.paused?'继续刷新':'暂停刷新';$('tools').querySelector('summary').textContent=state.paused?'已暂停 · 更多':'更多';if(state.paused){stopPreview();refreshLoop.pause();}else void refresh();};$('search').oninput=render;
 $('chain-rank').onchange=()=>{state.sort=null;build();};$('scope').onchange=()=>{state.sort=null;closePanel();build();};for(const id of ['source','region'])$(id).onchange=render;
 $('window').onchange=switchWindow;
 $('window').onpointerenter=$('window').onfocus=prepareWindows;

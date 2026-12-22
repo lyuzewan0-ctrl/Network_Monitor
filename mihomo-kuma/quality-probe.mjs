@@ -21,7 +21,7 @@ export async function loadCandidates(reports,scope='all'){
   const rows=[];
   function add(n,kind,region){
     const {key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,p95,samples,riskScore}=n;
-    rows.push({id:kind+':'+key,kind,key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,
+    rows.push({observationVersion:n.observationVersion,observationVersions:n.observationVersions,id:kind+':'+key,kind,key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,
       region,p95,samples,riskScore,online:n.currentState==='success',excluded:n.exclusionActive});
   }
   if(scope!=='chain'){
@@ -90,7 +90,7 @@ export async function preparePath(n,data){
 export async function download(core,path,c,signal){
   const url=new URL(c.url),cap=Math.floor(c.sampleMiB*MiB),host=url.hostname;
   const port=path.port??core.port,authorization=path.authorization??core.authorization;
-  let connect,raw,secure,agent,req,bytes=0,start,phase='CONNECT';
+  let connect,raw,secure,agent,req,tunnelStatus,bytes=0,start,phase='LOCAL_CONNECT';
   const stop=()=>{req?.destroy();secure?.destroy();raw?.destroy();connect?.destroy();agent?.destroy();};
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(15000)]);
   deadline.addEventListener('abort',stop,{once:true});
@@ -98,10 +98,15 @@ export async function download(core,path,c,signal){
     deadline.throwIfAborted();
     connect=http.request({host:'127.0.0.1',port,agent:false,method:'CONNECT',path:host+':443',
       headers:{Host:host+':443','Proxy-Authorization':authorization}});
+    // A local socket failure says nothing about the selected node. Once
+    // connected, the tunnel has its own deadline and response status.
+    connect.once('socket',socket=>socket.once('connect',()=>{phase='CONNECT';}));
     connect.end();
     const [response,socket,head]=await once(connect,'connect',{signal:deadline});
+    tunnelStatus=response.statusCode;
     raw=socket;raw.on('error',()=>{});
-    check(response.statusCode===200&&!head.length,'CONNECT');
+    check(![400,401,403,407].includes(response.statusCode)&&!head.length,'CORE');
+    check(response.statusCode===200,'CONNECT');
     const localPort=raw.localPort;
     phase='TLS';
     secure=tls.connect({socket:raw,servername:host,rejectUnauthorized:true,ALPNProtocols:['http/1.1']});
@@ -141,7 +146,11 @@ export async function download(core,path,c,signal){
       req.on('error',()=>finish('NETWORK'));
     });
   }catch(e){
-    return {bytes,reason:signal.aborted?'CANCELLED':deadline.aborted?'TIMEOUT':e.qualityCode??phase};
+    const detail=tunnelStatus&&tunnelStatus!==200?'CONNECT_'+tunnelStatus:
+      /^[A-Z0-9_]+$/.test(e.code)?e.code:null;
+    const cert=phase==='TLS'&&/CERT|SELF_SIGNED|VERIFY_LEAF|UNABLE_TO_GET_ISSUER/.test(detail);
+    return {bytes,detail,reason:signal.aborted?'CANCELLED':phase==='ROUTE'||phase==='LOCAL_CONNECT'?phase:
+      deadline.aborted?'TIMEOUT':cert?'CERTIFICATE':e.qualityCode??phase};
   }finally{deadline.removeEventListener('abort',stop);stop();}
 }
 
@@ -162,7 +171,7 @@ export async function measure(n,c,signal){
     guard(n,since);
     return result;
   }catch(e){
-    return {...result,mbps:null,reason:signal.aborted?'CANCELLED':e.qualityCode??
+    return {...result,detail:result.reason??result.detail,mbps:null,reason:signal.aborted?'CANCELLED':e.qualityCode??
       (/^PROBE_[A-Z_]+$/.test(e.safeCode)?e.safeCode:'CORE')};
   }finally{await core?.close();}
 }

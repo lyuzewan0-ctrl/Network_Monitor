@@ -174,10 +174,10 @@ test('hourly, peak and CV use valid samples only, weights respect missing data a
   }
   const {hourly,summary:s}=db.history(a.id,a.configVersion,1,time.now,c);
   assert.equal(hourly[19].avg,10);assert.equal(hourly[23].attempts,1);
-  assert.equal(s.avg,20);assert.equal(s.cv,0.5);assert.equal(s.peakCount,2);assert.equal(s.attempts,3);
+  assert.equal(s.invalid,1);assert.equal(s.tests,2);assert.equal(s.avg,20);assert.equal(s.cv,0.5);assert.equal(s.peakCount,2);assert.equal(s.attempts,3);
   assert.equal(stats([{at,mbps:1}],c).cv,null);
   c.weights={speed:100,risk:0,delay:0,variation:0};
-  assert.ok(Math.abs(quality(a,s,c).score-100*2/3*2/3)<0.001);
+  assert.ok(Math.abs(quality(a,s,c).score-100*2/3)<0.001);
   const ranked=db.ranking([{...a,configVersion:'v2'}],1,time.now,c);
   assert.equal(ranked.find(n=>!n.archived).score,null);
   assert.equal(ranked.find(n=>n.archived).count,2);

@@ -13,14 +13,16 @@ export const defaults={
 };
 export const actions={tag:'添加标签',protect:'保护轮出',preferExit:'优先轮出',blockEntry:'禁止轮入',
   preferEntry:'优先轮入',holdEarly:'禁止提前轮出',holdExplore:'保护探索后置',blockExport:'排除导出',
-  preferQuality:'优先质量轮出',holdQuality:'禁止质量轮出'};
+  preferExport:'优先导出',triggerQuality:'触发质量轮出评价',preferQuality:'优先质量轮出',holdQuality:'禁止质量轮出'};
 export const fields={riskScore:'风险分',failureRate:'失败率',consecutiveIntensity:'连续失败强度',p95:'P95 毫秒',
-  samples:'有效检测',currentFailureStreak:'连续失败',coverage:'窗口覆盖率',mean:'均速 Mbps',cv:'波动 CV',
+  samples:'有效检测',currentFailureStreak:'连续失败',coverage:'窗口覆盖率',mean:'所选均速 Mbps',effectiveAvg:'有效均速 Mbps',successAvg:'成功均速 Mbps',
+  successRate:'测速成功率',successes:'测速成功次数',validFailures:'有效测速失败次数',invalid:'无效测速次数',
+  cross:'交叉测速（1 开 0 关）',zeroFailures:'失败计零（1 开 0 关）',addressCount:'启用地址数',balanced:'地址样本均衡（1 是 0 否）',cv:'波动 CV',
   low:'低速占比',rank:'慢速百分位（最慢为 1）',tests:'有效测速',span:'跨度（天）',age:'最近测速距今（小时）',
   region:'地区',name:'名称',sourceName:'来源',currentState:'检测状态',tag:'标签'};
 export const strings=['region','name','sourceName','currentState','tag'];
 const numbers=Object.keys(fields).filter(k=>!strings.includes(k));
-const qualityNames=['mean','cv','low','rank','tests','span','age','speedLimit','cvLimit','lowLimit'];
+const qualityNames=['effectiveAvg','successAvg','successRate','successes','validFailures','invalid','cross','zeroFailures','addressCount','balanced','mean','cv','low','rank','tests','span','age','speedLimit','cvLimit','lowLimit'];
 const riskNames=['riskScore','failureRate','consecutiveIntensity','p95','samples','currentFailureStreak','coverage'];
 export const system=[
  ['风险评分','按原窗口和连续失败二次惩罚计分。可覆盖公式，缺数据或计算异常时回退。'],
@@ -31,9 +33,9 @@ export const system=[
  ['下载质量','两池独立，默认只模拟。共同异常、证据不足或没有可验证替补时保留。']
 ];
 const baseRisk='100 * (0.4 * failureRate + 0.6 * consecutiveIntensity)';
-const baseQuality='low + cv / cvLimit + rank + max(0, 1 - mean / speedLimit)';
+const baseQuality='cv / cvLimit + rank + max(0, 1 - mean / speedLimit)';
 export function defaultPlan(){
-  const config=()=>({mode:'preview',formula:baseQuality,...Object.fromEntries(Object.entries(defaults).map(([k,d])=>[k,d[1]]))});
+  const config=()=>({mode:'preview',basis:'unified',formula:baseQuality,...Object.fromEntries(Object.entries(defaults).map(([k,d])=>[k,d[1]]))});
   return {id:'default',name:'系统默认',enabled:true,parameters:[],risk:baseRisk,normal:true,early:true,explore:true,
     minFailures:30,batch:5,ordinary:config(),chain:{...config(),perBack:1},rules:[]};
 }
@@ -96,7 +98,8 @@ export function compilePlan(plan){
   const risk=bind(plan.risk,riskNames),quality={};
   for(const pool of pools){
     const c=plan[pool];
-    shape(c,Object.keys(defaultPlan()[pool]));
+    shape(c,Object.keys(defaultPlan()[pool]).filter(k=>k!=='basis'||Object.hasOwn(c,k)));
+    valid(!Object.hasOwn(c,'basis')||['unified','legacy'].includes(c.basis));
     valid(['off','preview','auto'].includes(c.mode)&&c.span<c.window);
     for(const [k,[,,min,max,step]] of Object.entries(defaults)){
       valid(Number.isFinite(c[k])&&c[k]>=min&&c[k]<=max&&Math.abs(c[k]/step-Math.round(c[k]/step))<1e-6);
@@ -136,7 +139,7 @@ export function compilePlan(plan){
   const needsSpeed=n=>n.items?n.items.some(needsSpeed):qualityNames.includes(n.field);
   const usesSpeed=rules.some(r=>needsSpeed(r.when));
   const filtersEntry=rules.some(r=>['preferEntry','blockEntry'].includes(r.action));
-  const filtersExport=rules.some(r=>r.action==='blockExport');
+  const filtersExport=rules.some(r=>['blockExport','preferExport'].includes(r.action));
   return {plan,evaluate,quality,usesSpeed,filtersEntry,filtersExport,custom:rules.length>0||plan.risk!==baseRisk};
 }
 export function validateBook(book){

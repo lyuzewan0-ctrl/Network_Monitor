@@ -138,7 +138,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     if(fixed)errors.push('组合已重新入监，请重新预览：'+f.name+' → '+b.name);
     continue;
    }
-   candidates.push({...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   candidates.push({...(decision?.ruleFlags?.preferExport?{preferExport:true}:{}),...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
@@ -202,8 +202,9 @@ function allocate(candidates,s,all){
  const chosen=[],fs=new Set(),bs=new Set(),ips=new Set();
  const perBack=s.routingMode==='per-back';
  const independent=perBack&&s.independent,counts=new Map();
- const cmp=independent?(a,b)=>a.backKey===b.backKey?comparePath(a,b,s):a.backKey.localeCompare(b.backKey):perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
+ const original=independent?(a,b)=>a.backKey===b.backKey?comparePath(a,b,s):a.backKey.localeCompare(b.backKey):perBack?(a,b)=>a.tier-b.tier||comparePolicy(a,b):
   (a,b)=>a.tier-b.tier||b.coverage-a.coverage||(a.riskScore??Infinity)-(b.riskScore??Infinity)||Number(!!b.exitIP&&!ips.has(b.exitIP))-Number(!!a.exitIP&&!ips.has(a.exitIP))||b.samples-a.samples||a.id.localeCompare(b.id);
+ const cmp=(a,b)=>a.tier-b.tier||Number(!!b.preferExport)-Number(!!a.preferExport)||original(a,b);
  const fronts=new Set(s.pinFronts),backs=new Set(s.pinBacks),used=new Set();
  const fits=n=>(!independent||(counts.get(n.backKey)??0)<groupLimit(s,n.backKey))&&chosen.length<s.pairLimit&&fronts.size+Number(!fronts.has(n.frontKey))<=s.frontLimit&&backs.size+Number(!backs.has(n.backKey))<=s.backLimit;
  const add=n=>{if(used.has(n))return true;if(!fits(n))return false;chosen.push(n);counts.set(n.backKey,(counts.get(n.backKey)??0)+1);used.add(n);fronts.add(n.frontKey);backs.add(n.backKey);fs.add(n.frontKey);bs.add(n.backKey);if(n.exitIP)ips.add(n.exitIP);return true;};

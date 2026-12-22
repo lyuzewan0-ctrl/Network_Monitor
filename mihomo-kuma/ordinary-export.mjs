@@ -1,3 +1,5 @@
+import {downloads} from './quality-data.mjs';
+import {stats} from './quality-model.mjs';
 import {compilePlan} from './rule-model.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
@@ -15,12 +17,16 @@ export function readSpeeds(file,rows,window,now,rules){
  if(!existsSync(file))return;
  const db=new DatabaseSync(file,{readOnly:true,timeout:2000});
  try{
-  const samples=db.prepare('SELECT at,mbps FROM samples WHERE target=? AND version=? AND at>? AND at<=? AND mbps>0 ORDER BY at DESC');
+  db.exec('BEGIN');
+  const data=downloads(db,now-WINDOWS[window]+1,now);
   for(const n of rows){
    if(!n.active||!n.configVersion)continue;
-   const sample=samples.all('ordinary:'+n.key,n.configVersion,now-WINDOWS[window],now)
-    .find(r=>Number.isFinite(r.mbps)&&proofAllowed(rules,n,r.at,now));
+   const rows=data.forNode('ordinary:'+n.key,n).filter(r=>proofAllowed(rules,n,r.at,now));
+   // Preserve existing 'speed' recipes, including confirmed automatic publications.
+   const sample=rows.findLast(r=>r.version===n.configVersion&&r.outcome==='success');
    if(sample){n.mbps=sample.mbps;n.speedAt=sample.at;}
+   const {avg,effectiveAvg,successAvg,successRate,cv,tests}=stats(rows,data.config);
+   n.download={avg,effectiveAvg,successAvg,successRate,cv,tests};
   }
  }finally{db.close();}
 }
@@ -29,7 +35,7 @@ export function ordinarySettings(target,input={}){
  const invalid=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
  const {selectionMode='region',by='risk',regionLimit=5,totalLimit=20,regionRules={},
   globalGroup=true,regionGroups=true,manualNodes=[],confirmChanges=true}=input;
- const sort=v=>['risk','latency','speed'].includes(v);
+ const sort=v=>['risk','latency','speed','avg','effectiveAvg','successAvg','successRate','cv'].includes(v);
  const limit=v=>Number.isInteger(v)&&v>0&&v<=1000;
  if(!['region','global','manual'].includes(selectionMode)||!sort(by)||!limit(regionLimit)||!limit(totalLimit)||
     typeof globalGroup!=='boolean'||typeof regionGroups!=='boolean'||!regionRules||
@@ -53,6 +59,9 @@ export function ordinarySettings(target,input={}){
 }
 
 export const ordinaryCompare=by=>(a,b)=>
+ Number(!!b.preferExport)-Number(!!a.preferExport)||
+ (by==='cv'?(a.download?.cv??Infinity)-(b.download?.cv??Infinity):
+   ['avg','effectiveAvg','successAvg','successRate'].includes(by)?(b.download?.[by]??-1)-(a.download?.[by]??-1):0)||
  (by==='speed'?(b.mbps??-1)-(a.mbps??-1):0)||
  (by==='latency'?(a.p95??Infinity)-(b.p95??Infinity):0)||
  (a.riskScore??Infinity)-(b.riskScore??Infinity)||
@@ -78,8 +87,8 @@ export function selectOrdinary(data,evidence,s,now){
   const row={id,key:id,version:n.configVersion,name:n.name,source:src.name,region:code,active,available,
    eligible,qualified:available&&rated,awaitingRotation:waiting,pinned:!manual&&wanted.has(id),fixed:manual&&wanted.has(id),
    p95:r?.p95??null,failureRate:r?.failureRate??null,riskScore:r?.riskScore??null,
-   mbps:r?.mbps??null,speedAt:r?.speedAt??null,policySource:'ordinary',policyScore:rated?r.riskScore:null};
-  if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,ruleExcluded:!!denied});
+   download:r?.download,mbps:r?.mbps??null,speedAt:r?.speedAt??null,policySource:'ordinary',policyScore:rated?r.riskScore:null};
+  if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,preferExport:!!decision.ruleFlags?.preferExport,ruleExcluded:!!denied});
   if(denied&&wanted.has(id))errors.push('指定节点命中导出排除规则：'+n.name);
   if(active||wanted.has(id)||excluded.has(id)||available)members.push(row);
   missing.delete(id);

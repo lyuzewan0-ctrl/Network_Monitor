@@ -93,7 +93,7 @@
   <label id="freeFrontField">前置上限<input type="number" id="freeFront" min="1" max="100"></label>
   <label id="freeBackField">后置上限<input type="number" id="freeBack" min="1" max="100"></label>
   <label id="ordinaryLimitField" hidden><span id="ordinaryLimitTitle"></span><input type="number" id="ordinaryLimit" min="1" max="1000"></label>
-  <label id="ordinarySortField" hidden>优选依据<select id="ordinarySort"><option value="risk">稳定优先</option><option value="latency">低延迟优先</option><option value="speed">下载速度优先</option></select></label>
+  <label id="ordinarySortField" hidden>优选依据<select id="ordinarySort"><option value="risk">稳定优先</option><option value="latency">低延迟优先</option><option value="speed">最近成功 · 旧版</option><option value="avg">所选均速</option><option value="effectiveAvg">有效均速</option><option value="successAvg">成功均速</option><option value="successRate">测速成功率</option><option value="cv">低波动优先</option></select></label>
   <label id="ordinarySearchField" hidden>查找节点<input type="search" id="ordinarySearch" placeholder="节点、来源或地区"></label>
   <strong id="recipeCount" aria-live="polite"></strong>
  </div>

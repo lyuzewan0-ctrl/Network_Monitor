@@ -148,7 +148,7 @@ Concord 从专用临时目录读取配置。启动期间对该目录设置仅运
 - 普通历史：`mihomo-kuma/runtime/stability.sqlite`。
 - 链式历史：`mihomo-kuma/runtime/chain.sqlite`。
 - 系统网络历史：`proxy-sync/runtime/connectivity.sqlite`。
-- [测速与质量](mihomo-kuma/QUALITY.md)使用独立的 `mihomo-kuma/runtime/quality.sqlite`。由 Web 服务负责调度，当前默认开启监控池定时测速。质量轮换默认只模拟。升级前如存在该库，一并做 SQLite 在线备份。不要让两套 Web 调度器共用一个运行目录。
+- [测速与质量](mihomo-kuma/QUALITY.md)使用独立的 `mihomo-kuma/runtime/quality.sqlite`。由 Web 服务负责调度，当前默认开启监控池定时测速。质量轮换默认只模拟。交叉游标、采样地址和统计选项位于版本 1 的附表。只读端使用 quality-data.mjs，不能启动第二个调度器。变更后按 [测速升级与回滚](mihomo-kuma/QUALITY.md) 同步部署四项服务并核实自动发布计时、轮换及两池新轮次。升级前如存在该库，一并做 SQLite 在线备份。不要让两套 Web 调度器共用一个运行目录。
 - 订阅/模板/访问令牌：`mihomo-kuma/runtime/*.dpapi`，不得公开。
 
 升级前请备份本地配置、加密凭据和数据库，妥善保护访问权限。不要将真实订阅、已生成的配置或数据库上传到公共仓库。

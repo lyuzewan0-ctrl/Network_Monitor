@@ -2,6 +2,7 @@ import {config} from '../network-monitor.config.cjs';
 import {createHash} from 'node:crypto';
 import {createReportService} from './report-runtime.mjs';
 import {historyReport} from './report-history.mjs';
+import {subscriptionHistory} from './subscription-history.mjs';
 import {exclusionRequest} from './exclusion-api.mjs';
 import {collectionHealth} from './collection-health.mjs';
 import {connectivityReport} from './connectivity-api.mjs';
@@ -21,6 +22,7 @@ import {ROOT} from './local.mjs';
 import {chainCapacityPreview,chainReport,chainSettings,chainCSV} from './chain-api.mjs';
 import {subscriptionRequest} from './subscription-api.mjs';
 import {ruleRequest} from './rule-api.mjs';
+import {activeRules as downloadExclusions} from './manual-exclusions.mjs';
 import {QualityStore} from './quality-store.mjs';
 import {QualityService,qualityRequest} from './quality-service.mjs';
 import {ReputationService,reputationRequest} from './reputation.mjs';
@@ -38,6 +40,7 @@ assets.set('/subscriptions',['subscriptions.html','text/html; charset=utf-8']);
 assets.set('/subscriptions.js',['subscriptions.js','text/javascript; charset=utf-8']);
 for(const route of ['/','/chain','/subscriptions','/history'])assets.set(route,['workspace.html','text/html; charset=utf-8']);
 assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf-8']);
+assets.set('/subscription-comparison.mjs',['subscription-comparison.mjs','text/javascript; charset=utf-8']);
 assets.set('/view-refresh.mjs',['view-refresh.mjs','text/javascript; charset=utf-8']);
 assets.set('/tree-plan.mjs',['tree-plan.mjs','text/javascript; charset=utf-8']);
 assets.set('/tree-ui.mjs',['tree-ui.mjs','text/javascript; charset=utf-8']);
@@ -78,7 +81,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
       if(url.pathname==='/api/reputation')return await reputationRequest(server.reputation,req,send);
       if(url.pathname==='/api/rules')return ruleRequest(store,req,url,send,reports?readReport:null,invalidate);
-      if(url.pathname==='/api/quality')return qualityRequest(server.quality,req,url,send);
+      if(url.pathname==='/api/quality')return qualityRequest(server.quality,req,url,send,invalidate);
       if(url.pathname==='/api/exclusions'){
         if(req.method==='GET')return send(200,JSON.stringify(exclusionRequest(store)),{'Content-Type':'application/json; charset=utf-8'});
         if(req.method!=='POST')return send(405,'METHOD_NOT_ALLOWED');
@@ -131,6 +134,10 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
       }
       if (req.method !== 'GET') return send(405,'METHOD_NOT_ALLOWED', { Allow: 'GET' });
+      if(url.pathname==='/api/subscription-history'){
+        const report=reports?await reports.subscriptionHistory():subscriptionHistory(store);
+        return send(200,JSON.stringify(report),{'Content-Type':'application/json; charset=utf-8'});
+      }
       if(url.pathname==='/api/history'){
         const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):Infinity;
         if(before!==Infinity&&(!Number.isSafeInteger(before)||before<=0))return send(400,'INVALID_CURSOR');
@@ -210,7 +217,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Only the Web port owner schedules tests. Failure of the optional database
     // must not take down existing monitoring or subscription management.
     try{
-      server.quality=new QualityService(new QualityStore(),reports);
+      server.quality=new QualityService(new QualityStore(undefined,()=>downloadExclusions(store)),reports);
       server.quality.start();
     }catch{console.error('QUALITY_UNAVAILABLE');}
   });

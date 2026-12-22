@@ -2,6 +2,7 @@ import {existsSync} from 'node:fs';
 import {ChainStore} from './chain-store.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 import {Rotation} from './rotation.mjs';
+import {sameDownloadRevision} from './rule-quality.mjs';
 import {engine,validateBook} from './rule-model.mjs';
 import {ordinaryReview} from './quality-ordinary.mjs';
 import {chainReview} from './quality-chain.mjs';
@@ -12,10 +13,12 @@ function replay(store,rules,pool,at){
   // Keep the original aggregates, guards, quotas and outcome immutable.
   // Reapply only the draft scoring formula and conditions on the frozen facts.
   const config=rules.plan[pool];
-  review.comparable=config.window===review.settings.window&&config.speed===review.settings.speed;
+  review.comparable=(review.basis?.legacy??true)===(config.basis!=='unified')&&
+    (config.basis!=='unified'||sameDownloadRevision(store,review.basis?.revision))&&
+    config.window===review.settings.window&&config.speed===review.settings.speed;
   for(const n of review.checks){
     n.draft=rules.evaluate(pool,n,n);
-    if(review.comparable&&n.tests>=config.samples&&n.span>=config.span&&n.age<=config.fresh)
+    if(review.comparable&&n.balanced!==0&&n.tests>=config.samples&&n.span>=config.span&&n.age<=config.fresh)
       n.draft.score=rules.quality[pool]({...n,speedLimit:config.speed,cvLimit:config.cv,lowLimit:config.low});
   }
   return review;

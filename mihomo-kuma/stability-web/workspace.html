@@ -11,6 +11,11 @@
 <label id="back-filter" hidden>后置 <select id="back-choice"></select></label>
 <label id="chain-rank-label" hidden>资格 <select id="chain-rank"><option value="all">全部</option><option value="ranked">正式榜</option><option value="observing">观察榜</option></select></label><div id="quality-fields"><label>均速 ≥ Mbps <input id="minSpeed" type="number" min="0" step="any"></label>
  <label>波动 ≤ % <input id="maxCv" type="number" min="0" step="any"></label>
+ <label>有效均速 ≥ Mbps <input id="minEffective" type="number" min="0" step="any"></label>
+ <label>成功均速 ≥ Mbps <input id="minSuccess" type="number" min="0" step="any"></label>
+ <label>测速成功率 ≥ % <input id="minRate" type="number" min="0" max="100" step="any"></label>
+ <label>有效测速 ≥ 次 <input id="minTests" type="number" min="1"></label>
+ <label>测速状态 <select id="speedState"><option value="">不限</option><option value="none">尚未测速</option><option value="failed">有效尝试全失败</option><option value="failure">含有效失败</option><option value="invalid">含无效检测</option><option value="few">波动样本不足</option><option value="success">有成功样本</option><option value="inherited">含兼容历史</option></select></label>
  <label>延迟 ≤ ms <input id="maxDelay" type="number" min="0"></label>
  <label><input id="online" type="checkbox">仅在线且未排除</label>
  <label>通过名单 <select id="results"><option value="">不限</option></select></label>
@@ -46,6 +51,52 @@
  <span id="quality-status"></span>
 </div>
 <p id="error" role="alert" hidden></p><p id="message" role="status"></p>
+<details id="subscription-comparison" hidden open>
+ <summary>订阅对比 <span id="comparison-scope"></span></summary>
+ <div class="comparison-controls">
+  <button type="button" id="edit-excellence" aria-controls="excellence-rules" aria-expanded="false">自定义优秀标准</button>
+  <label>统计窗口 <select id="comparison-window"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label>
+  <label>参与节点 <select id="comparison-cohort"><option value="ranked">全部正式榜</option><option value="retained">正式榜 · 上轮前留存</option><option value="incoming">正式榜 · 上轮起新入</option><option value="sampled">全部有样本的节点</option></select></label>
+  <span id="comparison-time"></span>
+ </div>
+ <div class="criteria-summary"><strong>优秀标准</strong><span id="criteria-active"></span><span id="criteria-status" aria-live="polite"></span></div>
+ <form id="excellence-rules" hidden>
+  <p>勾选要使用的指标，节点需同时满足所有条件。设置保存在当前浏览器，仅用于订阅对比。</p>
+  <div id="criteria-fields"></div>
+  <div class="criteria-actions">
+   <label>测速窗口 <select id="criteria-days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
+   <span>含兼容指纹历史。按下载设置计算波动，至少两次入选且均速大于零。</span>
+   <button type="button" id="criteria-default">恢复默认</button>
+   <button type="button" id="criteria-cancel">取消</button>
+   <button class="primary" type="submit">应用标准</button>
+  </div>
+  <p id="criteria-error" role="alert"></p>
+ </form>
+ <div class="comparison-charts">
+  <section><h3>优秀节点贡献占比</h3><div id="comparison-supply"></div></section>
+  <section><div class="comparison-heading"><h3>在监表现</h3>
+   <select id="comparison-metric" aria-label="对比指标">
+    <option value="reliable">优秀节点数</option><option value="failureRate">失败率</option><option value="latency">成功延迟 P95 中位数</option><option value="risk">平均风险分</option>
+   </select></div>
+   <div id="comparison-bars"></div>
+  </section>
+  <section><div class="comparison-heading"><h3>节点分布</h3>
+   <select id="comparison-split" aria-label="分布维度"><option value="grades">质量分级</option><option value="regions">优秀节点地区</option><option value="histogram">失败率直方图</option></select></div>
+   <div id="comparison-distribution"></div>
+  </section>
+ </div>
+ <div id="comparison-note"></div>
+ <details id="subscription-trends">
+  <summary>14 天趋势、留存与成本 <span id="trend-status"></span></summary>
+  <p>最近 14 个完整自然日按同一优秀标准逐日评估，含已轮出节点。测速窗口截至当天结束，不使用之后的测速。缺测处断线。</p>
+  <div id="trend-content"></div>
+  <p id="price-note">月费选填，仅保存在本浏览器。稳定优秀指最近 7 个完整日内至少 5 天优秀且期间没有轮出。</p>
+  <details><summary>统计口径</summary>
+   <p>每天按同一节点、来源及配置统计。有效检测次数与观察跨度都要覆盖当天的 90%，并且已选指标都有数据。排除手动屏蔽时段及未确认记录。曾优秀和充分观测均按节点去重。新节点优秀发现率只看这 14 天内首次进入普通监控、且至少有一天充分观测的节点。</p>
+   <p>以这 14 天内每个节点首次优秀的日期为起点，分别检查第 1、3、7 天是否仍优秀。期间轮出计为未留存，未到期或到期缺测不进入分母。展开曲线明细可查样本数。</p>
+  </details>
+ </details>
+</details>
 <div id="tree-board" hidden></div>
 <div id="table-wrap" class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div><button id="more-history" hidden>读取更早普通轮换历史</button>
 

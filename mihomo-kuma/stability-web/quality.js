@@ -5,8 +5,9 @@ const fmt=(x,d=1)=>x==null?'—':x.toFixed(d);
 const pct=x=>x==null?'—':fmt(x*100,0)+'%';
 const date=x=>new Date(x).toLocaleString('zh-CN',{hour12:false});
 const mib=x=>fmt(x/1048576,2);
-const labels={online:'连通性',latency:'P95 延迟',region:'地区',speed:'下载速度',stability:'长期稳定性',loading:'读取监控'};
-const messages={INVALID_BUDGET:'24 小时预算须不低于单次上限',INVALID_URL:'请填写不含账号、端口和片段的公网 HTTPS 地址',
+const labels={history:'历史下载质量',online:'连通性',latency:'P95 延迟',region:'地区',speed:'下载速度',stability:'长期稳定性',loading:'读取监控'};
+const messages={INVALID_ENDPOINTS:'请检查重复地址，单址须启用，交叉测速至少启用两个地址',
+  CERTIFICATE:'测速站证书异常',LOCAL_CONNECT:'本机内核连接异常',INVALID_BUDGET:'24 小时预算须不低于单次上限',INVALID_URL:'请填写不含账号、端口和片段的公网 HTTPS 地址',
   INVALID_SETTINGS:'设置无效，请检查数值范围、步骤和地区代码',INVALID_DEPENDENCY:'上游任务已删除或存在循环引用',
   CHANGED:'配置或执行状态已变化，请刷新后重试',BUSY:'任务执行中，请等待或停止后重试',
   QUALITY_UNAVAILABLE:'测速服务暂不可用，请检查数据库与看板版本',UPSTREAM:'上游结果缺失、已过期或条件已改变',
@@ -25,7 +26,7 @@ let pendingDetail;
 const identity=n=>n.id+'@'+n.configVersion;
 const lookup=(kind,row)=>index.get(kind+':'+row.key+'@'+row.configVersion);
 const days=()=>Number($('days').value);
-const filterIds=['minSpeed','maxCv','maxDelay','online','results'];
+const filterIds=['minEffective','minSuccess','minRate','minTests','speedState','minSpeed','maxCv','maxDelay','online','results'];
 
 function error(e){
   const reason=explain(e.message)||'请求失败';
@@ -137,13 +138,28 @@ export function initQuality(callbacks){
   setInterval(()=>{if(current)void syncQuality();},4000);
 }
 const directScope=(view,scope)=>view==='ordinary'&&scope!=='queue'||view==='chain'&&['tree','combinations'].includes(scope);
+const basis=q=>q?.zeroFailures===false?'仅成功':'有效失败计零';
+const few=q=>(q.zeroFailures?q.tests:q.count)<2;
+function summaryText(q){
+  if(!q)return '未加载匹配的测速资料';
+  const status=!q.attempts?'尚未测速':!q.tests?'仅无效检测':!q.count?'测速全部失败':few(q)?'波动样本不足':'已测速';
+  return [status,basis(q),'成功 '+q.count+' / 有效 '+q.tests+' · 成功率 '+pct(q.successRate),
+    '有效失败 '+q.validFailures+' · 无效 '+q.invalid+' · 继承 '+q.inherited,
+    q.lastAt?'最近成功 '+fmt(q.last,2)+' Mbps · '+date(q.lastAt):''].filter(Boolean).join(' · ');
+}
+function matchesState(q,key){
+  return !key||!!q&&({none:!q.attempts,failed:q.tests&&!q.count,failure:q.validFailures,invalid:q.invalid,
+    few:q.tests&&few(q),success:q.count,inherited:q.inherited})[key];
+}
 export function qualityMatch(row){
   if(!directScope(ui.view(),$('scope').value))return true;
   const q=lookup(ui.view(),row);
   const meets=(id,v,dir=1)=>$(id).value===''||v!=null&&v*dir>=Number($(id).value)*dir;
   const run=$('results').value;
   return (!$('online').checked||q?.online&&!q.excluded)&&
-    meets('minSpeed',q?.avg)&&meets('maxCv',q?.cv==null?null:q.cv*100,-1)&&
+    matchesState(q,$('speedState').value)&&meets('minTests',q?.tests)&&
+    meets('minEffective',q?.effectiveAvg)&&meets('minSuccess',q?.successAvg)&&
+    meets('minRate',q?.successRate==null?null:q.successRate*100)&&meets('minSpeed',q?.avg)&&meets('maxCv',q?.cv==null?null:q.cv*100,-1)&&
     meets('maxDelay',q?.p95,-1)&&(!run||q&&state.runs.find(r=>String(r.id)===run)?.passed.includes(identity(q)));
 }
 export function qualityControls(view,scope){
@@ -187,15 +203,15 @@ export function qualityColumns(s,scope,c){
   if(!archive&&!directScope(view,scope))return;
   const item=n=>archive?n:lookup(view,n);
   if(view==='chain')s.columns.push(c('currentState','最近检测',n=>ui.status(n.currentState),ui.badge));
-  s.columns.push(c('speed','均速 Mbps',n=>item(n)?.avg,v=>fmt(v,2)),
+  s.columns.push({...c('speed',state?.config.zeroFailures===false?'成功均速 Mbps':'有效均速 Mbps',n=>item(n)?.avg,v=>fmt(v,2)),hint:n=>summaryText(item(n))},
     c('speedCV','速度波动',n=>item(n)?.cv,pct),c('peak','晚高峰 Mbps',n=>item(n)?.peak,v=>fmt(v,2)),
     c('lastSpeed','最近 Mbps',n=>item(n)?.last,v=>fmt(v,2)),c('lastAt','最近测速成功',n=>item(n)?.lastAt,date),
     c('speedCount','测速成功 / 尝试',n=>item(n)?item(n).count+' / '+item(n).attempts:null));
 }
 export function qualityCell(td,key,row){
   const q=lookup(ui.view(),row);
-  if(key==='speed'&&q?.lastAt)td.title='最近成功 '+fmt(q.last,2)+' Mbps · '+date(q.lastAt);
-  if(key==='medianSpeed')td.title='仅统计有成功测速的当前组合，点击名称查看各组合均速';
+  if(['speed','speedCV','peak','speedCount'].includes(key))td.title=summaryText(row.archived?row:q);
+  if(key==='medianSpeed')td.title='按所选口径统计有均速的当前组合，点击名称查看各组合均速';
   if(key==='name'&&['ordinary','chain'].includes(ui.view())){
     const code=ui.view()==='ordinary'?row.effectiveRegion:row.exit?.current?row.exit.region:null;
     if(/^[A-Z]{2}$/.test(code??'')){
@@ -265,19 +281,52 @@ function settingsForm(){
   <p class="hint" id="pool-estimate" role="status"></p>
   ${nextPool!=null?'<div class="hint">当前计划 · '+(nextPool>state.now?'下次 '+date(nextPool):'等待调度')+'</div>':''}
   ${num('dailyMiB','滚动 24 小时预算（MiB）',c.dailyMiB,0.25,4096,'any')}
-  <details><summary>高级下载设置与晚高峰时段</summary>
-  <label class="stack">公开 HTTPS 下载地址<input name="url" type="url" required maxlength="1024" value="${esc(c.url)}"></label>
+  <details><summary>测速地址与统计 · ${c.cross?'交叉':'单址'} · ${basis(c)}</summary>
+  <label>交叉测速<input id="cross" type="checkbox" ${c.cross?'checked':''}></label>
+  <label>有效失败按 0 Mbps 计算<input id="zeroFailures" type="checkbox" ${c.zeroFailures?'checked':''}></label>
+  <p class="hint">每次只测一个地址。交叉时按启用顺序循环，关闭时使用选中的单址。计零影响均速与波动，保存后同步用于跟随设置的规则、轮换及优选。</p>
+  <div id="endpoints"></div>
+  <button type="button" id="addEndpoint">添加测速地址</button>
   <div class="hint">使用公开二进制文件或测速端点。地址保存在本机，请勿填写凭据。默认端口 443，不跟随重定向。</div>
+  </details><details><summary>高级下载设置与晚高峰时段</summary>
   ${num('seconds','下载时长上限（1–30 秒）',c.seconds,1,30)}
   ${num('sampleMiB','单次上限（0.25–128 MiB）',c.sampleMiB,0.25,128,'any')}
   ${num('concurrency','同时下载（1–4）',c.concurrency,1,4)}
   ${num('perRun','自定义任务每轮最多（项）',c.perRun,1,40)}
-  <div class="hint">所有测速共用滚动预算，按响应正文计量，协议和缓冲开销另计。同一版本至少间隔 15 分钟。自定义任务的周期在各任务内设置。</div>
+  <div class="hint">所有测速共用滚动预算，按响应正文计量，协议和缓冲开销另计。同一对象至少间隔 15 分钟。自定义任务的周期在各任务内设置。</div>
   <h3>晚高峰 · 服务器本地时间</h3>
   <div class="fields">${num('peakStart','起始小时',c.peakStart,0,23)}${num('peakEnd','结束小时（不含）',c.peakEnd,1,24)}</div>
   </details><div class="actions sticky"><button type="button" id="back">监控设置</button><button class="primary">保存设置</button></div></form>`,'settings');
   $('back').onclick=ui.settings;
   const form=$('form'),fields=form.elements;
+  const endpoints=structuredClone(c.endpoints?.length?c.endpoints:[{url:c.url,enabled:true}]);
+  let single=endpoints.find(e=>new URL(e.url).href===new URL(c.url).href);
+  function draw(){
+    if(!single?.enabled||!endpoints.includes(single))single=endpoints.find(e=>e.enabled);
+    const list=$('endpoints');list.replaceChildren();
+    for(const [i,e] of endpoints.entries()){
+      const box=document.createElement('div');box.className='endpoint';
+      box.innerHTML='<input type="url" placeholder="https://…" maxlength="1024" required aria-label="测速地址 '+(i+1)+'">'+
+        '<div class="actions"><label><input type="checkbox">启用</label><label><input type="radio" name="single">单址</label>'+
+        '<button type="button" aria-label="上移">↑</button><button type="button" aria-label="下移">↓</button><button type="button">删除</button></div>';
+      const [url,enabled,pick]=box.querySelectorAll('input');
+      url.value=e.url;url.oninput=()=>e.url=url.value.trim();
+      enabled.checked=e.enabled;enabled.onchange=()=>{e.enabled=enabled.checked;draw();};
+      pick.checked=single===e;pick.disabled=!e.enabled;pick.onchange=()=>single=e;
+      const [up,down,remove]=box.querySelectorAll('button');
+      up.disabled=!i;down.disabled=i===endpoints.length-1;remove.disabled=endpoints.length===1;
+      function move(offset){
+        endpoints.splice(i,1);
+        if(offset)endpoints.splice(i+offset,0,e);
+        draw();
+      }
+      up.onclick=()=>move(-1);down.onclick=()=>move(1);remove.onclick=()=>move(0);
+      list.append(box);
+    }
+    $('addEndpoint').disabled=endpoints.length>=32;
+  }
+  $('addEndpoint').onclick=()=>{endpoints.push({url:'',enabled:true});draw();$('endpoints').lastChild.firstChild.focus();};
+  draw();
   form.addEventListener('invalid',event=>{
     const section=event.target.closest('details');
     if(section)section.open=true;
@@ -299,12 +348,15 @@ function settingsForm(){
   form.oninput=estimate;estimate();
   form.onsubmit=e=>{
     e.preventDefault();const next=structuredClone(c);
+    if(!single)return error(Error('INVALID_ENDPOINTS'));
+    Object.assign(next,{endpoints,url:single.url,cross:$('cross').checked,zeroFailures:$('zeroFailures').checked});
+    if((next.zeroFailures!==c.zeroFailures||next.cross!==c.cross||next.url!==c.url||
+      next.cross&&JSON.stringify(next.endpoints)!==JSON.stringify(c.endpoints))&&!confirm('统计和采样设置会影响跟随设置的规则与后续自动优选。确认保存？'))return;
     next.pool.enabled=e.target.elements.poolEnabled.checked;
     for(const [k,v] of new FormData(e.target)){
-      if(k==='poolEnabled')continue;
+      if(k==='poolEnabled'||k==='single')continue;
       if(k==='poolMinutes')next.pool.minutes=Number(v);
       else if(k==='poolPerRun')next.pool.perRun=Number(v);
-      else if(k==='url')next.url=v.trim();
       else next[k]=Number(v);
     }
     act('save',{config:next});
@@ -335,7 +387,7 @@ function taskList(){
   });
 }
 
-const preset={online:{},latency:{max:500},region:{codes:[]},speed:{min:1},stability:{max:10,samples:30}};
+const preset={history:{days:7,tests:2,effectiveAvg:null,successAvg:null,successRate:null,cv:null},online:{},latency:{max:500},region:{codes:[]},speed:{min:1},stability:{max:10,samples:30}};
 function edit(t){
   const tasks=state.config.tasks;
   const choices=new Map(state.nodes.filter(n=>!n.archived).map(n=>[n.id,(n.kind==='chain'?'链式 · ':'普通 · ')+n.name]));
@@ -364,6 +416,10 @@ function edit(t){
     $('type').innerHTML=remaining.map(k=>option(k,labels[k])).join('');
     $('steps').innerHTML=t.steps.map((s,i)=>{
       const params={
+        history:'仅用已完成轮次，空白不限。<label>天数<select name="days">'+[1,7,30,90,365].map(d=>option(d,d,d===s.days)).join('')+'</select></label>'+
+          num('tests','有效次数 ≥',s.tests,1,100000)+
+          Object.entries({effectiveAvg:'有效均速 ≥',successAvg:'成功均速 ≥',successRate:'成功率 % ≥',cv:'波动 % ≤'})
+            .map(([k,label])=>num(k,label,s[k]??'',0,k==='successRate'?100:100000,'any').replace('required','')).join(''),
         online:'最近确认在线',
         latency:num('max','≤ ms',s.max,1,60000),
         region:`<label>允许<input name="codes" value="${esc(s.codes?.join(','))}" placeholder="如 HK,JP · 留空不限"></label>`,
@@ -378,7 +434,7 @@ function edit(t){
   }
   $('steps').oninput=e=>{
     const s=t.steps[e.target.closest('.step').dataset.pos],{name,value}=e.target;
-    s[name]=name==='codes'?value.toUpperCase().split(/[,，\s]+/).filter(Boolean):value===''?'':Number(value);
+    s[name]=name==='codes'?value.toUpperCase().split(/[,，\s]+/).filter(Boolean):value===''?(s.type==='history'?null:''):Number(value);
   };
   $('steps').onclick=e=>{
     const offset=Number(e.target.dataset.move);
@@ -403,7 +459,7 @@ function edit(t){
 }
 
 function plot(rows){
-  const valid=rows.filter(r=>r.mbps!=null);
+  const valid=rows.filter(r=>r.outcome==='success');
   if(!valid.length)return '<p class="hint">窗口内暂无成功样本。</p>';
   const first=rows[0].at,span=rows.at(-1).at-first;
   const max=valid.reduce((m,v)=>Math.max(m,v.mbps),0.01);
@@ -420,14 +476,18 @@ function table(head,rows){
 }
 async function historyChart(content,n,days,c){
   try{
-    const {rows,summary:s,hourly}=await ui.json('/api/quality?'+new URLSearchParams({view:'history',id:n.id,version:n.configVersion??'',days}));
+    const {rows,summary:s,hourly,addresses}=await ui.json('/api/quality?'+new URLSearchParams({view:'history',id:n.id,version:n.configVersion??'',days}));
     if(!content.isConnected)return;
     content.insertAdjacentHTML('beforeend',`<p><b>${esc(n.name)}</b> ${badge(n.kind==='chain'?'链式组合':'普通节点')} ${badge('版本 '+(n.configVersion??'未知').slice(0,8))}</p>
     <h3>下载趋势 · ${days} 天 · Mbps</h3>
-    <p class="metric">均速 ${fmt(s.avg,2)}　晚高峰 ${fmt(s.peak,2)}　波动 ${pct(s.cv)}　成功 ${s.count} / ${s.attempts}</p>
+    <p class="metric">${esc(summaryText(s))}</p>
+    <p>有效均速 ${fmt(s.effectiveAvg,2)} · 成功均速 ${fmt(s.successAvg,2)} · 波动 ${pct(s.cv)} · 晚高峰 ${fmt(s.peak,2)}</p>
     ${plot(rows)}
-    <p class="hint">晚高峰 ${c.peakStart}–${c.peakEnd} 时，共 ${s.peakCount} 个成功样本。波动为总体标准差除以均速，越小越稳定。趋势只连接成功样本。</p>
-    ${rows.length?'<h3>分时统计 · 服务器本地时间</h3>'+table(['时段','成功 / 尝试','均速 Mbps','波动'],hourly.flatMap((h,i)=>h.attempts?[[i+'–'+(i+1)+' 时',h.count+' / '+h.attempts,fmt(h.avg,2),pct(h.cv)]]:[]))+
-    '<h3>采样记录 · 最近 200 条</h3>'+table(['时间','Mbps','MiB','秒','结束原因','下载站点'],rows.slice(-200).reverse().map(r=>[date(r.at),fmt(r.mbps,2),mib(r.bytes),fmt(r.elapsed/1000,2),explain(r.reason),r.host])):''}`);
+    <p class="hint">趋势仅连成功值。晚高峰 ${c.peakStart}–${c.peakEnd} 时计入 ${s.peakCount} 条。波动需要至少两条入选样本且均速大于零。不同站点会影响总均速和波动，请对照分站结果。旧记录仅能核实域名。</p>
+    ${rows.length?'<h3>各测速地址</h3>'+table(['地址','有效均速','成功均速','成功 / 有效','成功率','波动','无效'],addresses.map(a=>[a.address+(a.hostOnly?'（仅域名）':''),fmt(a.effectiveAvg,2),fmt(a.successAvg,2),a.count+' / '+a.tests,pct(a.successRate),pct(a.cv),a.invalid]))+
+    '<details><summary>分时统计 · 服务器本地时间</summary>'+table(['时段','成功 / 有效','均速 Mbps','波动'],hourly.flatMap((h,i)=>h.attempts?[[i+'–'+(i+1)+' 时',h.count+' / '+h.tests,fmt(h.avg,2),pct(h.cv)]]:[]))+'</details>'+
+    '<h3>窗口内全部记录 · '+rows.length+' 条</h3>'+table(['时间','判定','原始 Mbps','MiB','秒','结束原因','归因依据','下载地址','配置版本'],rows.reverse().map(r=>[date(r.at),{success:'成功',failure:'有效失败',invalid:'无效'}[r.outcome],fmt(r.mbps,2),mib(r.bytes),fmt(r.elapsed/1000,2),
+      [explain(r.reason),r.reason,r.detail].filter(Boolean).join(' '),{shared:'疑似共同故障',uncertain:'证据不足',control:'同站对照成功',isolated:'孤立故障推定',download:'下载完成',manual:'手动排除',pending:'任务未结束',excluded:'不计入'}[r.basis],
+      r.endpoint??r.host,(r.inherited?'兼容继承 · ':'')+r.version])):''}`);
   }catch{content.append('读取速度历史失败。');}
 }

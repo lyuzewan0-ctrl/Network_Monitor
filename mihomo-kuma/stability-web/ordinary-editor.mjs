@@ -5,7 +5,7 @@ const cards=[
  ['chooseFree','global','全局优选','所有地区一起排名'],
  ['choosePairs','manual','指定节点','只保留勾选的节点']
 ];
-const order={risk:'稳定优先',latency:'低延迟优先',speed:'下载速度优先'};
+const order={risk:'稳定优先',latency:'低延迟优先',speed:'最近成功 · 旧版',avg:'所选均速',effectiveAvg:'有效均速',successAvg:'成功均速',successRate:'测速成功率',cv:'低波动优先'};
 export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft,changed,showPolicy}){
  const expanded=new Set();
  let last,valid=false;
@@ -102,8 +102,10 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
        action.setAttribute('aria-pressed',String(pressed));actions.append(action);
       }
      }
-     const speed=E('span',n.mbps?.toFixed(1)??'—');
-     if(n.speedAt)speed.title='最近成功测速 '+new Date(n.speedAt).toLocaleString('zh-CN');
+     const d=n.download,legacy=(regional?rule.by??s.by:s.by)==='speed';
+     const speed=E('span',(legacy?n.mbps:d?.avg)?.toFixed(1)??'—');
+     if(d)speed.title='有效均速 '+(d.effectiveAvg?.toFixed(2)??'—')+' · 成功均速 '+(d.successAvg?.toFixed(2)??'—')+
+       ' · 成功率 '+(d.successRate==null?'—':(100*d.successRate).toFixed(1)+'%')+' · 波动 '+(d.cv==null?'—':(100*d.cv).toFixed(1)+'%')+' · 有效 '+d.tests;
      return [name,state,n.riskScore?.toFixed(2),n.p95==null?'—':n.p95+' ms',n.failureRate==null?'—':(100*n.failureRate).toFixed(1)+'%',speed,actions];
     }));
    };

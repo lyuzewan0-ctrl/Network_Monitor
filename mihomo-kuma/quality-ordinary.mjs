@@ -58,7 +58,8 @@ export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,
     if(!due(state,c,now))return false;
     const outgoing=review.selected,incoming=plan.incoming;
     if(auto){
-      const current=ordinaryReview(rotation,latest,at,rules,healthyKeys).plan;
+      const {plan:current,review:live}=ordinaryReview(rotation,latest,at,rules,healthyKeys);
+      if(live.basis?.revision!==review.basis?.revision)verified=false;
       if(at<now||at-now>90000||!admissionReady(incoming,profile.nodes,geoState(store),at)||
         JSON.stringify(current.incoming)!==JSON.stringify(incoming)||
         JSON.stringify(current.outgoing.map(n=>n.key))!==JSON.stringify(outgoing)||
@@ -75,7 +76,7 @@ export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,
     for(const region of Object.keys(plan.awards))latest.fairness.last[region]=++latest.fairness.sequence;
     const scores=plan.outgoing.map(n=>({...n,scoreStart:Math.min(n.scoreStart,now-c.window*DAY),decision:'download_quality'}));
     rotation.prepare(latest,'quality_rotation',outgoing,incoming,scores,at,
-      {reviewAt:now,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
+      {reviewAt:now,downloadRevision:review.basis?.revision,ruleRevision:rules.revision,verifiedAt:at,awards:plan.awards,
         evidence:review.checks.filter(n=>outgoing.includes(n.key))});
     latest.roundAdmissions=(latest.roundAdmissions??0)+incoming.length;
     latest.roundExitedKeys=[...(latest.roundExitedKeys??[]),...outgoing];

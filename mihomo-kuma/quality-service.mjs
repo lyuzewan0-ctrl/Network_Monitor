@@ -59,7 +59,13 @@ export class QualityService{
   async read(url){
     const q=url.searchParams,view=q.get('view'),days=Number(q.get('days')??7);
     if(view==='status')return this.status(q.get('known'));
-    if(view==='history')return this.store.history(q.get('id'),q.get('version'),days,this.clock(),this.store.settings().config);
+    if(view==='history'){
+      const id=q.get('id'),version=q.get('version');
+      check(typeof id==='string'&&typeof version==='string');
+      const nodes=await this.candidates(id.startsWith('chain:')?'chain':'ordinary');
+      const node=nodes.find(n=>n.id===id&&n.configVersion===version);
+      return this.store.history(id,version,days,this.clock(),this.store.settings().config,node);
+    }
     check(!view);
     const nodes=await this.candidates('all'),{config}=this.store.settings();
     return {...this.status(),config,nodes:this.store.ranking(nodes,days,this.clock(),config)};
@@ -124,6 +130,12 @@ export class QualityService{
         signal.throwIfAborted();
         const step={type:s.type,input:nodes.length,output:0};
         this.current.stage=s.type;
+        if(s.type==='history'){
+          // Use only completed runs. This step never starts another download.
+          const summaries=new Map(this.store.ranking(nodes,s.days,this.clock(),c)
+            .filter(n=>!n.archived).map(n=>[identity(n),n]));
+          nodes=nodes.map(n=>({...n,download:summaries.get(identity(n))}));
+        }
         if(s.type==='speed'){
           nodes=await this.speed(id,nodes,c,signal,step,t.id===poolId);
         }
@@ -159,7 +171,7 @@ export class QualityService{
         // A sibling may still refund a short read. Leave work for that worker.
         if(!ticket){queue.unshift({n});return;}
         let r;
-        try{r=await this.sample(n,c,signal);}
+        try{r=await this.sample(n,{...c,url:this.store.endpoint(ticket)},signal);}
         catch{r={reason:'PROBE_ERROR',bytes:Math.floor(c.sampleMiB*MiB)};}
         this.store.finish(ticket,r);
         if(r.mbps==null)step.failures[r.reason]=(step.failures[r.reason]??0)+1;
@@ -175,7 +187,7 @@ export class QualityService{
   }
 }
 
-export async function qualityRequest(service,req,url,send){
+export async function qualityRequest(service,req,url,send,invalidate){
   const reply=(status,value)=>send(status,JSON.stringify(value),{'Content-Type':'application/json; charset=utf-8'});
   if(!service)return reply(503,{error:'QUALITY_UNAVAILABLE'});
   try{
@@ -187,7 +199,9 @@ export async function qualityRequest(service,req,url,send){
     for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>262144)return reply(413,{error:'TOO_LARGE'});}
     let input;
     try{input=JSON.parse(body);}catch{return reply(400,{error:'INVALID_JSON'});}
-    return reply(200,service.action(input));
+    const result=service.action(input);
+    if(input.action==='save')invalidate?.();
+    return reply(200,result);
   }catch(e){
     const code=e.qualityCode;
     return reply(!code?503:['BUSY','CHANGED'].includes(code)?409:400,{error:code??'QUALITY_UNAVAILABLE'});

@@ -79,7 +79,7 @@ export function qualityChoice(c,s,b,now,rules,evaluate){
     const review=chainReview(c,s,b,now,rules,evaluate());
     if(review.error){state.retryAt=now+3600000;s.quality=state;return null;}
     archiveReview(c.store,state,review);s.quality=state;
-    state.revision=rules.revision;
+    state.revision=rules.revision;state.downloadRevision=review.basis?.revision;
     state.exclusion=readPolicy(c.store).revision;
     state.todo=config.mode==='auto'?review.selected.map(k=>{
       const row=review.checks.find(n=>n.key===k);
@@ -89,7 +89,7 @@ export function qualityChoice(c,s,b,now,rules,evaluate){
   if(!state.todo?.length)return null;
   const live=chainReview(c,s,b,now,rules,evaluate());
   state.todo=state.todo.filter(n=>{
-    if(live.selected.includes(n.key)&&b.targets.some(t=>t.key===n.key&&t.configVersion===n.version))return true;
+    if(live.basis?.revision===state.downloadRevision&&live.selected.includes(n.key)&&b.targets.some(t=>t.key===n.key&&t.configVersion===n.version))return true;
     markReview(c.store,state.at,n.key,'复评未通过，保留原组合');return false;
   });
   return state.todo[0];
@@ -111,7 +111,8 @@ export function verifyChoice(c,s,b,p,k,now){
     !b.targets.some(t=>t.key===p.outgoing&&t.configVersion===p.quality.version)||
     c.pair(s,k,g.key).configVersion!==p.quality.incoming||
     !frontQueue(c,s,{...g,rows:b.targets.filter(t=>t.backKey===g.key)},[k],now,rules).length)return false;
-  return chainReview(c,s,b,now,rules).selected.includes(p.outgoing);
+  const live=chainReview(c,s,b,now,rules);
+  return live.basis?.revision===s.quality.downloadRevision&&live.selected.includes(p.outgoing);
 }
 export function finishChoice(c,s,p,prior,now,config){
   const state=s.quality;

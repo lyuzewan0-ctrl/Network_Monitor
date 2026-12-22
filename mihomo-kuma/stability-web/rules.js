@@ -76,11 +76,11 @@ function drawPools(){
     const update=()=>caption.textContent=name+' · '+modes[c.mode]+' · 每 '+c.interval+' 天评价，7 天内最多 '+c.weekly+' 条';
     update();box.ontoggle=update;
     const mode=select(modes,c.mode,v=>{c.mode=v;summary();update();},name+'执行方式');
-    grid.append(title('执行方式',mode));
+    grid.append(title('执行方式',mode),title('统计口径',select({unified:'跟随下载测速设置',legacy:'旧版 · 同版本成功样本'},c.basis??'legacy',v=>c.basis=v,name+'统计口径')));
     const specs={...schema.defaults};
     if(key==='chain')specs.perBack=['同后置每 7 天上限',1,1,30,1];
     for(const [k,[label,,...range]] of Object.entries(specs))grid.append(title(label,input(c,k,name+label,range)));
-    box.append(caption,grid,E('small','比例用 0 到 1 的小数。均速低于低速线且低速占比达标，或 CV 超限时才考虑轮出。评分越高越优先。'),
+    box.append(caption,grid,E('small','比例用 0 到 1 的小数。均速低于低速线且低速占比达标，、CV 超限或命中触发规则时才考虑轮出。公式缺值不轮出。评分越高越优先。'),
       formula(c,'formula','质量优先级公式',schema.qualityNames));
     if(key==='chain')box.append(E('small','只替换通过复核的完整路径。同后置需有健康对照，均衡矩阵只提供建议。'));
     $('pools').append(box);
@@ -195,7 +195,7 @@ async function save(action,to){
   if(action==='reset'&&!confirm('恢复系统默认并替换全部方案？已保存的版本可回滚。'))return;
   if(action!=='rollback'&&auto&&!confirm('启用自动质量轮换？采集器将复核替补并按规则更换成员。建议先模拟。'))return;
   if(['save','apply'].includes(action)&&JSON.stringify(p)!==JSON.stringify(baseline.plans.find(v=>v.id===baseline.active))&&
-    (p.risk!==schema.template.risk||p.rules.some(r=>r.enabled&&r.action==='blockExport'))&&
+    (p.risk!==schema.template.risk||p.rules.some(r=>r.enabled&&['preferExport','blockExport'].includes(r.action)))&&
     !confirm('评分或筛选会影响后续导出和已启用的自动发布。确认使用此方案？'))return;
   busy=true;$('layout').inert=true;
   try{
@@ -216,8 +216,9 @@ function show(review,replay){
   const selected=new Set(review.selected);
   summary.textContent=(replay?'历史回放 · ':'模拟 · ')+date(review.at)+' · '+review.plan+' · '+review.checks.length+
     ' 条线路 · 建议轮出 '+selected.size+' 条 · 可用周名额 '+review.remaining+'。'+(review.error??review.note??'')+
+    (review.basis&&!review.basis.legacy?' 设置 v'+review.basis.revision+' · '+(review.basis.cross?'交叉':'单址')+' · '+(review.basis.zeroFailures?'失败计零':'仅成功')+'。':' 旧版同版本成功样本。')+
     (replay?' 保留当时的指标、判定和执行结果，另列当前草稿重算的风险与动作。':' 替补须在执行时通过复核。')+
-    (replay&&!review.comparable?' 测速窗口或低速线已改变，历史不重算质量优先级。':'')+
+    (replay&&!review.comparable?' 统计口径、窗口或低速线已改变，历史不重算质量优先级。':'')+
     (!replay&&review.next?' 原周期下次评价 '+date(review.next):'');
   if(review.normal){
     const box=E('details'),r=review.normal;
@@ -237,6 +238,7 @@ function show(review,replay){
     if(n.replacement)reason.append(E('small','候选 '+n.replacement));
     if(n.controls)reason.append(E('small','同前置异常 '+n.controls.frontBad+'/'+n.controls.front+' · 同后置异常 '+n.controls.backBad+'/'+n.controls.back));
     if(n.ruleHits.length)reason.append(E('small',n.ruleHits.join('，')));
+    if(n.successes!=null)reason.append(E('small','有效均速 '+decimal(n.effectiveAvg)+' · 成功均速 '+decimal(n.successAvg)+' · 成功率 '+percent(n.successRate)+' · 失败 '+n.validFailures+' · 无效 '+n.invalid+' · 继承 '+n.inherited));
     if(n.score!=null)reason.append(E('small','质量优先级 '+decimal(n.score)));
     if(replay)reason.append(E('small','草稿风险 '+decimal(n.draft.riskScore)+(n.draft.score==null?'':' · 质量优先级 '+decimal(n.draft.score))+' · '+(n.draft.ruleHits.join('，')||'无命中')));
     tr.append(name,pair(n.tests,decimal(n.span)),E('td',decimal(n.mean)),E('td',percent(n.cv)),

@@ -1,6 +1,6 @@
 import {finishQuality} from './quality-ordinary.mjs';
 import {currentRules} from './rule-store.mjs';
-import {decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
+import {sameDownloadRevision,decorate,filterEntries,preferExit,recordExchange,markReview} from './rule-quality.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {checkingExit} from './geo-campaign.mjs';
 import {ordinaryCapacity,validateCapacity,ORDINARY_BATCH,MAX_CAPACITY} from './pool-capacity.mjs';
@@ -363,7 +363,7 @@ export class Rotation {
       const policy=readPolicy(this.store);
       const quality=entry.kind==='quality_rotation';
       const policyRules=currentRules(this.store);
-      const qualityOK=!quality||!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
+      const qualityOK=!quality||sameDownloadRevision(this.store,detail.downloadRevision)&&!restarted&&s.enabled&&(s.recoveryAfter??0)<=detail.verifiedAt&&policyRules.revision===detail.ruleRevision&&now>=detail.verifiedAt&&now-detail.verifiedAt<=90000&&
         incoming.every(k=>p.nodes[k]?.configVersion===detail.incoming.find(n=>n.key===k)?.configVersion);
       const unchanged=detail.ruleRevision==null||detail.ruleRevision===policyRules.revision;
       const valid=qualityOK&&(!s.admissionRollback||unchanged)&&(!s.admissionRollback||(detail.exclusionRevision??0)===policy.revision)&&admissionReady(incoming,p.nodes,g,now)&&takeCandidates(incoming,p.nodes,counts,s.regionRules,new Set(),incoming.length,regionOf).incoming.length===incoming.length;

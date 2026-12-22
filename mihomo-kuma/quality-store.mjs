@@ -1,12 +1,16 @@
+import {excludedAt} from './manual-exclusions.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {check,defaults,validate,signature,DAY,MiB,stats,quality} from './quality-model.mjs';
+import {check,defaults,validate,signature,DAY,MiB,stats,quality,addresses} from './quality-model.mjs';
+
+import {readSettings,downloads,addressStats} from './quality-data.mjs';
 
 export const QUALITY_DB=new URL('./runtime/quality.sqlite',import.meta.url);
 export const identity=n=>n.id+'@'+n.configVersion;
 const decode=r=>r&&({...r,steps:JSON.parse(r.steps),passed:JSON.parse(r.passed)});
 
 export class QualityStore{
-  constructor(file=QUALITY_DB){
+  constructor(file=QUALITY_DB,exclusions=()=>[]){
+    this.exclusions=exclusions;
     const db=this.db=new DatabaseSync(file,{timeout:2000});
     try{
       const version=db.prepare('PRAGMA user_version').get().user_version;
@@ -24,8 +28,13 @@ export class QualityStore{
         PRAGMA user_version=1; COMMIT;`);
       // Keep settings.body readable by the previous dashboard. The pool has
       // its own row, committed together with the shared settings revision.
-      const {pool,...base}=defaults();
+      const {pool,endpoints,cross,zeroFailures,...base}=defaults();
       db.exec(`BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS sample_details(sample INTEGER PRIMARY KEY,endpoint TEXT,observation TEXT,detail TEXT);
+        CREATE TABLE IF NOT EXISTS download_cursor(target TEXT PRIMARY KEY,lastURL TEXT,position INTEGER);
+        CREATE TABLE IF NOT EXISTS download_options(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT);
+        CREATE INDEX IF NOT EXISTS samples_last ON samples(target,at);
+        CREATE INDEX IF NOT EXISTS samples_run ON samples(run);
         CREATE TABLE IF NOT EXISTS pool_schedule(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT);`);
       const fresh=db.prepare('INSERT OR IGNORE INTO settings VALUES(1,0,?)').run(JSON.stringify(base));
       const added=db.prepare('INSERT OR IGNORE INTO pool_schedule VALUES(1,?)').run(JSON.stringify(pool));
@@ -34,7 +43,7 @@ export class QualityStore{
         const prior=JSON.parse(body);
         // Only replace an untouched installation's original 64 MiB default.
         if(revision===0&&prior.dailyMiB===64)prior.dailyMiB=base.dailyMiB;
-        validate({...prior,pool});
+        validate({endpoints,cross,zeroFailures,...prior,pool});
         db.prepare('UPDATE settings SET body=?,revision=revision+1').run(JSON.stringify(prior));
       }
       db.exec('COMMIT');
@@ -45,20 +54,17 @@ export class QualityStore{
     }catch(e){db.close();throw e;}
   }
   close(){this.db.close();}
-  settings(){
-    const {revision,body,pool}=this.db.prepare(
-      'SELECT revision,s.body,p.body AS pool FROM settings s JOIN pool_schedule p USING(id)').get();
-    return {revision,config:validate({...JSON.parse(body),pool:JSON.parse(pool)})};
-  }
+  settings(){return readSettings(this.db);}
   save(config,revision){
     check(Number.isSafeInteger(revision));
-    const {pool,...base}=validate(config);
+    const {pool,endpoints,cross,zeroFailures,...base}=validate(config);
     this.db.exec('BEGIN IMMEDIATE');
     try{
       const result=this.db.prepare('UPDATE settings SET body=?,revision=revision+1 WHERE revision=?')
         .run(JSON.stringify(base),revision);
       check(result.changes===1,'CHANGED');
       this.db.prepare('UPDATE pool_schedule SET body=? WHERE id=1').run(JSON.stringify(pool));
+      this.db.prepare('INSERT OR REPLACE INTO download_options VALUES(1,?)').run(JSON.stringify({endpoints,cross,zeroFailures}));
       this.db.exec('COMMIT');
     }catch(e){this.db.exec('ROLLBACK');throw e;}
   }
@@ -77,46 +83,68 @@ export class QualityStore{
     return this.db.prepare('SELECT coalesce(sum(charged),0) used FROM samples WHERE at>?').get(now-DAY).used;
   }
   last(n){
-    return this.db.prepare('SELECT max(at) at FROM samples WHERE target=? AND version=?').get(n.id,n.configVersion).at;
+    return this.db.prepare('SELECT max(at) at FROM samples WHERE target=?').get(n.id).at;
   }
   reserve(run,n,c,now){
     const cap=Math.floor(c.sampleMiB*MiB);
-    // Atomic even when several download workers become ready together.
-    const r=this.db.prepare(`INSERT INTO samples(run,target,name,version,at,bytes,charged,host,reason)
-      SELECT ?,?,?,?,?,0,?,?,'PENDING'
-      WHERE (SELECT coalesce(sum(charged),0) FROM samples WHERE at>?) + ? <= ?`)
-      .run(run,n.id,n.name,n.configVersion,now,cap,new URL(c.url).hostname,now-DAY,cap,Math.floor(c.dailyMiB*MiB));
-    return r.changes?r.lastInsertRowid:null;
+    // Budget, address selection and cursor advance are one durable reservation.
+    const urls=addresses(c);
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      if(this.used(now)+cap>Math.floor(c.dailyMiB*MiB)){this.db.exec('ROLLBACK');return null;}
+      let url=urls[0];
+      if(c.cross){
+        const previous=this.db.prepare('SELECT * FROM download_cursor WHERE target=?').get(n.id);
+        const last=previous?urls.indexOf(previous.lastURL):-1;
+        const offset=last>=0?last+1:previous?.position??this.db.prepare('SELECT count(*) n FROM download_cursor').get().n;
+        url=urls[offset%urls.length];
+        this.db.prepare('INSERT OR REPLACE INTO download_cursor VALUES(?,?,?)').run(n.id,url,offset+1);
+      }
+      const id=this.db.prepare(`INSERT INTO samples(run,target,name,version,at,bytes,charged,host,reason)
+        VALUES(?,?,?,?,?,0,?,?,'PENDING')`).run(run,n.id,n.name,n.configVersion,now,cap,new URL(url).hostname).lastInsertRowid;
+      this.db.prepare('INSERT INTO sample_details VALUES(?,?,?,NULL)').run(id,url,n.observationVersion??null);
+      this.db.exec('COMMIT');
+      return id;
+    }catch(e){this.db.exec('ROLLBACK');throw e;}
   }
-  finish(id,{bytes=0,elapsed=0,mbps=null,reason}){
+  endpoint(id){return this.db.prepare('SELECT endpoint FROM sample_details WHERE sample=?').get(id).endpoint;}
+  finish(id,{bytes=0,elapsed=0,mbps=null,reason,detail=null}){
+    if(detail)this.db.prepare('UPDATE sample_details SET detail=? WHERE sample=?').run(detail,id);
     this.db.prepare('UPDATE samples SET bytes=?,charged=?,elapsed=?,mbps=?,reason=? WHERE id=?')
       .run(bytes,bytes,elapsed,mbps,reason,id);
   }
   status(now){
     return {used:this.used(now),runs:this.db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 30').all().map(decode)};
   }
-  history(id,version,days,now,c){
+  visible(rows,node,rules){
+    for(const r of rows)if(excludedAt(rules,node,r.at)){r.outcome='invalid';r.basis='manual';}
+    return rows;
+  }
+  history(id,version,days,now,c,node){
     check(typeof id==='string'&&typeof version==='string'&&[1,7,30,90,365].includes(days));
-    const rows=this.db.prepare('SELECT at,bytes,elapsed,mbps,reason,host FROM samples WHERE target=? AND version=? AND at>? ORDER BY at')
-      .all(id,version,now-days*DAY);
+    const data=downloads(this.db,now-days*DAY+1,now);
+    const rows=this.visible(data.forNode(id,node??{configVersion:version}),node??{key:id.split(':')[1]},this.exclusions());
     const hourly=Array.from({length:24},()=>[]);
     for(const r of rows)hourly[new Date(r.at).getHours()].push(r);
-    return {rows,summary:stats(rows,c),hourly:hourly.map(a=>stats(a,c))};
+    return {rows,summary:stats(rows,c),addresses:addressStats(rows,c),hourly:hourly.map(a=>stats(a,c))};
   }
   ranking(nodes,days,now,c){
     check([1,7,30,90,365].includes(days));
-    const byTarget=new Map(nodes.map(n=>[identity(n),{node:n,rows:[]}]));
-    for(const row of this.db.prepare('SELECT target,name,version,at,mbps FROM samples WHERE at>? ORDER BY at').iterate(now-days*DAY)){
-      const node={id:row.target,name:row.name,configVersion:row.version,kind:row.target.split(':')[0],archived:true};
-      const key=identity(node);
-      if(!byTarget.has(key))byTarget.set(key,{node,rows:[]});
-      byTarget.get(key).rows.push(row);
+    const data=downloads(this.db,now-days*DAY+1,now);
+    const claimed=new Set(),rules=this.exclusions();
+    const result=nodes.map(node=>{
+      const {id,configVersion,name,kind,region,online,p95,riskScore,samples,excluded}=node;
+      const rows=this.visible(data.forNode(id,node),node,rules);
+      for(const r of rows)claimed.add(r.id);
+      return {id,configVersion,name,kind,region,online,p95,riskScore,samples,excluded,
+        ...quality(node,stats(rows,c),c)};
+    });
+    for(const [id,list] of data.groups){
+      for(const [configVersion,rows] of Map.groupBy(list.filter(r=>!claimed.has(r.id)),r=>r.version)){
+        this.visible(rows,{key:id.split(':')[1]},rules);
+        result.push({id,configVersion,name:rows.at(-1).name,kind:id.split(':')[0],archived:true,...stats(rows,c)});
+      }
     }
-    return [...byTarget.values()].map(({node,rows})=>{
-      const {id,configVersion,name,kind,region,online,p95,riskScore,samples,archived,excluded}=node;
-      const summary=stats(rows,c);
-      return {id,configVersion,name,kind,region,online,p95,riskScore,samples,archived,excluded,
-        ...(archived?summary:quality(node,summary,c))};
-    }).sort((a,b)=>(b.score??-1)-(a.score??-1));
+    return result.sort((a,b)=>(b.score??-1)-(a.score??-1));
   }
 }

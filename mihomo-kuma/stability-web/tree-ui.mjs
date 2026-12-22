@@ -229,7 +229,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
  }
  const help=$('tree-help');
  help.replaceChildren(el('strong','后置与前置'),el('p','点后置名称展开前置组合，点前置名称查看出口 IP 和核验详情。固定后置后，组内前置仍可轮换。固定组合会同时保留所在后置。'),
-  el('p','地区汇总全组有效核验。不同组合的出口不一致时会提示多地区或多出口 IP。速度波动越小越稳定，成功测速不足两次时显示“—”。'));
+  el('p','地区汇总全组有效核验。不同组合的出口不一致时会提示多地区或多出口 IP。波动需至少两个计入均速的样本且均速大于零，悬停查看测速口径。'));
  if(exploration)help.append(el('strong','持续失败'),
   el('p','单条组合连续失败 30 轮，同组对照正常时可提前更换前置。整组失效满 6 小时且其他组正常时可提前换组。固定组合与固定或跟随的后置受保护，多组同时异常时暂停淘汰。'),
   el('strong','后置评分'),
@@ -364,7 +364,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
   if(!open)continue;
   const wrap=el('div',null,'tree-paths'),table=el('table'),thead=el('thead'),tr=el('tr'),body=el('tbody');
   table.setAttribute('aria-label',name+' 的前置组合');
-  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],['failureRate','失败率'],['p95','P95 毫秒'],['speed','均速 Mbps'],['speedCV','速度波动'],['','组合操作']]){
+  for(const [key,text] of [['','搭配前置'],['','组合状态'],['riskScore','风险分'],['failureRate','失败率'],['p95','P95 毫秒'],['speed',speed?.title??'均速 Mbps'],['speedCV','速度波动'],['','组合操作']]){
    const th=el('th');
    if(key===sortBy)th.setAttribute('aria-sort',dir===1?'ascending':'descending');
    if(!key)th.textContent=text;
@@ -393,6 +393,7 @@ export function renderTree({state,display,report:r,advanced,names,details,write,
    path.append(td,el('td',stateText,outgoing||failed?'tree-out':stateText==='正式榜'?'tree-good':'tree-wait'),
      el('td',fmt(t.riskScore,2)),el('td',t.failureRate==null?'—':fmt(t.failureRate*100)+'%'),el('td',fmt(t.p95,0)),
      el('td',fmt(speed?.value(t))),el('td',variation?.format(variation.value(t))??'—'),actions);
+   if(speed?.hint)path.children[5].title=path.children[6].title=speed.hint(t);
    body.append(path);
   }
   const pending=g.locked.filter(key=>!paths.some(t=>t.frontKey===key));

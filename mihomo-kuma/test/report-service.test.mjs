@@ -63,6 +63,12 @@ test('real read-only worker observes external SQLite commits, local invalidation
   assert.equal((await service.get('analysis',{window:'24h'})).producer.heartbeat,3);
   assert.ok((await service.get('rotation')).geolocation);
   assert.equal((await service.get('chain')).state,'not_started');
+  const [first,second]=await Promise.all([service.subscriptionHistory(),service.subscriptionHistory()]);
+  assert.equal(first,second);
+  assert.equal(first.dates.length,14);
+  assert.equal(first,await service.subscriptionHistory());
+  store.meta('manualExclusions',{items:[],revision:1});
+  assert.notEqual(first,await service.subscriptionHistory());
 });
 test('history reads retain audit pagination without invoking current scoring',()=>{
   const store=new StabilityStore(':memory:');new Rotation(store);

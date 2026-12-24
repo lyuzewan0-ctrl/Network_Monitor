@@ -1,3 +1,6 @@
+import {selectionEditor} from './selection-editor.mjs';
+import {newSelection} from './selection-tree.mjs';
+import {emptyFilter} from './node-filter.mjs';
 import {setupTools} from './export-tools.mjs';
 export {start,publish,leave,showResult};
 const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
@@ -15,7 +18,7 @@ const errors={
  EXPORT_PROFILE_MISSING:'找不到这份订阅，可能已删除或暂时无法读取。请返回默认订阅。',
  EXPORT_PUBLICATION_FAILED:'发布保存失败，订阅继续提供上次成功版本，请稍后重试。',
  EXPORT_GEO_DATA_MISSING:'本机缺少模板所需的 GEO 数据，未自动下载。请提供兼容数据或调整 GEO 规则后再生成。',
- EXPORT_PREVIEW_BLOCKED:'预览存在未解决的问题，请调整后重试。',
+ EXPORT_PREVIEW_BLOCKED:'请核对节点筛选、指定出口和风险确认后重新预览。',
  EXPORT_PREVIEW_CHANGED:'订阅、节点或模板已变化。请刷新页面，核对设置后重试。',
  EXPORT_KERNEL_INCOMPATIBLE:'内核校验未通过。请检查目标内核、模板、外部依赖和 GEO 本地数据。上次成功记录保持不变。',
  EXPORT_FREEZE_BLOCKED:'当前范围存在问题，无法固定名单，请先检查预览。',
@@ -74,7 +77,7 @@ async function api(route,value){
   profileId=created.id;editVersion=created.editVersion;pending=false;
   history.replaceState(null,'',editorURL());
  }
- if(pending&&route==='export-preview')value={recommended:true};
+ if(pending&&route==='export-preview')value={...value,recommended:true};
  else if(route==='export-preview')value={...value,editVersion};
  const guarded=['export-draft','export-automation','export-rollback'].includes(route);
  const r=await fetch(routeURL(route),value===undefined?{}:postOptions(guarded?{...value,editVersion}:value));
@@ -129,7 +132,7 @@ function addPolicyOptions(el){
  for(const [type,[label]] of Object.entries(policyTypes))if(capability?capability.policies.includes(type):type!=='smart'||concord)el.add(new Option(label,type));
 }
 const modes={'per-back':'chooseGrouped',free:'chooseFree','fixed-paths':'choosePairs'};
-let snapshot=null;
+let snapshot=null,treeUI,inventoryTimer;
 const expanded=new Set();
 function modeControls(){
  if(ordinary){
@@ -148,7 +151,7 @@ function modeControls(){
  $('modePicker').hidden=!available||!!capability?.single;
  $('chooseFree').disabled=$('choosePairs').disabled=(draft.scene==='fixed'||draft.exitMode==='fixed');
  $('chooseFree').hidden=!!capability?.experimental&&!['mihomo','stash','sing-box'].includes(capability.validator);
- for(const [key,id] of Object.entries(modes))$(id).setAttribute('aria-pressed',String(guided&&key===mode));
+ for(const [key,id] of Object.entries(modes))$(id).setAttribute('aria-pressed',String((!treeUI||!draft.tree)&&guided&&key===mode));
  $('legacyRecipe').hidden=!available||guided;
  $('legacyRecipe').textContent='正在沿用原有配置（'+({'per-back':'按后置分组',free:'自由搭配','fixed-paths':'固定组合'})[mode]+'）。选择上方方式可改用简化设置，只修改草稿。';
  $('guide').hidden=!guided;
@@ -170,8 +173,9 @@ function modeControls(){
  for(const [id,field] of Object.entries({freeFront:'frontLimit',freeBack:'backLimit',groupSize:'perBackLimit',rankWindow:'window'}))$(id).value=$(field).value;
 }
 function chooseMode(mode){
- if(draft.guided&&draft.routingMode===mode)return;
+ if(!draft.tree&&draft.guided&&draft.routingMode===mode)return;
  const s=collect();
+ s.tree=null;
  // Explicit combinations are never converted into a list of interchangeable fronts.
  if(mode==='fixed-paths'){
   if(!s.fixedPairs.length)s.fixedPairs=[...s.pinPairs];
@@ -199,6 +203,7 @@ function pathAction(path,action){
  changed();renderOverrides();
 }
 function renderEditor(p,updated=false){
+ if(treeUI?.render(p))return;
  if(!$('rankDetails').open)return;
  if(ordinary)return ordinaryUI.render(p,updated);
  const s=draft;
@@ -325,7 +330,7 @@ function showPolicy(){
   'free':'先选前置，再选出口。切换前置会影响所有出口的新连接。仅当交叉组合全部入选时可用。',
   'per-back':'每个后置单独成组，组内只切换前置。要自动切换，每组至少需要两条路径。后置本身的出口 IP 仍可能变化，可启用“仅有效路径核验组合”缩小范围。'
  }[mode];
- if(ordinary)$('routingNote').textContent=capability?.nodes?'根据监控成绩筛选，客户端负责分流和 DNS。':'节点选择始终列出全部入选节点。关闭优选组可减少客户端健康检查。下载速度来自排序窗口内最近一次同版本成功测速。';
+ if(ordinary)$('routingNote').textContent=capability?.nodes?'根据监控成绩筛选，客户端负责分流和 DNS。':'节点选择始终列出全部入选节点。关闭优选组可减少客户端健康检查。下载统计采用所选测速窗口。';
  $('policyPanel').hidden=ordinary?!draft.globalGroup&&!draft.regionGroups:mode!=='per-back'||!policy;
  $('policyPanel').hidden=capability?.nodes||$('policyPanel').hidden;
  $('policyChoice').hidden=$('policyPanel').hidden||!!capability?.single;
@@ -424,9 +429,9 @@ function updateSummaries(){
  const windowName={'6h':'6 小时','24h':'24 小时','1week':'一周'}[$('window').value];
  const selection=ordinary?(manual?'指定 '+s.manualNodes.length+' 个节点':s.selectionMode==='global'?'全局优选':'普通监控池 · 按地区优选'):
   s.exitMode==='fixed'?'固定后置':s.groupScope==='custom'?'指定 '+s.selectedBacks.length+' 个后置':s.groupScope==='pinned'?'已固定的后置':s.scope==='pool'?'链式监控池':'按范围选择';
- $('nodesSummary').textContent=selection+(manual||s.mode==='fixed'?'':' · '+windowName);
- $('combinations').hidden=ordinary||!!capability?.single;
- $('combinationsSummary').textContent=grouped?'按后置优选 · 每组 '+$('perBackLimit').value+' 个前置':s.routingMode==='free'?'自由搭配':'指定组合';
+ if(!treeUI||!s.tree)$('nodesSummary').textContent=selection+(manual||s.mode==='fixed'?'':' · '+windowName);
+ $('combinations').hidden=!!capability?.single&&!ordinary;
+ $('combinationsSummary').textContent=s.tree?'独立优选':grouped?'按后置优选 · 每组 '+$('perBackLimit').value+' 个前置':s.routingMode==='free'?'自由搭配':'指定组合';
  $('templates').hidden=!!capability?.nodes;
  $('templatesSummary').textContent=$('scene').selectedOptions?.[0]?.text??'';
  $('strategy').hidden=$('policyChoice').hidden&&$('policyPanel').hidden;
@@ -434,7 +439,7 @@ function updateSummaries(){
  $('updatesSummary').textContent=$('autoEnabled').checked?'每 '+$('autoInterval').value+' 分钟':'手动更新';
  $('moreSummary').textContent=capability?.nodes?'仅节点 · 配置预览':'DNS · 导出格式 · 配置预览';
  $('rankDetails').hidden=!ordinary&&(!s.guided||s.routingMode==='free');
- if(!ordinary)$('rankTitle').textContent='各后置独立设置、排名与组合明细';
+ if(!ordinary&&(!treeUI||!s.tree))$('rankTitle').textContent='各后置独立设置、排名与组合明细';
 }
 function changed(){
  clearTimeout(timer);summarize();invalidate();renderEditor(snapshot);
@@ -587,6 +592,10 @@ function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewB
    issues.map(i=>[i.blocked?'阻断':'跳过',i.front,i.protocol+' · '+i.role,i.back,i.format,i.category,i.reason,i.advice]));
  }
  if(tools&&!capability.nodes)root.append(E('p',tools.describe(p)));
+ if(!ordinary&&p.settings.tree&&p.policies?.some(g=>g.type!=='select')){
+  const count=p.policies.filter(g=>g.type!=='select').reduce((n,g)=>n+g.members.length,0);
+  root.append(E('p','自动切换组共 '+count+' 条路径。客户端定期探测会消耗流量，可调整检查间隔或限制每组数量。'));
+ }
  if(!ordinary&&p.policies?.length)root.append(E('p','后置 '+p.counts.backs+' 个 · '+p.policies.map(g=>g.name+' '+g.members.length+' 条 / '+policyTypes[g.type][0]).join('，')));
  if(p.routes?.length)table(fold(root,'业务出口与规则顺序'),['顺序','业务','出口','规则数'],p.routes.map((r,i)=>[i+1,r.label,(p.routing?.initialReject&&r.target!=='REJECT'?'初始拒绝 → ':'')+r.target,r.count]));
  list(root,'转换与差异',p.conversion,'warnings');
@@ -654,7 +663,7 @@ async function preview({saveDraft=true}={}){
  try{
   if(saveDraft)await save();
   const rev=revision;phase='正在读取监控数据并更新预览';progress();
-  const p=await (await api('export-preview',{})).json();
+  const p=await (await api('export-preview',{inventory:true})).json();
   if(rev!==revision){$('actionStatus').textContent='选择已修改，请重新预览。';return;}
   members=p.members;renderMembers();renderPreview(p);previewData=p;
   $('status').textContent='';
@@ -899,7 +908,7 @@ function renderState(state){
  $('autoResult').className='badge '+(a.running?'wait':a.result==='failed'?'bad':a.result?'good':'');
  $('autoTime').textContent='上次执行 '+time(a.lastAt)+(a.enabled?' · 下次检查 '+time(a.nextAt):' · 自动发布已关闭');
  if(a.verifiedSnapshot)$('autoTime').textContent+=' · 允许沿用已核验快照';
- if(a.error)$('autoTime').textContent+=' · '+(errors[a.error]??'更新失败，继续提供上次有效版本。');
+ if(a.error)$('autoTime').textContent+=' · '+(errors[a.error]??'请检查节点和更新记录。')+' 继续提供上次有效版本。';
 }
 function invalidatePublishedPreview(){
  previewData=null;
@@ -1036,7 +1045,7 @@ async function start(){
   if(typeof setupTools==='function'&&capability)tools=setupTools({$,E,state:s,ordinary,getDraft:()=>draft,getClient:()=>capability,api,loadState,changed,chooseMode});
   addPolicyOptions($('policy-type'));
   if(ordinary){
-   $('ordinaryModes').append($('modePicker'));
+
    const {ordinaryEditor}=await import('./ordinary-editor.mjs');
    ordinaryUI=ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft:()=>draft,changed,showPolicy});
   }
@@ -1067,13 +1076,40 @@ function setupDetails(){
  let loading;
  // Rank and pin controls share one snapshot. No inventory fetch on landing.
  async function inventory(){
-  if(snapshot&&snapshot.settings.window===$('window').value)return;
+  if(snapshot&&snapshot.settings.window===$('window').value&&
+    (!draft.tree||snapshot.inventoryDays===draft.filters?.days&&snapshot.settings.format===draft.format))return;
   loading??=(async()=>{
    if(dirty)await save();
-   const p=await (await api('export-preview',{})).json();
+   const p=await (await api('export-preview',{inventory:true})).json();
    members=p.members;snapshot=p;tools?.preview(p);
   })().finally(()=>{loading=null;});
   await loading;
+ }
+ function refreshChoices(){
+  clearTimeout(inventoryTimer);
+  inventoryTimer=setTimeout(async()=>{
+   if(!$('nodes').open||generating||previewing)return;
+   try{
+    await loading;snapshot=null;
+    await inventory();renderEditor(snapshot,true);
+   }catch(e){fail(e);}
+  },650);
+ }
+ if(typeof selectionEditor==='function'){
+  treeUI=selectionEditor({ordinary,draft:()=>draft,client:()=>capability,changed,refresh:refreshChoices,policyOptions:addPolicyOptions});
+  $('useTree').onclick=()=>{
+   const s=collect();
+   if(!confirm('将草稿改为动态跟随全部合格项？原专业模式的名额和手动名单将被重置。'))return;
+   Object.assign(s,{tree:newSelection(),filters:s.filters??emptyFilter(),pinPairs:[],pinFronts:[],pinBacks:[],excludeFronts:[],excludePairs:[],excludeBacks:[],
+    mode:'follow',groupScope:'all',selectedBacks:[],pathRules:{},fixedPairs:[]});
+   if(ordinary)Object.assign(s,{selectionMode:capability.single?'global':'region',regionRules:{},manualNodes:[]});
+   else Object.assign(s,{guided:true,routingMode:'per-back',independent:true,scope:'pool'});
+   snapshot=null;fill(s);changed();$('rankDetails').open=true;refreshChoices();
+  };
+  for(const id of ['allowNewAdmissions','verifiedOnly','groupScope','fixedBack','exitMode','outputFormat','rankWindow']){
+   $(id).addEventListener('change',refreshChoices);
+  }
+  renderEditor(snapshot);
  }
  for(const id of ['nodes','rankDetails','pins','legacyOverrides','businessPanel','review']){
   $(id).ontoggle=async()=>{
@@ -1083,10 +1119,10 @@ function setupDetails(){
      if(!previewData)await preview({saveDraft:dirty});
      return;
     }
-    if(id==='nodes'&&(ordinary||draft.exitMode!=='fixed'&&!capability.single))return;
+    if(id==='nodes'&&!draft.tree&&(ordinary||draft.exitMode!=='fixed'&&!capability.single))return;
     if(id==='businessPanel')tools?.renderBusiness();
     await inventory();
-    if(id==='rankDetails')renderEditor(snapshot,!!previewData);
+    if(id==='rankDetails'||id==='nodes')renderEditor(snapshot,true);
     if(id==='pins')renderMembers();
     if(id==='legacyOverrides')renderPolicyOverrides();
    }catch(e){fail(e);}
@@ -1098,7 +1134,7 @@ function setupDetails(){
   $('rankDetails').scrollIntoView?.({block:'nearest'});
  });
  $('rankWindow').addEventListener('change',()=>{
-  if($('rankDetails').open)inventory().then(()=>renderEditor(snapshot)).catch(fail);
+  if(!treeUI&&$('rankDetails').open)inventory().then(()=>renderEditor(snapshot)).catch(fail);
  });
  $('groupScope').addEventListener('change',()=>{
   if(draft.groupScope==='custom')$('rankDetails').open=true;

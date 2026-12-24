@@ -9,16 +9,11 @@
  <div id="ordinary-command"><label>来源 <select id="source"><option value="all">全部</option></select></label><label>地区 <select id="region"><option value="all">全部</option></select></label></div>
 <span id="quality-window"><label>测速窗口 <select id="days"><option value="1">24 小时</option><option selected value="7">7 天</option><option value="30">30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></label></span>
 <label id="back-filter" hidden>后置 <select id="back-choice"></select></label>
-<label id="chain-rank-label" hidden>资格 <select id="chain-rank"><option value="all">全部</option><option value="ranked">正式榜</option><option value="observing">观察榜</option></select></label><div id="quality-fields"><label>均速 ≥ Mbps <input id="minSpeed" type="number" min="0" step="any"></label>
- <label>波动 ≤ % <input id="maxCv" type="number" min="0" step="any"></label>
+<label id="chain-rank-label" hidden>资格 <select id="chain-rank"><option value="all">全部</option><option value="ranked">正式榜</option><option value="observing">观察榜</option></select></label><div id="quality-fields">
  <label>有效均速 ≥ Mbps <input id="minEffective" type="number" min="0" step="any"></label>
- <label>成功均速 ≥ Mbps <input id="minSuccess" type="number" min="0" step="any"></label>
- <label>测速成功率 ≥ % <input id="minRate" type="number" min="0" max="100" step="any"></label>
- <label>有效测速 ≥ 次 <input id="minTests" type="number" min="1"></label>
- <label>测速状态 <select id="speedState"><option value="">不限</option><option value="none">尚未测速</option><option value="failed">有效尝试全失败</option><option value="failure">含有效失败</option><option value="invalid">含无效检测</option><option value="few">波动样本不足</option><option value="success">有成功样本</option><option value="inherited">含兼容历史</option></select></label>
- <label>延迟 ≤ ms <input id="maxDelay" type="number" min="0"></label>
- <label><input id="online" type="checkbox">仅在线且未排除</label>
- <label>通过名单 <select id="results"><option value="">不限</option></select></label>
+ <label>测速状态 <select id="speedState"><option value="">不限</option><option value="none">无有效数据</option><option value="failed">全部失败</option><option value="failure">含有效失败</option><option value="invalid">含无效检测</option><option value="few">样本不足</option><option value="success">有成功样本</option><option value="inherited">含兼容历史</option></select></label>
+ <div id="pool-filter"></div>
+ <details><summary>任务记录</summary><label>通过名单 <select id="results"><option value="">不限</option></select></label></details>
  </div><button id="reset-quality">清除筛选</button>
  </div></details>
 <div class="toolbar-actions">
@@ -61,11 +56,11 @@
  </div>
  <div class="criteria-summary"><strong>优秀标准</strong><span id="criteria-active"></span><span id="criteria-status" aria-live="polite"></span></div>
  <form id="excellence-rules" hidden>
-  <p>勾选要使用的指标，节点需同时满足所有条件。设置保存在当前浏览器，仅用于订阅对比。</p>
+  <p>所有条件同时满足才计为优秀。只影响当前浏览器的订阅对比。</p>
   <div id="criteria-fields"></div>
   <div class="criteria-actions">
    <label>测速窗口 <select id="criteria-days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
-   <span>含兼容指纹历史。按下载设置计算波动，至少两次入选且均速大于零。</span>
+   <span>历史按每日截止时的配置版本计算，缺失指标单列。</span>
    <button type="button" id="criteria-default">恢复默认</button>
    <button type="button" id="criteria-cancel">取消</button>
    <button class="primary" type="submit">应用标准</button>

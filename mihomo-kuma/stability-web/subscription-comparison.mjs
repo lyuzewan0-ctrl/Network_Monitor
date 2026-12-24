@@ -1,93 +1,40 @@
 import {compareSubscriptions,subscriptionTrend,regionLabel,needsSpeed} from './presentation.mjs';
 
-const criteria=[
- {key:'failureRate',name:'失败率',unit:'%',initial:1},
- {key:'riskScore',name:'风险分',initial:5},
- {key:'p95',name:'成功延迟 P95',unit:'ms',initial:500},
- {key:'avg',name:'平均下载速度',unit:'Mbps',initial:30,min:true},
- {key:'timeoutRate',name:'超时率',unit:'%',initial:1},
- {key:'longestFailure',name:'最长连续失败',unit:'次',initial:2,integer:true},
- {key:'cv',name:'下载速度波动率',unit:'%',initial:30},
- {key:'effectiveAvg',name:'有效均速',unit:'Mbps',initial:30,min:true},
- {key:'successAvg',name:'成功均速',unit:'Mbps',initial:30,min:true},
- {key:'successRate',name:'测速成功率',unit:'%',initial:90,min:true},
- {key:'count',name:'有效测速次数',unit:'次',initial:2,integer:true,min:true}
-];
+import {filterEditor,savedFilter,storeFilter} from './filter-editor.mjs';
+import {legacyFilter,label} from './node-filter.mjs';
 
-function criteriaEditor({$,E,readPreferences},apply){
- const key='network-monitor-excellence-v1',saved=readPreferences(key);
- const form=$('excellence-rules'),button=$('edit-excellence'),days=$('criteria-days');
- const controls=criteria.map(c=>{
-  const row=E('div'),check=E('input'),input=E('input'),label=E('label');
-  check.type='checkbox';input.type='number';input.min=c.key==='count'?1:0;
-  if(['failureRate','timeoutRate','successRate'].includes(c.key))input.max=100;
-  input.step=c.integer?'1':'any';input.required=true;
-  const title=c.name+(c.min?' ≥':' ≤');
-  input.setAttribute('aria-label',title+' '+(c.unit??''));
-  label.append(check,document.createTextNode(title));
-  row.append(label,input,E('span',c.unit??''));
-  $('criteria-fields').append(row);
-  check.onchange=()=>{input.disabled=!check.checked;$('criteria-error').textContent='';syncDays();};
-  return {...c,check,input,title};
- });
- const defaults={values:{failureRate:1},days:7};
- function syncDays(){
-  days.disabled=!needsSpeed(Object.fromEntries(controls.filter(c=>c.check.checked).map(c=>[c.key,true])));
- }
- function restore(config){
-  for(const {key,check,input,initial} of controls){
-   const v=config.values?.[key];
-   check.checked=Number.isFinite(v);
-   input.disabled=!check.checked;
-   input.value=check.checked?v:initial;
-  }
-  days.value=String(config.days);syncDays();
-  $('criteria-error').textContent='';
- }
- function read(){
-  const values={};
-  for(const c of controls)if(c.check.checked){
-   if(!c.input.validity.valid)return null;
-   values[c.key]=c.input.valueAsNumber;
-  }
-  if(!Object.keys(values).length||!days.value)return null;
-  return {values,days:Number(days.value)};
- }
- restore(saved);
- let config=read()??defaults;
- function display(){
-  const rules={},labels=[];
-  for(const c of controls){
-   const value=config.values[c.key];
-   if(value==null)continue;
-   rules[c.key]=c.unit==='%'?value/100:value;
-   labels.push(c.title+' '+value+(c.unit??''));
-  }
-  if(needsSpeed(rules))labels.push('测速窗口 '+config.days+' 天');
-  $('criteria-active').textContent=labels.join(' · ');
-  return {rules,days:config.days};
- }
+function criteriaEditor({$},apply){
+ const form=$('excellence-rules'),button=$('edit-excellence');
+ let current=savedFilter('excellent');
+ const display=rules=>{
+  const parts=rules.conditions.map(label);
+  if(needsSpeed(rules))parts.push('测速窗口 '+rules.days+' 天');
+  $('criteria-active').textContent=parts.join(' · ');
+  return {rules,days:rules.days};
+ };
+ const editor=filterEditor($('criteria-fields'),{scope:'excellent',value:current,daysControl:$('criteria-days'),
+  supports:key=>!['source','region','protocol','tags','online','verified','residential','ipRisk'].includes(key),
+  onChange:f=>{
+   $('criteria-error').textContent=f.conditions.length?'':'请至少添加一个条件。';
+   if(f.conditions.length)apply(display(f));
+  }});
  function toggle(open){
-  restore(config);form.hidden=!open;
+  editor.replace(current);form.hidden=!open;
   button.setAttribute('aria-expanded',String(open));
-  if(!open)button.focus({preventScroll:true});
+  $('criteria-error').textContent='';
+  if(!open){button.focus({preventScroll:true});apply(display(current));}
  }
  function commit(next){
-  config=next;
-  try{localStorage.setItem(key,JSON.stringify(config));}
-  catch{$('criteria-status').textContent='无法保存在浏览器中，设置仅本次生效。';}
-  toggle(false);apply(display());
+  if(!next.conditions.length){$('criteria-error').textContent='请至少添加一个条件。';return;}
+  current=next;
+  $('criteria-status').textContent=storeFilter('excellent',current)?'':'浏览器禁止保存，标准仅本次生效。';
+  toggle(false);
  }
  button.onclick=()=>toggle(form.hidden);
  $('criteria-cancel').onclick=()=>toggle(false);
- $('criteria-default').onclick=()=>commit(defaults);
- form.onsubmit=event=>{
-  event.preventDefault();
-  const next=read();
-  if(!next){$('criteria-error').textContent='请至少勾选一项有效条件。';return;}
-  commit(next);
- };
- return display();
+ $('criteria-default').onclick=()=>commit(legacyFilter({failureRate:1}));
+ form.onsubmit=event=>{event.preventDefault();commit(editor.get());};
+ return display(current);
 }
 
 const colors=['#126db6','#008575','#9753bb','#c06314','#bf3e64','#576599'];
@@ -142,7 +89,8 @@ function performance(root,groups,key,E){
 }
 
 function distribution(root,groups,geo,E,rules){
- const simple=Object.keys(rules).length===1&&rules.failureRate<.05;
+ const only=rules.conditions?.length===1&&rules.conditions[0];
+ const simple=only?.key==='failureRate'&&!only.exclude&&only.min==null&&only.max<5;
  const totals=new Map();
  for(const g of groups)for(const [code,n] of Object.entries(g.regions))totals.set(code,(totals.get(code)??0)+n);
  const regions=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a));
@@ -170,7 +118,7 @@ function distribution(root,groups,geo,E,rules){
   row.append(E('span',g.name),track,E('small',!g.participants?'无可比节点':summary.join(' · ')||(g.missing?'数据不足':'暂无优秀节点')));
   root.append(row);
  }
- root.append(E('small',geo?'按普通监控的有效地区归类。':simple?'失败率上限依次为 '+Number((rules.failureRate*100).toFixed(6))+'%、5%、10%，超过 10% 为较差。':'全部条件均满足才计为优秀，缺少任一指标单独统计。'));
+ root.append(E('small',geo?'按普通监控的有效地区归类。':simple?'失败率上限依次为 '+only.max+'%、5%、10%，超过 10% 为较差。':'全部条件均满足才计为优秀，缺少任一指标单独统计。'));
 }
 
 const dayText=at=>{const d=new Date(at);return (d.getMonth()+1)+'/'+d.getDate();};
@@ -276,7 +224,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
   try{
    const data=await json('/api/quality?days='+days,undefined,controller.signal);
    if(controller.signal.aborted)return;
-   const index=new Map(data.nodes.filter(n=>n.kind==='ordinary').map(n=>[n.id+'@'+n.configVersion,n]));
+   const index=new Map(data.nodes.filter(n=>n.kind==='ordinary'&&!n.archived).map(n=>[n.id+'@'+n.configVersion,n]));
    if(speedReport&&speedReport.revision!==data.revision){archive=null;checkedAt=0;if(history.open)void loadHistory(true);}
    speedReport={days,index,at:Date.now(),revision:data.revision,zero:data.config?.zeroFailures};
   }catch{if(!controller.signal.aborted){speedReport=null;speedFailed=true;}}
@@ -360,6 +308,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
   for(const g of groups)g.color=colors[fronts.findIndex(s=>s.id===g.id)%colors.length];
   $('comparison-scope').textContent=(state.selected.size?'已勾选且可见':'勾选下表可限定范围')+' · '+groups.length+' 个普通来源';
   if(!panel.open)return;
+  $('criteria-status').textContent=groups.reduce((a,g)=>a+(g.reliable??0),0)+' 个优秀 / '+groups.reduce((a,g)=>a+g.participants,0)+' 个参与';
   const note=$('comparison-note');
   const loading=failed?'监控统计读取失败，请刷新重试':request?'正在读取监控统计…':speedRequest?'正在读取已有测速…':speedFailed?'测速数据暂不可用，请刷新重试':'';
   $('comparison-time').textContent=groups.length?[loading,report?'统计至 '+date(report.now):''].filter(Boolean).join(' · '):'';
@@ -369,7 +318,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
    note.textContent='当前范围没有启用的普通来源。可调整筛选或清空勾选，后置表现请查看链式监控。';
    return;
   }
-  if(report&&(!withSpeed||speeds||speedFailed)){
+  if(report&&(!withSpeed||speeds)){
    contribution($('comparison-supply'),groups,E);
    performance($('comparison-bars'),groups,$('comparison-metric').value,E);
    if($('comparison-split').value==='histogram')drawDistribution(groups);
@@ -392,7 +341,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
   const key=JSON.stringify([groups.map(g=>[g.id,g.name,g.color]),criteria,archive]);
   if(key!==signature){
    if(withSpeed&&!archive.speedAvailable)content.replaceChildren(E('p','缺少历史测速记录，无法按所选标准评估。'));
-   else if(!archive.metricsVersion&&Object.keys(criteria.rules).some(k=>k!=='failureRate'))content.replaceChildren(E('p','历史缓存尚未包含新指标，待次日重算后可查看。'));
+   else if(archive.metricsVersion!==4&&criteria.rules.conditions.some(c=>c.key!=='failureRate'))content.replaceChildren(E('p','历史缓存尚未包含新指标，待次日重算后可查看。'));
    else historicalCharts(content,groups,archive,criteria,E,prices,savePrice);
    signature=key;
   }

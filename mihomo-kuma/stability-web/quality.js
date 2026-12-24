@@ -1,3 +1,5 @@
+import {facts,evaluate,label,emptyFilter} from './node-filter.mjs';
+import {filterEditor,savedFilter,storeFilter} from './filter-editor.mjs';
 import {medianSpeed} from './presentation.mjs';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
@@ -26,7 +28,68 @@ let pendingDetail;
 const identity=n=>n.id+'@'+n.configVersion;
 const lookup=(kind,row)=>index.get(kind+':'+row.key+'@'+row.configVersion);
 const days=()=>Number($('days').value);
-const filterIds=['minEffective','minSuccess','minRate','minTests','speedState','minSpeed','maxCv','maxDelay','online','results'];
+const filterIds=['results','minEffective','speedState'];
+let pool,editor,activeFilter=emptyFilter(),poolRows=[];
+const values=row=>facts(row,lookup(ui.view(),row),state?.now);
+function mirror(){
+ const quick=activeFilter.conditions.find(c=>c.key==='effectiveAvg'&&!c.exclude&&c.max==null);
+ $('minEffective').value=quick?.min??'';
+ if(ui.view()==='ordinary'){
+  for(const key of ['source','region']){
+   const c=activeFilter.conditions.find(n=>n.key===key&&!n.exclude&&n.values.length===1);
+   const el=$(key);
+   el.value=[...el.options].find(o=>(key==='region'?o.value:o.text)===c?.values[0])?.value??'all';
+  }
+ }
+ const status=activeFilter.conditions.find(c=>c.key==='speedState'&&!c.exclude&&c.values.length===1);
+ $('speedState').value=[...$('speedState').options].find(o=>o.text===status?.values[0])?.value??'';
+}
+function update(next){
+ const changed=next.days!==activeFilter.days;
+ activeFilter=next;
+ if(!storeFilter(ui.view(),next))$('message').textContent='浏览器存储不可用，条件仅本次有效。';
+ mirror();
+ if(changed){index.clear();void syncQuality(true);}
+ ui.render();
+}
+export function poolFilters(s){
+ const view=s.view;
+ if(!['ordinary','chain'].includes(view))return;
+ poolRows=s.rows;
+ const signature=view+!!s.reputation?.enabled;
+ if(pool===signature)return;
+ pool=signature;
+ activeFilter=savedFilter(view);
+ const changed=days()!==activeFilter.days;
+ editor=filterEditor($('pool-filter'),{scope:view,value:activeFilter,ip:s.reputation?.enabled,daysControl:$('days'),
+  available:k=>poolRows.map(n=>values(n)[k]),onChange:update});
+ mirror();
+ if(changed){index.clear();void syncQuality(true);}
+ const quick=(key,condition)=>{
+  const conditions=activeFilter.conditions.filter(c=>c.key!==key||c.exclude||c.max!=null||c.values?.length>1);
+  if(condition)conditions.push(condition);
+  const next={...activeFilter,conditions};editor.replace(next);update(next);
+ };
+ for(const key of ['source','region'])$(key).onchange=e=>{
+  const el=e.target;
+  if(!directScope(ui.view(),$('scope').value)){ui.render();return;}
+  quick(key,el.value!=='all'&&{key,values:[key==='region'?el.value:el.selectedOptions[0].text]});
+ };
+ $('minEffective').oninput=e=>{
+  const el=e.target;
+  if(el.validity.valid)quick('effectiveAvg',el.value!==''&&{key:'effectiveAvg',min:el.valueAsNumber});
+ };
+ $('speedState').onchange=e=>quick('speedState',e.target.value&&{key:'speedState',values:[e.target.selectedOptions[0].text]});
+}
+export function poolTags(tags,action){
+ if(!directScope(ui.view(),$('scope').value))return {count:0};
+ const remove=c=>{
+  const next={...activeFilter,conditions:c?activeFilter.conditions.filter(n=>n!==c):[]};
+  editor.replace(next);update(next);
+ };
+ for(const c of activeFilter.conditions)tags.append(action(label(c)+' ×',()=>remove(c)));
+ return {count:activeFilter.conditions.length,clear:()=>remove()};
+}
 
 function error(e){
   const reason=explain(e.message)||'请求失败';
@@ -63,7 +126,7 @@ function status(data){
 function install(data){
   state=data;
   state.nodes.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name,'zh-CN',{numeric:true}));
-  index=new Map(data.nodes.map(n=>[identity(n),n]));
+  index=new Map(data.nodes.filter(n=>!n.archived).map(n=>[identity(n),n]));
   refreshed=Date.now();
   status(data);
   ui.rebuild();
@@ -120,6 +183,7 @@ async function act(action,extra={}){
   }catch(e){error(e);}
 }
 export function resetFilters(){
+  pool=null;
   for(const id of filterIds){
     if($(id).type==='checkbox')$(id).checked=false;
     else $(id).value='';
@@ -132,7 +196,7 @@ export function initQuality(callbacks){
   shortcut.onclick=settingsForm;
   $('quality-status').before(shortcut);
   $('days').onchange=()=>{ui.close();syncQuality(true);};
-  for(const id of filterIds)$(id).oninput=ui.render;
+  $('results').onchange=ui.render;
   $('quality-runs').onclick=()=>ui.history();
   $('stop').onclick=()=>current&&act('cancel',{run:current.id});
   setInterval(()=>{if(current)void syncQuality();},4000);
@@ -147,20 +211,11 @@ function summaryText(q){
     '有效失败 '+q.validFailures+' · 无效 '+q.invalid+' · 继承 '+q.inherited,
     q.lastAt?'最近成功 '+fmt(q.last,2)+' Mbps · '+date(q.lastAt):''].filter(Boolean).join(' · ');
 }
-function matchesState(q,key){
-  return !key||!!q&&({none:!q.attempts,failed:q.tests&&!q.count,failure:q.validFailures,invalid:q.invalid,
-    few:q.tests&&few(q),success:q.count,inherited:q.inherited})[key];
-}
 export function qualityMatch(row){
   if(!directScope(ui.view(),$('scope').value))return true;
-  const q=lookup(ui.view(),row);
-  const meets=(id,v,dir=1)=>$(id).value===''||v!=null&&v*dir>=Number($(id).value)*dir;
-  const run=$('results').value;
-  return (!$('online').checked||q?.online&&!q.excluded)&&
-    matchesState(q,$('speedState').value)&&meets('minTests',q?.tests)&&
-    meets('minEffective',q?.effectiveAvg)&&meets('minSuccess',q?.successAvg)&&
-    meets('minRate',q?.successRate==null?null:q.successRate*100)&&meets('minSpeed',q?.avg)&&meets('maxCv',q?.cv==null?null:q.cv*100,-1)&&
-    meets('maxDelay',q?.p95,-1)&&(!run||q&&state.runs.find(r=>String(r.id)===run)?.passed.includes(identity(q)));
+  const q=lookup(ui.view(),row),run=$('results').value;
+  return (!activeFilter.conditions.length||evaluate(activeFilter,values(row))===true)&&
+    (!run||q&&state.runs.find(r=>String(r.id)===run)?.passed.includes(identity(q)));
 }
 export function qualityControls(view,scope){
   const direct=directScope(view,scope);

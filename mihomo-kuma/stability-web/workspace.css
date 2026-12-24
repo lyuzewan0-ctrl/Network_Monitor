@@ -342,11 +342,7 @@ aside .more-info > summary:hover { color:var(--accent-hover); }
 #criteria-status { color:#835b00; }
 #excellence-rules { background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:18px; }
 #excellence-rules p { margin:0 0 10px; }
-#criteria-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:10px 18px; }
-#criteria-fields > div { display:flex; align-items:center; gap:6px; }
-#criteria-fields input[type=number] { width:82px; min-height:31px; margin-left:auto; padding:4px 7px; }
-#criteria-fields input:disabled { background:#edf1f7; color:var(--muted); }
-#criteria-fields span { width:38px; color:var(--muted); font-size:12px; }
+#criteria-fields { min-width:0; }
 .criteria-actions { border-top:1px solid var(--border); margin-top:12px; padding-top:12px; }
 .criteria-actions span { color:var(--muted); margin-right:auto; font-size:12px; }
 #excellence-rules #criteria-error:not(:empty) { margin:10px 0 0; }
@@ -434,3 +430,25 @@ aside .more-info > summary:hover { color:var(--accent-hover); }
 
 .failure-plot { margin-top:16px; }
 @media(max-width:740px){ .failure-plot span { font-size:11px; } }
+/* Shared conditional editor. Keep names, long source labels and values inside
+   the card, even when the monitor menu becomes a mobile bottom sheet. */
+.filter-editor {display:grid;min-width:0;gap:8px}
+.filter-editor :is(button,select,input) {font:inherit;max-width:100%;min-width:0;min-height:32px}
+.filter-editor :is(.filter-bar,.filter-chips,.filter-input,.filter-chip) {display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-width:0}
+.filter-editor :is(.filter-bar,.filter-chips,.filter-input,small):empty {display:none}
+.filter-editor .filter-chip {background:var(--accent-soft);border-radius:7px;max-width:100%;gap:0;flex-wrap:nowrap}
+.filter-editor .filter-chip button,.menu-panel .filter-editor button {width:auto;white-space:normal;overflow-wrap:anywhere}
+.filter-editor .filter-chip button {color:var(--accent);padding:4px 8px;border:0;background:transparent}
+.filter-editor .filter-chip button:last-child {flex:none;font-size:17px}
+.filter-editor .filter-input {padding:10px;border-radius:8px;background:#f3f7fc}
+.filter-editor .filter-input strong {font-size:13px}
+.filter-editor .filter-input input[type=number] {width:102px}
+.filter-editor .filter-input input[type=text] {flex:1 1 170px}
+.filter-editor .filter-bar label {display:flex;flex-direction:row;align-items:center;gap:6px;font-size:13px}
+.filter-editor .filter-input button:first-of-type {background:var(--accent);color:white;border-radius:5px}
+.filter-editor small {color:#845217}
+#quality-filter .menu-panel {width:min(370px,90vw)}
+#quality-filter .filter-editor {margin:10px 0;padding:10px 0;border-block:1px solid var(--border)}
+#quality-filter .filter-editor select {max-width:100%}
+#quality-filter .filter-editor button {text-align:center}
+#filter-tags button {max-width:100%;overflow-wrap:anywhere;white-space:normal}

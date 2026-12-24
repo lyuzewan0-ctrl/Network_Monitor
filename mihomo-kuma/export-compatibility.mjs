@@ -24,6 +24,14 @@ export function checkConversion(p,c,landing=false,chain=false){
  for(const field of [p.password,p.username,p.psk])if(field!==undefined)safeField(field);
 }
 
+// Used for early candidate pruning and again for the final audited list.
+export function checkMember(p,c,landing,ordinary,name){
+ if(!p||p['dialer-proxy'])reject('来源节点缺失或已依赖其他拨号');
+ if(c.legacy||c.validator==='mihomo')return;
+ checkConversion(p,c,landing,!ordinary);
+ if(ordinary&&['loon','qx','surge'].includes(c.validator))safeField(name);
+}
+
 // Aliases reflect inventory order. No substring of a source label, endpoint,
 // credential, unknown key or raw parser error is needed in this report.
 export function selectCompatible(selection,data,s,ordinary){
@@ -47,10 +55,7 @@ export function selectCompatible(selection,data,s,ordinary){
   for(const k of ordinary?[key]:[key,row.backKey]){
    const p=nodes.get(k),landing=k!==key;
    try{
-    if(!p||p['dialer-proxy'])reject('来源节点缺失或已依赖其他拨号');
-    if(c.legacy||c.validator==='mihomo')continue;
-    checkConversion(p,c,landing,!ordinary);
-    if(ordinary&&['loon','qx','surge'].includes(c.validator))safeField(row.name);
+    checkMember(p,c,landing,ordinary,row.name);
    }catch(e){
     if(!landing)unsupportedFront=e.code==='PROTOCOL_UNSUPPORTED'||
      c.validator==='shadowrocket'&&p?.type==='vless'&&e.code==='FINGERPRINT_UNSUPPORTED';

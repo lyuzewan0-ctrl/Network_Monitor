@@ -175,7 +175,7 @@ export function stats(rows,config,score=defaultScore){
   const result={count,tests,attempts:rows.length,validFailures:tests-count,invalid:rows.length-tests,
     p20,downsideCV,effectiveCV,effectiveAvg,successAvg:mean(ok),successRate:tests?count/tests:null,zeroFailures,
     inherited:rows.filter(r=>r.inherited).length,avg,cv,peak:mean(peak),peakCount:peak.length,
-    last:ok.at(-1)?.mbps??null,lastAt:ok.at(-1)?.at??null};
+    lastTestAt:valid.at(-1)?.at??null,last:ok.at(-1)?.mbps??null,lastAt:ok.at(-1)?.at??null};
   result.downloadScore=!tests?null:!count?0:score({...result,mean:effectiveAvg,cv:effectiveCV,successes:count});
   return result;
 }

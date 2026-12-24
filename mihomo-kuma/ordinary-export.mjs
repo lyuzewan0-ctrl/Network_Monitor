@@ -1,3 +1,4 @@
+import {selectionFilter} from './export-filter.mjs';
 import {downloads} from './quality-data.mjs';
 import {stats} from './quality-model.mjs';
 import {compareAction} from './rule-batch.mjs';
@@ -50,7 +51,7 @@ export function ordinarySettings(target,input={}){
  // Reuse the common template, client, pin and policy validators only.
  if(!Array.isArray(manualNodes)||manualNodes.length>1000||manualNodes.some(id=>typeof id!=='string'||!id||id.length>200))invalid();
  const common={target,confirmChanges};
- for(const key of ['format','clientVersion','allowNewAdmissions','window','policy','templateId','inherit','local','regionFallback','allowExternal','pinFronts','excludeFronts'])
+ for(const key of ['tree','filters','format','clientVersion','allowNewAdmissions','window','policy','templateId','inherit','local','regionFallback','allowExternal','pinFronts','excludeFronts'])
   if(Object.hasOwn(input,key))common[key]=input[key];
  if(!common.policy&&target==='concord')common.policy={type:'smart'};
  const s=settings(common,true);
@@ -69,6 +70,7 @@ export const ordinaryCompare=by=>(a,b)=>
  (a.p95??Infinity)-(b.p95??Infinity)||a.id.localeCompare(b.id);
 
 export function selectOrdinary(data,evidence,s,now){
+ const filter=selectionFilter(s,true,evidence,now);
  const rules=evidence.rulePlan&&compilePlan(evidence.rulePlan);
  const scores=new Map((evidence.ordinary??[]).map(n=>[n.key,n]));
  const errors=[],warnings=[],members=[],selected=[],groups=new Map();
@@ -84,12 +86,17 @@ export function selectOrdinary(data,evidence,s,now){
    !r?.exclusionActive&&!excludedAt(evidence.exclusions??[],{key:id,sourceId:src.id},now);
   const rated=active&&pathEvidence(r,n.configVersion,true,s.policy).policySource==='chain'&&r.failureRate!==1;
   const waiting=active&&awaitingRotation(r.enteredAt,evidence.lastRotationAt);
-  const eligible=available&&rated&&(!waiting||s.allowNewAdmissions);
+  let eligible=available&&rated&&(s.allowNewAdmissions||!waiting&&(!s.tree||!(r.observeUntil>now)));
   const row={id,key:id,version:n.configVersion,name:n.name,source:src.name,region:code,active,available,
    eligible,qualified:available&&rated,awaitingRotation:waiting,pinned:!manual&&wanted.has(id),fixed:manual&&wanted.has(id),
    p95:r?.p95??null,failureRate:r?.failureRate??null,riskScore:r?.riskScore??null,
    download:r?.download,mbps:r?.mbps??null,speedAt:r?.speedAt??null,policySource:'ordinary',policyScore:rated?r.riskScore:null};
   if(decision)Object.assign(row,{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits,ruleOrder:decision.ruleOrder,preferExport:!!(decision.ruleFlags?.preferExport||!manual&&decision.ruleFlags?.preferSelect),ruleExcluded:!!denied});
+  if((eligible||!s.tree&&wanted.has(id))&&!excluded.has(id)&&!filter.accept(row,r,n)){
+   row.eligible=eligible=false;
+   if(wanted.has(id))errors.push('指定节点不符合筛选或客户端要求，请检查节点选择。');
+  }
+  if(s.tree&&wanted.has(id)&&!eligible)errors.push('固定节点未通过在监资格或筛选，请解除固定后重试。');
   if(denied&&wanted.has(id))errors.push('指定节点命中导出排除规则：'+n.name);
   if(active||wanted.has(id)||excluded.has(id)||available)members.push(row);
   missing.delete(id);
@@ -97,7 +104,7 @@ export function selectOrdinary(data,evidence,s,now){
    if(wanted.has(id))errors.push('指定或固定节点不可用、已排除或依赖其他拨号节点：'+n.name);
    continue;
   }
-  if(!wanted.has(id)&&(manual||!eligible))continue;
+  if(s.tree&&!eligible||!wanted.has(id)&&(manual||!eligible))continue;
   if(!manual&&regional&&s.regionRules[code]?.enabled===false){
    if(wanted.has(id))errors.push('固定节点所在地区未勾选：'+n.name);
    continue;
@@ -107,13 +114,15 @@ export function selectOrdinary(data,evidence,s,now){
   groups.get(group).push(row);
  }
  if(missing.size)errors.push('有 '+missing.size+' 个指定或固定节点已缺失，请解除选择。');
+ filter.quotas([...groups.values()].flat());
  for(const [code,rows] of groups){
   const rule=regional?s.regionRules[code]:null;
-  const max=manual?1000:regional?rule?.limit??s.regionLimit:s.totalLimit;
+  const max=s.tree?filter.single?1:filter.limits.get(code)??rows.length:manual?1000:regional?rule?.limit??s.regionLimit:s.totalLimit;
   if(rows.filter(n=>n.pinned).length>max)errors.push('固定节点超过导出上限，请增加名额或解除固定。');
   rows.sort((a,b)=>Number(b.pinned)-Number(a.pinned)||ordinaryCompare(rule?.by??s.by)(a,b));
   selected.push(...rows.slice(0,max));
  }
+ filter.verify(selected,errors);
  const held=members.filter(n=>n.qualified&&n.awaitingRotation&&!wanted.has(n.id)&&!excluded.has(n.id)&&
   (!regional||s.regionRules[n.region]?.enabled!==false)).length;
  if(!manual&&!s.allowNewAdmissions&&held)warnings.push('已跳过 '+held+' 个上轮起新入监的达标节点，等待下次常规轮换。');
@@ -122,6 +131,6 @@ export function selectOrdinary(data,evidence,s,now){
  if(selected.length>1000)errors.push('一次最多导出 1000 个节点。');
  if(selected.some(n=>!n.qualified))warnings.push('部分手动选择的节点没有达标的在监成绩，请确认可用性。');
  selected.sort((a,b)=>a.region.localeCompare(b.region)||ordinaryCompare(regional?s.regionRules[a.region]?.by??s.by:s.by)(a,b));
- return {settings:s,selected,members,errors:[...new Set(errors)],warnings,
+ return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:s,selected,members,errors:[...new Set(errors)],warnings,
   counts:{nodes:selected.length,regions:new Set(selected.map(n=>n.region)).size}};
 }

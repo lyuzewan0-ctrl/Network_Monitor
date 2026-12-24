@@ -40,6 +40,8 @@ assets.set('/chain.css',['chain.css','text/css; charset=utf-8']);
 assets.set('/subscriptions',['subscriptions.html','text/html; charset=utf-8']);
 assets.set('/subscriptions.js',['subscriptions.js','text/javascript; charset=utf-8']);
 for(const route of ['/','/chain','/subscriptions','/history'])assets.set(route,['workspace.html','text/html; charset=utf-8']);
+for(const file of ['node-filter','filter-editor','selection-tree','selection-editor'])
+ assets.set('/'+file+'.mjs',[file+'.mjs','text/javascript; charset=utf-8']);
 assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf-8']);
 assets.set('/subscription-comparison.mjs',['subscription-comparison.mjs','text/javascript; charset=utf-8']);
 assets.set('/view-refresh.mjs',['view-refresh.mjs','text/javascript; charset=utf-8']);

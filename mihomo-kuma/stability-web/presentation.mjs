@@ -1,15 +1,17 @@
 // Shared, read-only presentation helpers; no scheduling or scoring decisions.
 // Use the ordinary table report's existing eligibility and exclusion policy.
 // Snapshot size and currently monitored membership change at different times.
-export const needsSpeed=rules=>['avg','cv','count','tests','successRate','effectiveAvg','successAvg'].some(key=>rules[key]!=null);
+import {evaluate,facts,needsDownloads} from './node-filter.mjs';
+export const needsSpeed=rules=>rules.conditions?needsDownloads(rules):['downloadScore','p20','downsideCV','avg','cv','count','tests','successRate','effectiveAvg','successAvg'].some(key=>rules[key]!=null);
 
 // null means that at least one required measurement is missing. An unknown
 // result must not become either an excellent node or a failed observation.
 export function excellentNode(node,rules,speed){
- const values={...node,avg:speed?.avg,cv:speed?.cv,count:speed?.tests||speed?.count||null,successRate:speed?.successRate,effectiveAvg:speed?.effectiveAvg,successAvg:speed?.successAvg};
+ if(rules.conditions)return evaluate(rules,facts(node,speed,node.asOf));
+ const values={...node,downloadScore:speed?.downloadScore,p20:speed?.p20,downsideCV:speed?.downsideCV,tests:speed?.tests,avg:speed?.avg,cv:speed?.cv,count:speed?.tests||speed?.count||null,successRate:speed?.successRate,effectiveAvg:speed?.effectiveAvg,successAvg:speed?.successAvg};
  const entries=Object.entries(rules);
  if(!entries.length||entries.some(([key])=>!Number.isFinite(values[key])))return null;
- return entries.every(([key,limit])=>['avg','count','effectiveAvg','successAvg','successRate'].includes(key)?values[key]>=limit:values[key]<=limit);
+ return entries.every(([key,limit])=>['downloadScore','p20','tests','avg','count','effectiveAvg','successAvg','successRate'].includes(key)?values[key]>=limit:values[key]<=limit);
 }
 export function compareSubscriptions(sources,report,cohort='ranked',rules={failureRate:.01},speeds){
  if(typeof rules==='number')rules={failureRate:rules};
@@ -34,7 +36,7 @@ export function compareSubscriptions(sources,report,cohort='ranked',rules={failu
   const rate=n.failures/n.samples;
   group.histogram[rate===0?0:rate<=.01?1:rate<=.05?2:rate<=.1?3:4]++;
   const speed=n.configVersion?speeds?.get('ordinary:'+n.key+'@'+n.configVersion):null;
-  const result=excellentNode({...n,failureRate:rate},rules,speed);
+  const result=excellentNode({...n,asOf:report.now,failureRate:rate},rules,speed);
   if(result===null)group.missing++;
   else group.grades[result?0:rate<=.05?1:rate<=.1?2:3]++;
   if(result){

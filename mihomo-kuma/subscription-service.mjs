@@ -32,7 +32,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
   onTemplate:(...args)=>templatesOwner().capture(...args)}).init();
  const options=(ordinary,target)=>({ordinary,target,clock,library:()=>manager.data,
   templates:()=>exporters.mihomo?.state.templates??{},
-  evidence:evidence??(window=>reports.get('export',{window,ordinary}))});
+  evidence:evidence??((window,days)=>reports.get('export',{window,ordinary,days}))});
  const opening=new Map();
  async function openDefault(ordinary,target){
   const key=ordinary?'ordinary-'+target:target;
@@ -115,7 +115,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
      const previewer=input.recommended?await new ExportManager(root,{
       ...options(ordinary,target),vault:{read:async()=>({})},publish:async()=>{}
      }).init():exporter;
-     const preview=(await previewer.prepare(undefined,null,{remember:!input.recommended})).public;
+     const preview=(await previewer.prepare(undefined,null,{remember:!input.recommended,inventory:input.inventory===true})).public;
      for(const source of manager.report().sources){
       if(ordinary&&source.kind!=='front')continue;
       if(source.templateError)preview.warnings.push(source.name+'：最新完整模板尚未保存，当前模板仍为旧快照。');

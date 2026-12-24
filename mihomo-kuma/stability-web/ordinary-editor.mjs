@@ -15,9 +15,10 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    const card=$(id);
    card.querySelector('strong').textContent=title;
    card.querySelector('small').textContent=hint;
-   card.setAttribute('aria-pressed',String(mode===s.selectionMode));
+   card.setAttribute('aria-pressed',String(!s.tree&&mode===s.selectionMode));
    card.onclick=()=>{
-    if(mode===s.selectionMode)return;
+    if(mode===s.selectionMode&&!s.tree)return;
+    s.tree=null;
     s.selectionMode=mode;
     s.mode=mode==='manual'?'fixed':'follow';
     controls();showPolicy();changed();

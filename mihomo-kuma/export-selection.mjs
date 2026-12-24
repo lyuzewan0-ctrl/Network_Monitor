@@ -1,3 +1,6 @@
+import {selectionFilter} from './export-filter.mjs';
+import {validateSelection} from './stability-web/selection-tree.mjs';
+import {emptyFilter,validateFilter} from './stability-web/node-filter.mjs';
 import {compareAction} from './rule-batch.mjs';
 import {compilePlan} from './rule-model.mjs';
 import {digest} from './core.mjs';
@@ -12,6 +15,11 @@ export const pairId=(f,b)=>f+'::'+b;
 export function settings(value={},ordinary=false){
  const s={...structuredClone(DEFAULT_EXPORT),...value,inherit:{...DEFAULT_EXPORT.inherit,...value.inherit},local:{...DEFAULT_EXPORT.local,...value.local}};
  const bad=()=>{throw Error('EXPORT_INVALID_SETTINGS');};
+ if(s.tree!=null){
+  s.tree=structuredClone(validateSelection(s.tree));
+  if(s.filters===undefined)s.filters=emptyFilter();
+ }
+ if(s.filters!==undefined)s.filters=structuredClone(validateFilter(s.filters));
  if(typeof s.guided!=='boolean'||!['all','pinned','custom'].includes(s.groupScope))bad();
  if(s.guided){
   s.independent=s.routingMode==='per-back';
@@ -50,6 +58,8 @@ export function monitoredPins(chain){
 export function selectExport(data,evidence={},input={},now=Date.now(),reviewedIds){
  const recipe=settings(input),s=structuredClone(recipe),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
  const ordinary=new Map((evidence.ordinary??[]).map(n=>[n.key,n])),chain=evidence.chain??{},targets=chain.batch?.targets??[],rank=new Map((chain.ranking?.targets??[]).map(n=>[n.key,n])),exits=new Map((chain.exits??[]).map(n=>[n.key+'@'+n.version,n]));
+ if(s.tree&&(!s.guided||s.routingMode!=='per-back'))throw Error('EXPORT_INVALID_SETTINGS');
+ const filter=selectionFilter(s,false,evidence,now);
  const grouped=s.guided&&s.routingMode==='per-back';
  const monitored=new Set(targets.map(t=>t.backKey)),monitorPins=monitoredPins(chain);
  const scopeKeys=grouped?new Set(s.groupScope==='pinned'?monitorPins:s.groupScope==='custom'?s.selectedBacks:monitored):null;
@@ -73,7 +83,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
    }
   }
  }
- if(reviewedIds){s.mode='fixed';s.fixedPairs=reviewedIds;}
+ if(reviewedIds&&!s.tree){s.mode='fixed';s.fixedPairs=reviewedIds;}
  const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
  const independent=perBack&&s.independent;
  const waiting=new Set(targets.filter(t=>t.awaitingRotation).map(t=>t.key));
@@ -85,15 +95,17 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  const excludeFronts=new Set(s.excludeFronts),excludeBacks=new Set(s.excludeBacks),excludePairs=new Set(s.excludePairs);
  const fixedPairs=new Set(s.mode==='fixed'?s.fixedPairs:[]),missing=new Set([...pinnedPairs,...fixedPairs]);
  const available=n=>n.enabled&&n.present!==false&&!n.migrationOnly;
- const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:targets.some(t=>t.frontKey===(n.chainKey??n.key)||t.backKey===n.key)}));
+ const axes=new Set(targets.flatMap(t=>[t.frontKey,t.backKey]));
+ const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:axes.has(n.chainKey??n.key)}));
  for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n))errors.push('固定成员缺失、失效或停用：'+(n?.name??k));}
- if(fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
+ if(!s.tree&&fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
  const policyRules=evidence.rulePlan&&compilePlan(evidence.rulePlan);
  const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0,...(independent?{evidence:0}:{})};
+ const monitoredByFront=Map.groupBy(targets,t=>t.frontKey),backByKey=new Map(backs.map(b=>[b.key,b]));
  for(const f of fronts){
   const {key:ck,source:fs,version:fv}=chainFrontIdentity(f);
   const o=ordinary.get(f.key);
-  for(const b of backs){
+  for(const b of s.tree?(monitoredByFront.get(ck)??[]).map(t=>backByKey.get(t.backKey)).filter(Boolean):backs){
    const id=pairId(f.key,b.key);
    missing.delete(id);
    const key=digest(['chain-link-v1',fs,ck,b.sourceId,b.key]),version=digest([fv,b.configVersion]);
@@ -115,6 +127,10 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     const reason={rule:'命中导出排除规则',disabled:'成员失效或停用',manual:'手动排除',scope:'范围不符',verification:'缺少有效路径核验'}[exclusion];
     if(fixed||pinnedPairs.has(id))errors.push('固定组合被排除：'+f.name+' → '+b.name+'（'+reason+'）');
     continue;
+   }
+   if(s.tree){
+    if(!current||r?.failureRate===1){excluded.evidence++;continue;}
+    if(!s.allowNewAdmissions&&(waiting.has(key)||r?.observationDueAt>now)){held++;continue;}
    }
    const region=verified?chainRegionReport({...subject,configVersion:version},proof,now,freshMs).region:null;
    const expectedVersion=current?version:f.configVersion;
@@ -139,15 +155,26 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     if(fixed)errors.push('组合已重新入监，请重新预览：'+f.name+' → '+b.name);
     continue;
    }
-   candidates.push({...(decision?.ruleOrder?{ruleOrder:decision.ruleOrder}:{}),...(decision?.ruleFlags?.preferExport||!fixed&&decision?.ruleFlags?.preferSelect?{preferExport:true}:{}),...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
+   const candidate={...(decision?.ruleOrder?{ruleOrder:decision.ruleOrder}:{}),...(decision?.ruleFlags?.preferExport||!fixed&&decision?.ruleFlags?.preferSelect?{preferExport:true}:{}),...(decision?{ruleTags:decision.ruleTags,ruleHits:decision.ruleHits}:{}),awaitingRotation,...policy,...(independent?{frontSource:f.sourceId,p95:stats.p95??null}:{}),id,frontKey:f.key,backKey:b.key,name:f.name+' → '+b.name,tier:current?0:o?.active?1:2,
     reason:current?'当前链式池已有组合':o?.active?'普通监控池前置补充组合':'其他候选组合',
     frontMonitored:!!o?.active||measuredFronts.has(ck),pairMonitored:current,verified,
     verification:verified?'有效路径核验':proof?.verified?'路径核验已过期':proof?'最近核验失败':'待核验',
     region:region??'未知',coverage:stats?.coverage?.ratio??stats?.coverage??0,riskScore:stats?.riskScore??null,
-    samples:stats?.samples??0,exitIP:verified?proof.ip:null,version:fv===f.configVersion?version:digest([f.configVersion,b.configVersion]),pinned,fixed});
+    samples:stats?.samples??0,exitIP:verified?proof.ip:null,version:fv===f.configVersion?version:digest([f.configVersion,b.configVersion]),pinned,fixed};
+   // Never substitute ordinary measurements for an unmonitored chain.
+   if(!filter.accept(candidate,current&&r?.configVersion===version?r:null,f,b)){
+    if(fixed||pinnedPairs.has(id))errors.push('指定组合不符合筛选或客户端要求，请检查节点选择。');
+    continue;
+   }
+   candidates.push(candidate);
   }
  }
  for(const id of missing)errors.push('固定组合成员已缺失：'+id);
+ filter.quotas(candidates);
+ if(s.tree){
+  s.treeLimits=filter.limits;
+  if(filter.single)s.pairLimit=1;
+ }
  let allocation,eligible,applied;
  // A per-exit group needs redundancy. Applying the legacy "drop worst axis"
  // rule to a two-front pool would remove its only standby. Keep both axes and
@@ -161,9 +188,12 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  }
  errors.push(...allocation.errors);
  const {chosen,fs,bs}=allocation;
+ filter.verify(chosen,errors);
+ if(s.tree&&grouped&&s.groupScope==='custom'&&s.selectedBacks.some(k=>!bs.has(k)))errors.push('指定后置没有合格组合，请检查筛选。');
  const trimmed=applied.cuts.map(cut=>({...cut,name:members.find(n=>n.key===cut.key)?.name??cut.key}));
  excluded.poolTrim=candidates.length-eligible.length;
- if(held)warnings.push('已跳过 '+held+' 条本组上轮起新入监的组合，等待各后置下次常规轮换。');
+ if(held&&s.tree)warnings.push('已跳过 '+held+' 条观察中或待轮换的组合。');
+ else if(held)warnings.push('已跳过 '+held+' 条本组上轮起新入监的组合，等待各后置下次常规轮换。');
  if(chosen.some(n=>n.awaitingRotation&&(recipe.mode==='fixed'||pinnedPairs.has(n.id)||pinnedFronts.has(n.frontKey))))
   warnings.push('手动固定或指定的组合中有新入监路径，尚未经历本组下一次常规轮换。');
  if(!chosen.length)errors.push('没有可生成的链式组合');
@@ -188,10 +218,10 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
   const empty=[...scopeKeys].filter(key=>!bs.has(key));
   if(empty.length)warnings.push('未选入 '+empty.length+' 个后置，暂无符合条件的组合。');
  }
- return {settings:recipe,scopeKeys:scopeKeys?[...scopeKeys].sort():null,selected:chosen,members,excluded,trimmed,limits:derived?null:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
+ return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:recipe,scopeKeys:scopeKeys?[...scopeKeys].sort():null,selected:chosen,members,excluded,trimmed,limits:derived?null:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
 }
 
-const groupLimit=(s,key)=>Object.hasOwn(s.pathRules,key)?(s.pathRules[key].limit??s.perBackLimit):s.perBackLimit;
+const groupLimit=(s,key)=>s.treeLimits?s.treeLimits.get(key)??0:Object.hasOwn(s.pathRules,key)?(s.pathRules[key].limit??s.perBackLimit):s.perBackLimit;
 export function comparePath(a,b,s){
  const by=Object.hasOwn(s.pathRules,a.backKey)?s.pathRules[a.backKey].by:'risk';
  const latency=(a.p95??Infinity)-(b.p95??Infinity);
@@ -241,6 +271,11 @@ function allocate(candidates,s,all){
   for(const n of sorted){
    if(fronts.size===s.frontLimit&&backs.size===s.backLimit)break;
    expand(n.frontKey,n.backKey);
+  }
+ }else if(s.mode==='follow'&&independent&&s.tree&&!s.diverse){
+  // The tree has no shared axis quotas. Sort each exit once.
+  for(const rows of Map.groupBy(candidates,n=>n.backKey).values()){
+   for(const n of rows.sort(cmp))add(n);
   }
  }else if(s.mode==='follow'&&independent){
   // The evidence gate bounds this list by the number of sampled paths.

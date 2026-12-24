@@ -1,4 +1,4 @@
-import {initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
+import {poolFilters,poolTags,initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
 import {ViewRefresh,loadOrdinary,WindowPreview} from './view-refresh.mjs';
 import {initializeAppearance,tableColumns,exitReputation} from './presentation.mjs';
 import {createComparison} from './subscription-comparison.mjs';
@@ -165,7 +165,7 @@ function setup(){
 }
 function column(key,title,value=key,format=v=>v??'—'){return {key,title,value:typeof value==='function'?value:r=>r[value],format};}
 const c=column;
-function exitFor(target){const e=state.chain?.exits?.find(e=>e.key===target.key&&e.version===target.configVersion);return e?{...e,current:e.verified&&state.chain.now>=e.at&&state.chain.now-e.at<state.chain.settings.exitEveryMs}:null;}
+function exitFor(target){const e=state.chain?.exits?.find(e=>e.key===target.key&&e.version===target.configVersion);return e?{...e,current:!e.manualExcluded&&e.verified&&state.chain.now>=e.at&&state.chain.now-e.at<state.chain.settings.exitEveryMs}:null;}
 const chainForecast=qualityForecast($('main'),'chain');
 $('table-wrap').before(chainForecast);
 function build(){
@@ -247,7 +247,11 @@ function build(){
  }
  qualityColumns(state,scope,c);
  if(state.reputation?.enabled&&(state.view==='ordinary'&&scope!=='queue'||state.view==='chain'&&['combinations','tree'].includes(scope))){
-  for(const row of state.rows)row.ipRisk=exitReputation(row,state.reputation)?.score??null;
+  for(const row of state.rows){
+   const result=exitReputation(row,state.reputation);
+   row.ipRisk=result?.score??null;
+   row.residential=result?.score!=null?result.record.residential:null;
+  }
   state.columns.push(c('ipRisk','IP 风控分'));
  }
  render();
@@ -266,22 +270,23 @@ function filterSummary(){
    if(id==='back-choice')state.selected.clear();
   };
   entries.push(clear);
-  const unit={minSpeed:' Mbps',maxCv:'%',maxDelay:' ms'}[id]??'';
-  const b=action([label,checked?'':value+unit,'×'].filter(Boolean).join(' '),()=>{clear();state.sort=null;build();});
+  const b=action([label,checked?'':value,'×'].filter(Boolean).join(' '),()=>{clear();state.sort=null;build();});
   tags.append(b);
  }
- add('source','','all');add('region','','all');add('chain-rank','','all');add('back-choice','后置');
- add('minSpeed','均速 ≥');add('minEffective','有效均速 ≥');add('minSuccess','成功均速 ≥');
- add('minTests','有效次数 ≥');add('minRate','成功率 % ≥');add('speedState','');add('maxCv','波动 ≤');add('maxDelay','延迟 ≤');add('online','仅在线');add('results','通过名单');
- const reset=()=>{for(const clear of entries)clear();state.sort=null;build();};
+ if(state.view==='ordinary'&&$('scope').value==='queue'){add('source','','all');add('region','','all');}
+ add('chain-rank','','all');add('back-choice','后置');
+ const applied=poolTags(tags,action);add('results','通过名单');
+ const count=applied.count+entries.length;
+ const reset=()=>{for(const clear of entries)clear();if(applied.count)applied.clear();state.sort=null;build();};
  $('reset-quality').onclick=reset;
- $('reset-quality').hidden=!entries.length;
- $('quality-filter').querySelector('summary').textContent=entries.length?'筛选 ('+entries.length+')':'筛选';
- if(entries.length>1)tags.append(action('清除全部',reset));
+ $('reset-quality').hidden=!count;
+ $('quality-filter').querySelector('summary').textContent=count?'筛选 ('+count+')':'筛选';
+ if(count>1)tags.append(action('清除全部',reset));
 }
 function render(){
+ poolFilters(state);
  const terms=$('search').value.toLowerCase().split(/\s+/).filter(Boolean),ordinary=state.view==='ordinary';
- state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,...(r.ruleTags??[]),r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.lookup?.subdivision,r.lookup?.city,r.exit?.ip,r.exit?.region,r.exit?.subdivision,r.exit?.city,r.regionSummary?.label,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value)&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
+ state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,...(r.ruleTags??[]),r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.lookup?.subdivision,r.lookup?.city,r.exit?.ip,r.exit?.region,r.exit?.subdivision,r.exit?.city,r.regionSummary?.label,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('scope').value!=='queue'||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value))&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
  const sort=state.sort??(ordinary?{key:$('scope').value==='queue'?'position':$('score').value==='weighted'?'riskScore':$('score').value==='failure'?'failureRate':'timeoutRate',dir:1}:null);
  const sc=state.columns.find(c=>c.key===sort?.key);if(sc)state.filtered.sort((a,b)=>{const av=sc.value(a),bv=sc.value(b);return av==null?(bv==null?0:1):bv==null?-1:(typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv),'zh-CN'))*sort.dir;});
  const useTree=state.view==='chain'&&$('scope').value==='tree'&&!!state.chain?.tree&&!!treeUI;
@@ -314,7 +319,7 @@ function render(){
   render();$('select-all').focus({preventScroll:true});
  };
  selectCell.append(all);tr.append(selectCell);
- for(const col of columns){const th=E('th',col.title+(['speed','medianSpeed'].includes(col.key)?' · '+$('days').selectedOptions[0].textContent:'')+(sort?.key===col.key?(sort.dir===1?' ↑':' ↓'):''));th.tabIndex=0;th.setAttribute('aria-sort',sort?.key===col.key?(sort.dir===1?'ascending':'descending'):'none');const act=()=>{state.sort={key:col.key,dir:state.sort?.key===col.key?-state.sort.dir:['speed','medianSpeed','peak','lastSpeed','lastAt'].includes(col.key)?-1:1};render();};th.onclick=act;th.onkeydown=e=>{if(e.key==='Enter')act();};tr.append(th);}
+ for(const col of columns){const th=E('th',col.title+(['speed','medianSpeed'].includes(col.key)?' · '+$('days').selectedOptions[0].textContent:'')+(sort?.key===col.key?(sort.dir===1?' ↑':' ↓'):''));th.tabIndex=0;th.setAttribute('aria-sort',sort?.key===col.key?(sort.dir===1?'ascending':'descending'):'none');const act=()=>{state.sort={key:col.key,dir:state.sort?.key===col.key?-state.sort.dir:['speed','medianSpeed','downloadScore','peak','lastSpeed','lastAt'].includes(col.key)?-1:1};render();};th.onclick=act;th.onkeydown=e=>{if(e.key==='Enter')act();};tr.append(th);}
  if(state.view==='subscriptions')tr.append(E('th','操作'));
  $('grid').tHead.replaceChildren(tr);
  const body=document.createDocumentFragment();for(const row of state.filtered){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label','选择 '+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);

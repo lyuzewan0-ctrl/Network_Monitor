@@ -145,7 +145,7 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
     const read = observationReader(store.db), exclusions=activeRules(store);
     const rotation=store.meta('rotation'),geo=geoState(store);
     const sourceState=store.meta('sources'),sources=sourceState?.nodes??{};
-    const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
+    const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,protocol:sources[n.key].type,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
     const nodes = catalog.filter(n => (!table||n.active)&&(region === 'all' || n.region === region)&&(source==='all'||n.sourceId===source))
       .map(n => {
         check?.();

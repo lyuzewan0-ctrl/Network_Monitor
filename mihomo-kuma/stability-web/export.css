@@ -291,3 +291,29 @@ main summary:hover { color:var(--accent-hover); }
  .page-form main > section { margin: 14px 0; padding: 14px; }
  #business > div { grid-template-columns: minmax(0,1fr); }
 }
+.pick-filters,.pick-search,.pick-actions,.pick-quantity {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-block:10px}
+.pick-filters {align-items:start;gap:14px}
+#publishFilters {flex:1 1 380px;min-width:0}
+#treeCount {display:block;font-variant-numeric:tabular-nums;margin-block:10px}
+.pick-search input {flex:1 1 160px}
+.pick-actions button {min-height:30px;padding:4px 9px;font-size:13px}
+#rankDetails.tree-mode #recipeCount {display:none}
+.pick-head,.pick-list .pick-row {display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:9px;padding:10px 14px;min-height:46px}
+.pick-head {background:#f4f8fc;border-bottom:1px solid var(--border)}
+.pick-head .recipe-name {background:none;border:0;padding:0;text-align:left;color:var(--accent);font-weight:600;white-space:normal;overflow-wrap:anywhere}
+.pick-head small,.pick-list small {font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
+.pick-list {padding-left:20px}
+.pick-list .pick-row {border-bottom:1px solid #edf1f5;cursor:pointer;overflow-wrap:anywhere;font-size:14px;font-weight:400}
+.pick-list .pick-row:hover {background:#f7faff}
+.pick-list details {padding:8px 14px}
+.tree-mode input[type=checkbox] {accent-color:var(--accent);width:17px;height:17px;margin:0}
+.pick-quantity input {width:86px}
+#treeTools p {font-size:13px;color:var(--muted)}
+@media (max-width:640px) {
+ .pick-head,.pick-list .pick-row {padding:9px 8px;gap:6px}
+ .pick-list {padding-left:10px}
+ .pick-list .pick-row {grid-template-columns:20px minmax(0,1fr)}
+ .pick-list .pick-row small {grid-column:2}
+ .pick-actions button {padding:6px}
+ .pick-search input {width:100%}
+}

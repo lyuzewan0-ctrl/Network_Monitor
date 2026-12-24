@@ -1,3 +1,6 @@
+import {downloadEvidence} from './export-filter.mjs';
+import {emptyFilter,needsDownloads} from './stability-web/node-filter.mjs';
+import {newSelection,predicate} from './stability-web/selection-tree.mjs';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,28 +34,30 @@ export function exportVault(root,target='mihomo',ordinary=false){
  if(ordinary)return new SourceVault(root,'export-ordinary-'+exportTarget(target));
  return new SourceVault(root,exportTarget(target)==='mihomo'?'export-settings':'export-'+target);
 }
-export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
+export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
  const now=asOf??Date.now();
  const file=path.join(root,'runtime','stability.sqlite');
- const store=new StabilityStore(file,{readOnly:true});let report,exclusions,policy;
- try{policy=currentRules(store);report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
+ const store=new StabilityStore(file,{readOnly:true});let report,exclusions,policy,reputation;
+ try{policy=currentRules(store);reputation=store.meta('ipReputation');report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
  // Avoid sending thousands of per-minute timelines over worker IPC.
  const ordinary=['ranked','unstable','insufficient','paused'].flatMap(k=>report[k]??[]).map(
   n=>{
    const {key,sourceId,active,enteredAt,configVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     effectiveRegion,p95,failureRate}=n;
-   return {key,sourceId,active,enteredAt,configVersion,observationVersions:n.observationVersions,observationVersion:n.observationVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
+   return {currentState:n.currentState,observeUntil:n.observeUntil,sourceName:n.sourceName,lookup:n.lookup,timeoutRate:n.timeoutRate,longestFailure:n.longestFailure,key,sourceId,active,enteredAt,configVersion,observationVersions:n.observationVersions,observationVersion:n.observationVersion,exclusionActive,coverage,riskScore,samples,currentVersion,rankingEligible,
     ruleOrder:n.ruleOrder,ruleFlags:n.ruleFlags,ruleTags:n.ruleTags,ruleHits:n.ruleHits,ruleDataError:n.ruleDataError,
     effectiveRegion,p95,failureRate};
   });
  const unreliable=rows=>policy.filtersExport&&policy.usesSpeed&&rows.some(n=>n.ruleDataError);
  if(onlyOrdinary&&unreliable(ordinary))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
  const ruleContext=policy.custom?{rulePlan:policy.plan,ruleRevision:policy.revision}:{};
+ const fileQuality=path.join(root,'runtime','quality.sqlite');
  if(onlyOrdinary){
   const lastRotationAt=report.lastRotationAt;
-  try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
+  if(days!==undefined)downloadEvidence(fileQuality,ordinary,'ordinary',days,now,exclusions,policy.quality.ordinary);
+  else try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
   catch{return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
-  return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok};
+  return {...ruleContext,ordinary,exclusions,reputation,lastRotationAt,healthy:report.collection.ok};
  }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.
@@ -63,7 +68,8 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false){
   round?.batchId===chain.batch.id&&round.purpose!=='recheck'&&!round.error&&!round.collectionErrors&&age>=0&&age<=Math.max(90000,round.periodMs*1.5));
  if(unreliable(chain?.ranking?.targets??[]))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
  if(policy.revision!==chain?.ruleRevision&&chain?.batch)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
- return {...ruleContext,ordinary,exclusions,chain,healthy};
+ downloadEvidence(fileQuality,chain?.ranking?.targets??[],'chain',days,chainNow,exclusions,policy.quality.chain);
+ return {...ruleContext,ordinary,exclusions,reputation,chain,healthy};
 }
 function publicSettings(s){
  const result=structuredClone(s);delete result.local.secret;
@@ -115,7 +121,7 @@ const checkedSchedule=({enabled,intervalMinutes,verifiedSnapshot=false},startAt)
 export const recommendedSchedule={enabled:true,intervalMinutes:60,verifiedSnapshot:false};
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
- constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
+ constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=(w,days)=>readExportEvidence(root,w,undefined,ordinary,days),
   validate=(config,options)=>validateExport(config,root,options),publish=publishExport,clock=Date.now,templates,templateFetch=fetchTemplate,profileId=''}={}){
   Object.assign(this,{root,target:exportTarget(target),vault,library,evidence,validate,publish,clock,templateFetch,profileId});
   // Share the existing encrypted template library without copying its secrets
@@ -151,13 +157,15 @@ export class ExportManager{
   const output={...clientSettings(this.target,this.ordinary,value),...scenario({...value,target:this.target})};
   if(this.ordinary)return {...ordinarySettings(this.target,value),...output};
   const defaults=this.target==='concord'?{routingMode:'per-back',policy:{type:'smart'}}:{};
-  return settings({...defaults,...value,...output,target:this.target});
+  const normalized=settings({...defaults,...value,...output,target:this.target});
+  if(normalized.tree&&(!normalized.guided||normalized.routingMode!=='per-back'))delete normalized.tree;
+  return normalized;
  }
  fresh(){
   const base=clientFor(this.target,this.ordinary),c=base.native??base;
   const type=['smart','fallback'].find(t=>c.policies.includes(t))??c.policies[0];
   return this.normalize({guided:true,routingMode:'per-back',format:c.formats[0],scene:c.nodes?'legacy':'smart',
-   policy:{type},window:'24h',allowNewAdmissions:false,dnsMode:'default',perBackLimit:c.single?1:5,
+   tree:newSelection(),filters:emptyFilter(),policy:{type},window:'24h',allowNewAdmissions:false,dnsMode:'default',perBackLimit:c.single?1:5,
    exitMode:!this.ordinary&&c.single?'fixed':'pool',
    customRules:[],...this.ordinary&&c.single?{selectionMode:'global',totalLimit:1,globalGroup:false,regionGroups:false}:{}});
  }
@@ -249,18 +257,27 @@ export class ExportManager{
    lastSettings:last?publicSettings(this.normalize(last.settings)):null,
    templates:Object.values(this.templates()).map(describeTemplate)};
  }
- async prepare(input=this.current(),reviewed=null,{remember=true,automatic=false}={}){
-  const s=this.normalize(input),evidence=await this.evidence(s.window),data=this.library();
+ async prepare(input=this.current(),reviewed=null,{remember=true,automatic=false,inventory:details=false}={}){
+  const s=this.normalize(input);
+  const speedSort=this.ordinary&&[s.by,...Object.values(s.regionRules).map(r=>r.by)].some(by=>by&&!['risk','latency'].includes(by));
+  const days=s.filters?(details||needsDownloads(s.filters)||speedSort?s.filters.days:0):undefined;
+  const evidence=await this.evidence(s.window,days),data=this.library();
   const recipe=isFixed(s)&&!this.ordinary&&s.routingMode==='per-back'?
    {...s,guided:true,groupScope:'custom',selectedBacks:s.fixedBack?[s.fixedBack]:[]}:s;
   const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,recipe,this.clock(),reviewed?.ids);
+  if(s.tree&&evidence.healthy===false)selection.errors.push('监控数据已过期，请待采集恢复后重试。');
+  if(evidence.speedError&&needsDownloads(s.filters))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
   if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
   // A disappeared, degraded, excluded or expired member cannot veto its
   // replacement. Reuse the same evidence snapshot and all current gates.
   let viable=[];
   if(!reviewed&&s.independent&&s.confirmChanges&&s.routingMode==='per-back'&&this.state.last){
    const fixedPairs=this.state.last.selected.map(n=>n.id);
-   viable=selectExport(data,evidence,s,this.clock(),fixedPairs).selected;
+   if(s.tree){
+    const scope=predicate(s.tree);
+    const eligible=new Set(selection.choices.filter(r=>r.eligible&&scope.has(r)).map(r=>r.id));
+    viable=this.state.last.selected.filter(n=>eligible.has(n.id));
+   }else viable=selectExport(data,evidence,s,this.clock(),fixedPairs).selected;
   }
   if(this.ordinary&&!reviewed&&s.confirmChanges&&s.mode==='follow'&&this.state.last){
    const eligible=new Set(selection.members.filter(n=>n.eligible&&!s.excludeFronts.includes(n.id)).map(n=>n.id));
@@ -271,6 +288,10 @@ export class ExportManager{
    selection.selected.sort((a,b)=>order.get(a.id)-order.get(b.id));
   }
   const reviewIds=selection.selected.map(n=>n.id);
+  // Keep the existing compatibility audit and risk confirmation for paths
+  // removed before quotas. Malformed or fixed paths still block publication.
+  if(selection.incompatible?.length)selection.selected.push(...selection.incompatible);
+  delete selection.incompatible;
   const skipped=selectCompatible(selection,data,s,this.ordinary);
   const bound=s.templateId?revision(this.templates(),s.templateId,s.templateHash):null;
   const template=bound&&bound.format!=='ini'?rebuildTemplate(bound,s):null;
@@ -406,7 +427,7 @@ export class ExportManager{
   return {guard,extensionHash,config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
-   monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
+   inventoryDays:days,ipEnabled:!!evidence.reputation?.enabled,monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
    monitoredBacks:selection.members.filter(n=>n.kind==='back').map(n=>{
     const rows=monitoredPaths.filter(t=>t.backKey===n.key);
     return {key:n.key,count:rows.length,ranked:rows.filter(t=>t.eligible).length};
@@ -446,7 +467,7 @@ export class ExportManager{
    s=this.normalize({...s,[k]:[...s[k],id]});
   }
   else {
-   const value=input.settings??input;
+   const value={...(input.settings??input)};
    if(this.ordinary&&!this.profileId&&!this.state.last&&!this.state.draft&&!value.format&&!value.scene&&clientFor(this.target).nodes)s=this.normalize();
    if(value.format&&value.format!==s.format){
     if(this.state.last&&!!clientFor(this.target,this.ordinary,value.format).nodes!==!!clientFor(this.target,this.ordinary,this.state.last.settings.format).nodes)
@@ -459,12 +480,19 @@ export class ExportManager{
    }
    // Older clients submit partial settings without a layout discriminator.
    if(!this.ordinary&&clientFor(this.target).legacy&&!this.state.draft&&!this.state.last?.settings&&value.guided!==true)s=this.normalize();
+   // Partial settings sent by older editors have no tree semantics.
+   if(value.tree&&value.perBackLimit!==undefined&&value.perBackLimit!==s.perBackLimit&&value.tree.quantity?.mode==='all')
+    value.tree={...value.tree,quantity:{mode:'top',n:value.perBackLimit}};
+   if(!Object.hasOwn(value,'tree')&&['selectionMode','regionRules','regionLimit','totalLimit','perBackLimit','pathRules','routingMode','groupScope','manualNodes'].some(k=>Object.hasOwn(value,k))){
+    delete s.tree;
+    if(!value.filters&&!this.state.last&&!this.state.draft)delete s.filters;
+   }
    s=this.normalize({...s,...value,policy:{...s.policy,...value.policy},local:{...s.local,...value.local}});
   }
   if(input.action==='freeze'){
    const p=await this.prepare({...s,mode:'follow'},null,{remember:false});
    if(p.public.errors.length)throw Error('EXPORT_FREEZE_BLOCKED');
-   s.mode='fixed';s.fixedPairs=p.selection.selected.map(n=>n.id);
+   delete s.tree;s.mode='fixed';s.fixedPairs=p.selection.selected.map(n=>n.id);
    if(s.guided)s=this.normalize({...s,routingMode:'fixed-paths'});
   }
   await this.persist({...this.state,draft:s,draftAt:this.clock()});

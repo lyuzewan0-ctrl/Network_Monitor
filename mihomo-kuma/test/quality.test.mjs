@@ -222,7 +222,7 @@ test('Web API uses same-origin controls and read-only views never dispatch probe
     assert.doesNotMatch(page,/href="\/quality"/);
     if(['/','/chain','/history'].includes(path)){
       assert.doesNotMatch(page,/立即测速|综合分|评分完整|id="(?:measure|minScore|full)"/);
-      assert.match(page,/id="minSpeed"/);
+      assert.match(page,/id="pool-filter"/);
       assert.match(page,/id="quality-runs"/);
     }
   }

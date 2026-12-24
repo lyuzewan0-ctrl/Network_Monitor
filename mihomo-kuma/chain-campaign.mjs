@@ -314,7 +314,7 @@ export class ChainCampaign{
         indexRounds(rounds,records,paths.length,batch.targets.length);
         paths.push({target:t,since,raw:analysis,score});
       }
-      return {...analysis,...(realtime?{currentState:realtime.currentState,currentFailureStreak:realtime.currentFailureStreak}:{}),batchId:batch.id,observationElapsedMs:end-(t.observationSince??batch.startedAt)-excludedDuration(rules,t,t.observationSince??batch.startedAt,end),observationDueAt:(t.observationUntil??(t.observationSince??batch.startedAt)+batch.durationMs)+excludedDuration(rules,t,t.observationSince??batch.startedAt,end)};
+      return {...analysis,protocol:s.backs.find(b=>b.key===t.backKey)?.protocol,...(realtime?{currentState:realtime.currentState,currentFailureStreak:realtime.currentFailureStreak}:{}),batchId:batch.id,observationElapsedMs:end-(t.observationSince??batch.startedAt)-excludedDuration(rules,t,t.observationSince??batch.startedAt,end),observationDueAt:(t.observationUntil??(t.observationSince??batch.startedAt)+batch.durationMs)+excludedDuration(rules,t,t.observationSince??batch.startedAt,end)};
     });
     const policy=currentRules(this.store);
     if(policy.custom){

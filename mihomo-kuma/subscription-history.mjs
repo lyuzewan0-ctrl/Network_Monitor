@@ -1,7 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 import {downloads} from './quality-data.mjs';
-import {versionsFor} from './observation-policy.mjs';
+import {currentRules} from './rule-store.mjs';
 import {readPolicy,excludedAt} from './manual-exclusions.mjs';
 import {analyzeNode,RANKING_POLICY} from './stability-analysis.mjs';
 import {DAY,stats} from './quality-model.mjs';
@@ -24,17 +24,20 @@ function speedReader(store){
  try{
   quality=new DatabaseSync(path.join(path.dirname(file),'quality.sqlite'),{readOnly:true,timeout:2000});
   quality.exec('BEGIN');
-  const sources=store.meta('sources')?.nodes??{},rules=readPolicy(store).items;
+  const score=currentRules(store).quality.ordinary,rules=readPolicy(store).items;
   // Freeze peer evidence at the end of each complete day, even across midnight.
   const snapshots=new Map();
   return {close:()=>quality.close(),read(key,sourceId,version,until){
    if(!snapshots.has(until))snapshots.set(until,downloads(quality,until-30*DAY+1,until));
-   const data=snapshots.get(until),current=sources[key];
-   const n=current?.sourceId===sourceId&&versionsFor(current).includes(version)?current:{configVersion:version};
+   // Today's compatible version list can contain changes made after this day.
+   // Only use the configuration proven by that day's own observations.
+   const data=snapshots.get(until),n={configVersion:version};
    const rows=data.forNode('ordinary:'+key,n).filter(r=>!excludedAt(rules,{key,sourceId},r.at));
    return Object.fromEntries([1,7,30].map(days=>{
-    const {avg,cv,count,tests,successRate,effectiveAvg,successAvg}=stats(rows.filter(r=>r.at>until-days*DAY),data.config);
-    return [days,{avg,cv,count,...(data.full?{tests,successRate,effectiveAvg,successAvg}:{})}];
+    const {avg,cv,count,tests,successRate,effectiveAvg,successAvg,p20,downsideCV,downloadScore,lastTestAt,
+     zeroFailures,validFailures,invalid,inherited}=stats(rows.filter(r=>r.at>until-days*DAY),data.config,score);
+    return [days,{avg,cv,count,...(data.full?{tests,successRate,effectiveAvg,successAvg,p20,downsideCV,
+     downloadScore,lastTestAt,zeroFailures,validFailures,invalid,inherited}:{})}];
    }));
   }};
  }catch{quality?.close();return null;}
@@ -78,7 +81,7 @@ export function subscriptionHistory(store,{now=Date.now(),check}={}){
       if(!score.rankingEligible||exits.some(at=>at>score.firstDetection&&at<=to-1))continue;
       const {failureRate,riskScore,p95,timeoutRate,longestFailure}=score;
       rates[day]=failureRate;
-      metrics[day]={riskScore,p95,timeoutRate,longestFailure,speeds:speeds?.read(node.key,source,version,to-1)};
+      metrics[day]={asOf:to-1,rankingEligible:true,coverage:score.coverage.ratio,samples:score.samples,riskScore,p95,timeoutRate,longestFailure,speeds:speeds?.read(node.key,source,version,to-1)};
      }
     }
     if(!sources.has(source))sources.set(source,[]);
@@ -86,6 +89,6 @@ export function subscriptionHistory(store,{now=Date.now(),check}={}){
     sources.get(source).push({rates,metrics,departures,newNode:node.first_seen>=start&&node.first_seen<end});
    }
   }
-  return {dates:dates.slice(0,-1),end,sources:Object.fromEntries(sources),speedAvailable:!!speeds,metricsVersion:3};
+  return {dates:dates.slice(0,-1),end,sources:Object.fromEntries(sources),speedAvailable:!!speeds,metricsVersion:4};
  }finally{speeds?.close();db.exec('COMMIT');}
 }

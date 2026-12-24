@@ -25,7 +25,7 @@ test('isolated mobile UI: create, select, preview, publish, decode local QR, upd
  await ready();
  assert.equal(await page.inputValue('#outputFormat'),'shadowrocket');
  await page.selectOption('#outputFormat','base64');
- await page.click('#choosePairs');
+ await page.click('#professional>summary');await page.click('#combinations>summary');await page.click('#choosePairs');
  await page.waitForSelector('#ordinarySearch');await page.fill('#ordinarySearch','测试');
  const check=page.locator('input[aria-label^="指定 测试"]');
  await check.first().check();
@@ -68,7 +68,7 @@ test('isolated mobile UI: create, select, preview, publish, decode local QR, upd
  assert.match(await page.textContent('#conversionHelp'),/当前只有 Clash 模板/);
  await page.click('#convertTemplate');
  await page.waitForFunction(()=>document.querySelector('#templateResult').textContent.includes('目标 sing-box'));
- await page.click('#choosePairs');await page.waitForSelector('#ordinarySearch');await page.fill('#ordinarySearch','测试');
+ await page.click('#professional>summary');await page.click('#combinations>summary');await page.click('#choosePairs');await page.waitForSelector('#ordinarySearch');await page.fill('#ordinarySearch','测试');
  await check.first().check();
  const json=JSON.parse(await publish());
  assert.ok(json.route.final);

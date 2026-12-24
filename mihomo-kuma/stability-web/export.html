@@ -21,12 +21,36 @@
 
 </div>
 <p class="subtle" id="exitNote"></p>
-<div id="ordinaryModes"></div><p id="legacyRecipe" hidden></p>
+
+<div class="pick-filters"><label id="groupWindow">稳定性窗口<select id="rankWindow"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label><div id="publishFilters"></div></div>
+<details id="rankDetails"><summary id="rankTitle">地区筛选、排名与节点明细</summary><label id="ordinarySearchField" hidden>查找节点<input type="search" id="ordinarySearch" placeholder="节点、来源或地区"></label>
+  <div id="treeControls" hidden>
+ <div class="pick-search"><input aria-label="搜索合格节点" id="treeSearch" type="search" placeholder="搜索节点、来源或分组">
+ <select id="treeSort" aria-label="列表排序"><option value="riskScore">风险从低到高</option><option value="p95">延迟从低到高</option><option value="downloadScore">下载质量从高到低</option><option value="name">名称</option></select></div>
+ <strong id="treeCount" aria-live="polite"></strong>
+ <div id="treeActions" class="pick-actions"></div></div><strong id="recipeCount" aria-live="polite"></strong>
+ <p id="recipeHint"></p>
+ <div id="exitEditor" class="exit-editor"></div>
+ <div id="manualTools" hidden><button type="button" id="pickPair">从全部节点指定组合</button></div>
+</details>
+<details id="professional"><summary>更多选线设置</summary>
+ <div id="treeTools" hidden>
+  <details id="treeQuantity"><summary>每组数量</summary><div class="pick-quantity" id="treeDefault"></div><p>按通过筛选且已勾选的数量计算，百分比向上取整。展开组可单独设置。</p></details>
+  <p>切换至下方专业模式将改用独立的范围和名额。</p>
+ </div>
+ <button id="useTree" type="button">改用树形选择</button>
+ <details id="combinations"><summary>专业模式 <small id="combinationsSummary"></small></summary>
+ <div id="modePicker" role="group" aria-label="导出方式" hidden>
+ <button id="chooseGrouped" type="button"><strong>按后置优选</strong><small>每个出口各选优质前置</small></button>
+ <button id="chooseFree" type="button"><strong>自由搭配</strong><small>前置和后置可以任意组合</small></button>
+ <button id="choosePairs" type="button"><strong>指定组合</strong><small>只导出手动选定的路径</small></button>
+</div></details>
+ <p id="legacyRecipe" hidden></p>
 <div id="guide" hidden>
  <div class="recipe-bar">
   <label id="groupScopeField">导出范围<select id="groupScope"><option value="all">跟随链式监控池</option><option value="pinned">监控中已固定的后置</option><option value="custom">指定多个后置</option></select></label>
   <label id="groupDefault">每个后置优选前置数<input type="number" id="groupSize" min="1" max="100"></label>
-  <label id="groupWindow">排序窗口<select id="rankWindow"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label>
+
   <label id="freeFrontField">前置上限<input type="number" id="freeFront" min="1" max="100"></label>
   <label id="freeBackField">后置上限<input type="number" id="freeBack" min="1" max="100"></label>
   <label id="ordinaryLimitField" hidden><span id="ordinaryLimitTitle"></span><input type="number" id="ordinaryLimit" min="1" max="1000"></label>
@@ -40,12 +64,7 @@
  <label class="check"><input id="regionGroups" type="checkbox">生成地区优选组</label>
  <label class="check" id="ordinaryConfirmLabel"><input id="ordinaryConfirm" type="checkbox">自动替换前连续确认两次</label>
 </div>
-<details id="rankDetails"><summary id="rankTitle">地区筛选、排名与节点明细</summary><label id="ordinarySearchField" hidden>查找节点<input type="search" id="ordinarySearch" placeholder="节点、来源或地区"></label>
-  <strong id="recipeCount" aria-live="polite"></strong>
- <p id="recipeHint"></p>
- <div id="exitEditor" class="exit-editor"></div>
- <div id="manualTools" hidden><button type="button" id="pickPair">从全部节点指定组合</button></div>
-</details><details id="limits"><summary><span id="limitTitle">节点筛选与数量</span> <small id="limitsSummary"></small></summary><div class="controls" id="legacyLimits"><label>更新方式<select id="mode"><option value="follow">跟随范围自动更新</option><option value="fixed">固定具体名单</option></select></label><label>排序窗口<select id="window"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label><label>前置上限<input id="frontLimit" type="number" min="1" max="100"></label><label>后置上限<input id="backLimit" type="number" min="1" max="100"></label><label>组合上限<input id="pairLimit" type="number" min="1" max="1000"></label></div>
+<details id="limits"><summary><span id="limitTitle">节点筛选与数量</span> <small id="limitsSummary"></small></summary><div class="controls" id="legacyLimits"><label>更新方式<select id="mode"><option value="follow">跟随范围自动更新</option><option value="fixed">固定具体名单</option></select></label><label>排序窗口<select id="window"><option value="6h">6 小时</option><option value="24h">24 小时</option><option value="1week">一周</option></select></label><label>前置上限<input id="frontLimit" type="number" min="1" max="100"></label><label>后置上限<input id="backLimit" type="number" min="1" max="100"></label><label>组合上限<input id="pairLimit" type="number" min="1" max="1000"></label></div>
 <label class="check" id="verifiedField"><input id="verifiedOnly" type="checkbox">仅选择核验有效的路径</label><p id="legacyHelp">优先当前链式池已有组合，其次普通池前置补充，最后其他候选；同级按有效覆盖、稳定性及出口多样性选择。固定成员占用额度，缺失或失效会阻止生成。</p><div class="buttons"><button id="restore">恢复上次生成</button><button id="reset">重置推荐范围</button></div></details>
 <details id="pins"><summary>手动固定与排除 <small id="pinSummary"></small></summary>
 <p id="pinHelp">固定成员占用名额。只想使用一个前置时，固定该节点并把前置上限设为 1。</p>
@@ -57,16 +76,10 @@
 <div class="pin-card"><h3>固定组合</h3><p>同时锁定前置与后置的具体路径。</p><label for="pairFrontSearch">搜索组合前置</label><input id="pairFrontSearch" type="search" placeholder="节点名或来源，空格分隔多个关键词" autocomplete="off" aria-controls="pairFront"><p id="pairFrontMatches" class="match-count" role="status"></p><label for="pairFront">组合前置</label><select id="pairFront" size="4" aria-describedby="pairFrontMatches"><option value="">正在加载前置…</option></select><label for="pairBackSearch">搜索组合后置</label><input id="pairBackSearch" type="search" placeholder="节点名或来源，空格分隔多个关键词" autocomplete="off" aria-controls="pairBack"><p id="pairBackMatches" class="match-count" role="status"></p><label for="pairBack">组合后置</label><select id="pairBack" size="4" aria-describedby="pairBackMatches"><option value="">正在加载后置…</option></select><button id="addPair" disabled>固定此组合</button></div>
 </div></details><p id="pinStatus" role="status" aria-live="polite"></p><div id="overrides"></div>
 <details id="memberPicker"><summary>逐个选择或排除成员</summary><label>查找成员<input id="memberSearch" type="search" placeholder="名称、来源"></label><div id="members" class="scroll"></div></details></details>
-<p class="subtle">导出同时应用<a href="/rules">规则方案</a>中的评分与标签排除。固定成员冲突时请先调整规则或名单，再重新预览。</p>
+<p class="subtle">导出同时应用<a href="/rules">规则方案</a>中的评分与标签排除。固定成员冲突时请先调整规则或名单，再重新预览。</p></details>
 </div></details>
 
- <details class="category" id="combinations"><summary>组合方式<small id="combinationsSummary"></small></summary>
-<div class="parameters"><div id="modePicker" role="group" aria-label="导出方式" hidden>
- <button id="chooseGrouped" type="button"><strong>按后置优选</strong><small>每个出口各选优质前置</small></button>
- <button id="chooseFree" type="button"><strong>自由搭配</strong><small>前置和后置可以任意组合</small></button>
- <button id="choosePairs" type="button"><strong>指定组合</strong><small>只导出手动选定的路径</small></button>
-</div>
-</div></details>
+
 
  <details class="category" id="templates"><summary>分流模板<small id="templatesSummary"></small></summary>
 <div class="parameters"><div id="scenarioPanel" class="recipe-section">

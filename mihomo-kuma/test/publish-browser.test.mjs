@@ -47,6 +47,25 @@ test('desktop and mobile publish, edit, manage and recover',{timeout:200000,skip
  const text=id=>page.locator('#'+id).innerText();
  const index=async()=> (await f.control('/export-index')).items;
  try{
+  const cards=()=>page.locator('#clients button').evaluateAll(buttons=>buttons.map(b=>({
+   id:b.dataset.client,name:b.textContent,icon:b.querySelector('svg path')?.getAttribute('d'),
+   selected:b.getAttribute('aria-pressed')
+  })));
+  for(const chain of [true,false]){
+   await page.goto(url);
+   if(chain)await click('#chainTab');
+   await click('[data-client=shadowrocket]');
+   const before=await cards();
+   assert.equal(new Set(before.map(c=>c.name)).size,chain?12:14);
+   assert.ok(before.every(c=>c.icon));
+   assert.deepEqual(before.filter(c=>c.selected==='true').map(c=>c.id),['shadowrocket']);
+   await click('#advanced>summary');
+   await page.waitForSelector('#categories');
+   assert.deepEqual(await cards(),before);
+   await click('#advanced>summary');
+   assert.deepEqual(await cards(),before);
+  }
+  routes.length=0;
   await page.goto(url);
   await page.waitForSelector('#clients button');
   assert.equal(await page.locator('#clients button').count(),14);

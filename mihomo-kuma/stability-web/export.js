@@ -981,8 +981,6 @@ function setupClient(s){
  const c=capability;
  clientName=c.label.split(' · ')[0];
  if(extended){
-
-  for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理');
   filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
   $('publishedDownload').download=filename;
  }

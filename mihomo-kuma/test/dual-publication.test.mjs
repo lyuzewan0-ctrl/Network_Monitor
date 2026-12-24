@@ -51,6 +51,12 @@ test('HTTP + DPAPI dual publication follows scheduled refresh, isolates failures
   assert.equal(preview.policies.length,1);
   assert.equal(preview.policies[0].members.length,2);
   first[target]=await control(route+'/export',{target,token:preview.token});
+  const fresh=await control(route+'/export-preview',{target,recommended:true});
+  assert.equal(fresh.lastAt,null);
+  assert.deepEqual(fresh.priorPaths,[]);
+  assert.equal(fresh.changes.routing,undefined);
+  assert.equal(fresh.risks.some(r=>r.startsWith('请确认变更')),false);
+  assert.ok((await state(target)).lastAt);
   const group=yaml.parse(first[target])['proxy-groups'].find(g=>g.type===type);
   assert.equal(group.proxies.length,2);
   assert.equal(!!group['policy-priority'],target==='concord');

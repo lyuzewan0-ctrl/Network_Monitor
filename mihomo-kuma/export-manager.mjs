@@ -70,6 +70,20 @@ function publicSettings(s){
  result.local.secretConfigured=!!s.local.secret;
  return result;
 }
+// A collection round can reorder a fallback group or refresh Smart weights
+// while a native validator is running. Only these fields may trigger a single
+// full revalidation. Keep credentials, membership, exits and rules in the guard.
+function rankingGuard(input){
+ const groups=input.config['proxy-groups'];
+ if(!Array.isArray(groups))return null;
+ const stable=groups.map(g=>{
+  if(!['smart','fallback'].includes(g.type)||!Array.isArray(g.proxies))return g;
+  const group={...g,proxies:[...g.proxies].sort()};
+  if(g.type==='smart')delete group['policy-priority'];
+  return group;
+ });
+ return configHash({...input,config:{...input.config,'proxy-groups':stable}});
+}
 function differences(last,config,current){
  const previous=last?.selected??[],before=new Map(previous.map(p=>[p.id,p.version])),ids=new Set(current.map(p=>p.id));
  const fields=last?[...new Set([...Object.keys(last.config),...Object.keys(config)])]
@@ -361,8 +375,10 @@ export class ExportManager{
    risks.push('已记录的出口 IP 变化或证据缺失，请重新核对。');
   if(!automatic&&freshRoute&&Object.values(s.business).includes('DIRECT'))risks.push('已选择显式直连。请核对业务优先级和兜底。');
   const nonce=reviewed?.nonce??(!automatic&&remember&&risks.length?randomUUID():null);
-  const token=configHash({nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,reviewIds,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
-   exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))});
+  const review={nonce,ruleRevision:evidence.ruleRevision,profileId:this.profileId,base:last?.configHash,template:template?.hash,reviewIds,skipped,risks,settings:s,scopeKeys:selection.scopeKeys,config,selected:current.map(n=>({id:n.id,version:n.version,
+   exitIP:s.routingMode==='per-back'||s.verifiedOnly?n.exitIP:null}))};
+  const token=configHash(review);
+  const guard=automatic&&s.routingMode==='per-back'?rankingGuard(review):null;
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
    this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:reviewIds});
@@ -387,7 +403,7 @@ export class ExportManager{
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
-  return {extensionHash,config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+  return {guard,extensionHash,config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
@@ -500,7 +516,7 @@ export class ExportManager{
   this.publishedLast=next.last;
   this.schedule=next.run;
  }
- async issue(prepared,s,reviewed,automatic,schedule){
+ async issue(prepared,s,reviewed,automatic,schedule,retried=false){
   if(this.state.last&&!!clientFor(this.target,this.ordinary,s.format).nodes!==!!clientFor(this.target,this.ordinary,this.state.last.settings.format).nodes)
    throw Error('EXPORT_FORMAT_LOCKED');
   if(automatic&&prepared.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
@@ -543,7 +559,12 @@ export class ExportManager{
   const output=changed?(config.body??formatExport(config,s,selection.counts)):old.output;
   await this.validateOutput(config,output);
   const current=await this.prepare(s,reviewed,{remember:false,automatic});
-  if(current.public.errors.length||current.public.token!==prepared.public.token)throw Error('EXPORT_PREVIEW_CHANGED');
+  if(current.public.errors.length)throw Error('EXPORT_PREVIEW_CHANGED');
+  if(current.public.token!==prepared.public.token){
+   if(automatic&&!retried&&prepared.guard&&current.guard===prepared.guard)
+    return this.issue(current,s,reviewed,true,schedule,true);
+   throw Error('EXPORT_PREVIEW_CHANGED');
+  }
   if(automatic){
    if(current.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
    this.checkExits(s,current.selection.selected);

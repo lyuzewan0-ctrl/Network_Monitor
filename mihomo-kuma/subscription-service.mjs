@@ -110,7 +110,12 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
     if(route==='/export-draft')return send(200,await exporter.draft(input));
     if(route==='/export-preview'){
      if(input.editVersion!==undefined)exporter.assertVersion(input.editVersion);
-     const preview=(input.recommended?await exporter.prepare(exporter.fresh(),null,{remember:false}):await exporter.prepare()).public;
+     // A new subscription has no previous routes, aliases, pinned exits or draft.
+     // Keep the preview out of the existing subscription's confirmation cache.
+     const previewer=input.recommended?await new ExportManager(root,{
+      ...options(ordinary,target),vault:{read:async()=>({})},publish:async()=>{}
+     }).init():exporter;
+     const preview=(await previewer.prepare(undefined,null,{remember:!input.recommended})).public;
      for(const source of manager.report().sources){
       if(ordinary&&source.kind!=='front')continue;
       if(source.templateError)preview.warnings.push(source.name+'：最新完整模板尚未保存，当前模板仍为旧快照。');

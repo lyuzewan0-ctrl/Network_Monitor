@@ -55,6 +55,32 @@ test('automation uses changing evidence but ignores small score changes and does
  assert.equal(again.automation().enabled,false);
 });
 
+test('one scoring round during validation requires a new validated output and a stable recheck',async()=>{
+ for(const unstable of [false,true]){
+  const r=await setup(),{m,evidence}=r;
+  const row=evidence.chain.ranking.targets[0],old=m.publishedLast;
+  row.riskScore=2;
+  const validated=[];
+  m.validate=async config=>{
+   validated.push(config);
+   if(validated.length===1)row.riskScore=10;
+   else if(unstable)row.riskScore=2;
+  };
+  if(unstable){
+   await assert.rejects(m.run(),/PREVIEW_CHANGED/);
+   assert.equal(m.publishedLast,old);
+   assert.equal(r.publishes,1);
+  }else{
+   await m.run();
+   assert.equal(m.automation().result,'published');
+   assert.deepEqual(m.publishedLast.config,validated[1]);
+   assert.equal(r.publishes,2);
+  }
+  assert.equal(validated.length,2);
+  assert.notDeepEqual(...validated);
+ }
+});
+
 test('automation holds last good YAML when collection stops, validation input changes or an upstream fails',async()=>{
  const r=await setup(),{m,evidence,data}=r;
  const old=m.publishedLast;

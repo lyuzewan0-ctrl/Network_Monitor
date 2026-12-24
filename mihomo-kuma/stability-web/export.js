@@ -75,7 +75,7 @@ async function api(route,value){
   history.replaceState(null,'',editorURL());
  }
  if(pending&&route==='export-preview')value={recommended:true};
- else if(route==='export-preview')value={editVersion};
+ else if(route==='export-preview')value={...value,editVersion};
  const guarded=['export-draft','export-automation','export-rollback'].includes(route);
  const r=await fetch(routeURL(route),value===undefined?{}:postOptions(guarded?{...value,editVersion}:value));
  if(!r.ok){

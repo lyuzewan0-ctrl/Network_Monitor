@@ -634,7 +634,7 @@ function preferencePanel(addKey){
   finally{save.disabled=false;}
  });
  save.className='primary';
- const link=E('a','前往配置导出');link.href='/chain-export';
+ const link=E('a','前往发布订阅');link.href='/chain-export';
  root.append(save,document.createTextNode('　'),link,feedback);
 }
 function capacitySettings(root,chain,r){

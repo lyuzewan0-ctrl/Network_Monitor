@@ -21,7 +21,8 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
   replaceChildren(...children){this.children=children;this.options=[];}
   add(e){this.options.push(e);}
   setAttribute(name,value){this[name]=value;}
-  addEventListener(event,fn){this['on'+event]=fn;}
+  addEventListener(event,fn){const prior=this['on'+event];this['on'+event]=prior?()=>{prior();fn();}:fn;}
+  checkValidity(){return true;}
   querySelector(){return {};}
   closest(){return this.label??{};}
   click(){}
@@ -81,6 +82,7 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
    case 'export-profiles':
     if(body.action==='rename')profileName=body.name;
     result={id:body.action==='delete'?'':namedId};break;
+   case 'export-publish':await manager.generate(body.token,body.confirm,body);result={published:true};break;
    case 'export-preview':result=(await manager.prepare()).public;break;
    case 'export-draft':result=await manager.draft(body);break;
    case 'export':await manager.generate(body.token,body.confirm);break;
@@ -95,34 +97,32 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
  const context={document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
   ordinaryEditor,URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
   setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
-  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':'')+(profile?'&profile='+profile:''),assign:url=>links.push(url)},
+  window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':'')+(profile?'&profile='+profile:''),assign:url=>links.push(url),replace:()=>{}},
   navigator:{clipboard:{writeText:async text=>links.push(text)}},fetch};
- await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $=')).replace("const {ordinaryEditor}=await import('./ordinary-editor.mjs');",'')+'})()',context);
- return {$,calls,listeners,links,manager};
+ await vm.runInNewContext('(async()=>{'+script.slice(script.indexOf('const $=')).replace("const {ordinaryEditor}=await import('./ordinary-editor.mjs');",'')+`
+  try{
+   for(const id of ['rankDetails','pins','legacyOverrides'])$(id).open=true;
+   await start();await refreshPublication();await preview({saveDraft:false});
+   $('generate').onclick=async()=>{
+    await publish();
+    if(showingResult){
+     showingResult=false;
+     await refreshState(true,true);await refreshPublication();
+    }
+   };
+   window.leave=leave;
+  }catch(e){fail(e);}
+ })()`,context);
+ return {$,calls,listeners,links,manager,leave:context.window.leave};
 }
 
-test('subscription picker keeps ordinary profile API calls scoped and leaves default subscriptions protected',async()=>{
- const id='1234567890abcdef12345678',event={preventDefault(){}};
- const home=await openPage('concord',{ordinary:true});
- assert.equal(home.$('profileDelete').hidden,true);
- home.$('profileCopy').onclick();
- home.$('profileName').value='手机';
- await home.$('profileForm').onsubmit(event);
- assert.equal(home.calls.at(-1).body.action,'copy');
- assert.equal(home.links.at(-1),'/chain-export?target=concord&kind=ordinary&profile='+id);
- const {$,calls,links}=await openPage('concord',{ordinary:true,profile:id});
+test('editing an ordinary named subscription keeps reads and writes off the default',async()=>{
+ const id='1234567890abcdef12345678';
+ const {$,calls}=await openPage('concord',{ordinary:true,profile:id});
  const path='/api/subscriptions/ordinary/concord/profiles/'+id+'/';
- assert.equal($('profileSelect').value,id);
  assert.equal($('publishedDownload').href,path+'export-download');
- assert.equal($('profileDelete').hidden,false);
- $('profileRename').onclick();
- $('profileName').value='移动设备';
- await $('profileForm').onsubmit(event);
- assert.match($('profileSelect').options[1].text,/移动设备/);
  await $('preview').onclick();
  await $('resetToken').onclick();
- await $('profileDelete').onclick();
- assert.equal(links.at(-1),'/chain-export?target=concord&kind=ordinary');
  assert.ok(calls.every(c=>c.url.startsWith(path)));
  const missing=await openPage('mihomo',{profile:'invalid'});
  assert.equal(missing.calls.length,0);
@@ -155,8 +155,8 @@ test('template controls follow the selected template without resetting hidden dr
  assert.equal($('inheritSummary').textContent,'全部继承');
  $('inherit-dns').checked=false;
  $('inherit-dns').oninput();
- assert.match($('advancedSummary').textContent,/已自定义 6\/7/);
- assert.equal($('generate').disabled,true);
+ assert.match($('inheritSummary').textContent,/已自定义 6\/7/);
+ await $('generate').onclick();assert.ok($('error').textContent);assert.equal(manager.publishedLast,null);
  $('templateId').value='';
  $('templateId').oninput();
  assert.equal($('templateOptions').hidden,true);
@@ -178,7 +178,7 @@ test('missing pins stay blocked with readable positions and recoverable member i
  assert.doesNotMatch(preview,/missing-front|missing-back/);
  assert.equal(preview.match(/缺少订阅成员/g)?.length,2);
  assert.ok(labels($('overrides')).includes('missing-front'));
- assert.equal($('generate').disabled,true);
+ await $('generate').onclick();assert.ok($('error').textContent);assert.equal(manager.publishedLast,null);
  assert.deepEqual(manager.current().pinFronts,['f1','missing-front']);
 });
 
@@ -192,11 +192,11 @@ test('Concord page refuses a server that returns unscoped Mihomo settings',async
 test('Mihomo keeps legacy previews, exposes four strategies and isolates draft saves on target switch',async()=>{
  const old=await openPage('mihomo',{legacy:true});
  assert.equal(old.$('error').textContent,'');assert.equal(old.$('automation').hidden,true);
- const {$,calls,links}=await openPage('mihomo');
+ const {$,calls,links,leave}=await openPage('mihomo');
  assert.equal($('error').textContent,'');
  assert.deepEqual($('policy-type').options.map(o=>o.value),['select','fallback','url-test','load-balance']);
  $('routingMode').value='per-back';$('routingMode').oninput();
- $('target').value='concord';await $('target').onchange();
+ await leave('/chain-export?target=concord');
  assert.equal(calls.at(-1).url,'/api/subscriptions/export-draft');
  assert.equal(calls.at(-1).body.target,'mihomo');
  assert.equal(calls.at(-1).body.settings.routingMode,'per-back');
@@ -267,7 +267,7 @@ test('import copies manual and followed exits, excluding discovery seats, and pe
  assert.deepEqual([...settings.pinBacks],['b1','b2']);
  assert.equal(settings.pathRules.b1.limit,3);assert.equal(settings.pathRules.b1.by,'latency');
  assert.equal(manager.publishedLast,null);
- assert.equal($('generate').disabled,true);
+ await $('generate').onclick();assert.ok($('error').textContent);assert.equal(manager.publishedLast,null);
 });
 
 test('group preview shows removed paths and edits only the selected export limit',async()=>{
@@ -309,6 +309,7 @@ test('new grouped editor uses live pins and switches modes without publishing or
  assert.equal(manager.current().routingMode,'free');
  assert.equal($('groupDefault').hidden,true);
  $('choosePairs').onclick();
+ await walk($('exitEditor')).find(n=>n.className==='recipe-name').onclick();
  const box=walk($('exitEditor')).find(n=>n['aria-label']==='指定 前置 f1 → 后置 b1');
  box.checked=true;box.onchange();await $('preview').onclick();
  assert.equal($('error').textContent,'');
@@ -324,12 +325,12 @@ test('existing settings are retained until switching explicitly',async()=>{
  await $('preview').onclick();
  assert.equal(manager.current().guided,true);
  assert.equal(manager.current().independent,true);
- assert.equal($('generate').disabled,true);
+ await $('generate').onclick();assert.ok($('error').textContent);assert.equal(manager.publishedLast,null);
  assert.equal(manager.publishedLast,null);
 });
 
 test('ordinary editor scopes target changes, node checkboxes, limits and optional groups to its own API',async()=>{
- const {$,calls,links,manager}=await openPage('mihomo',{ordinary:true});
+ const {$,calls,links,manager,leave}=await openPage('mihomo',{ordinary:true});
  const walk=n=>[n,...(n.children??[]).flatMap(walk)];
  assert.equal($('error').textContent,'');
  assert.match($('recipeCount').textContent,/1 个节点/);
@@ -347,7 +348,7 @@ test('ordinary editor scopes target changes, node checkboxes, limits and optiona
  assert.deepEqual([...manager.current().manualNodes],['f1']);
  assert.equal($('generate').disabled,false);
  assert.equal(manager.publishedLast,null);
- $('target').value='concord';await $('target').onchange();
+ await leave('/chain-export?target=concord&kind=ordinary');
  assert.equal(links.at(-1),'/chain-export?target=concord&kind=ordinary');
  assert.ok(calls.every(c=>c.url.startsWith('/api/subscriptions/ordinary/')));
 });
@@ -358,7 +359,7 @@ test('recent admission opt-in follows the selection mode and saves only on the c
   const option=$('allowNewAdmissions');
   assert.equal($('admissionOptions').hidden,false);
   assert.equal(option.checked,false);
-  assert.equal($('generate').disabled,true);
+  await $('generate').onclick();assert.ok($('error').textContent);assert.equal(manager.publishedLast,null);
   option.checked=true;option.oninput();
   await $('preview').onclick();
   assert.equal(manager.current().allowNewAdmissions,true);

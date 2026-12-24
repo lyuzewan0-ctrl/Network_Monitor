@@ -1,9 +1,8 @@
-import {initializeAppearance} from './presentation.mjs';
 import {setupTools} from './export-tools.mjs';
-initializeAppearance();
+export {start,publish,leave,showResult};
 const $=id=>document.getElementById(id),E=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 const fields=['allowNewAdmissions','independent','diverse','confirmChanges','perBackLimit','routingMode','scope','window','frontLimit','backLimit','pairLimit','verifiedOnly','templateId','regionFallback','allowExternal'],labels={rules:'分流规则、规则集与业务策略组',dns:'DNS',hosts:'hosts',sniffer:'嗅探',ipv6:'IPv6',geo:'GEO',connections:'兼容连接设置'};
-let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,downloadUrl,generating=false,previewing=false;
+let draft,members=[],previewData,timer,queue=Promise.resolve(),revision=0,dirty=false,generating=false,previewing=false;
 const errors={
  EXPORT_FORMAT_LOCKED:'此订阅已发布。若要在节点和完整配置之间切换，请新建独立订阅。',
  EXPORT_RULESET_EMPTY:'规则集 payload 为空或缺失，不能确认规则完整。原快照保留，请检查来源或使用内置智能分流。',
@@ -17,7 +16,7 @@ const errors={
  EXPORT_PUBLICATION_FAILED:'发布保存失败，订阅继续提供上次成功版本，请稍后重试。',
  EXPORT_GEO_DATA_MISSING:'本机缺少模板所需的 GEO 数据，未自动下载。请提供兼容数据或调整 GEO 规则后再生成。',
  EXPORT_PREVIEW_BLOCKED:'预览存在未解决的问题，请调整后重试。',
- EXPORT_PREVIEW_CHANGED:'预览已过期，或候选、模板、配置发生变化，请点击“保存草稿并预览”后重新生成。',
+ EXPORT_PREVIEW_CHANGED:'订阅、节点或模板已变化。请刷新页面，核对设置后重试。',
  EXPORT_KERNEL_INCOMPATIBLE:'内核校验未通过。请检查目标内核、模板、外部依赖和 GEO 本地数据。上次成功记录保持不变。',
  EXPORT_FREEZE_BLOCKED:'当前范围存在问题，无法固定名单，请先检查预览。',
  EXPORT_TEMPLATE_NOT_COMPLETE:'请选择包含 rules 与 proxy-groups 的完整订阅配置。',
@@ -46,9 +45,11 @@ let capability,registry,tools,editVersion;
 const extended=!['mihomo','concord'].includes(target);
 const ordinary=new URLSearchParams(location.search).get('kind')==='ordinary';
 const profileParams=new URLSearchParams(location.search).getAll('profile');
-const profileId=profileParams[0]??'';
-let profileName='',profileAction='';
-const exportPage=(next,toOrdinary,id='')=>'/chain-export?target='+next+(toOrdinary?'&kind=ordinary':'')+(id?'&profile='+id:'');
+let profileId=profileParams[0]??'';
+const creating=params.has('new');
+let pending=creating,initial,showingResult=false;
+let profileName='';
+const editorURL=()=>'/chain-export?target='+target+'&kind='+(ordinary?'ordinary':'chain')+(profileId?'&profile='+profileId:'')+'&edit=1';
 let ordinaryUI;
 const concord=target==='concord';let clientName=concord?'FlClash':'Clash Verge';
 const kernelName=k=>({concord:'Concord',mihomo:'Mihomo'})[k]??'未知';
@@ -66,6 +67,15 @@ function postOptions(value){
 }
 async function api(route,value){
  if(route!=='export-state'&&(!initialized||concord&&!supported))throw Error(restartHint);
+ if(pending&&route==='export-draft'){
+  // Never write a new recipe to an existing default profile.
+  const created=await (await api('export-profiles',{action:'create'})).json();
+  if(!/^[0-9a-f]{24}$/.test(created.id)||!created.editVersion)throw Error(restartHint);
+  profileId=created.id;editVersion=created.editVersion;pending=false;
+  history.replaceState(null,'',editorURL());
+ }
+ if(pending&&route==='export-preview')value={recommended:true};
+ else if(route==='export-preview')value={editVersion};
  const guarded=['export-draft','export-automation','export-rollback'].includes(route);
  const r=await fetch(routeURL(route),value===undefined?{}:postOptions(guarded?{...value,editVersion}:value));
  if(!r.ok){
@@ -85,19 +95,27 @@ async function loadState(){
  if(params.getAll('target').length>1||!target||params.getAll('kind').length>1||params.has('kind')&&!['ordinary','chain'].includes(params.get('kind')))throw Error('无效的导出目标');
  if(profileParams.length&&(profileParams.length!==1||!/^[0-9a-f]{24}$/.test(profileId)))throw Error(errors.EXPORT_PROFILE_MISSING);
  const state=await (await api('export-state')).json();
+ if(pending){
+  if(!state.recommended||!state.recommendedSchedule)throw Error(restartHint);
+  Object.assign(state,{settings:state.recommended,lastAt:null,previousAt:null,hasDraft:false,lastSettings:null,automation:state.recommendedSchedule});
+ }
  if((state.profileId??'')!==profileId)throw Error(restartHint);
  if(!!state.ordinary!==ordinary)throw Error(restartHint);
  if(state.target!==target&&(extended||concord||supported||state.target!=null))throw Error(restartHint);
  return state;
 }
-const fail=e=>{$('error').textContent=e.message;$('actionError').textContent=e.message;};
+const fail=e=>{
+ $('error').textContent=e.message;
+ $('actionError').textContent=e.message;
+ $('error').scrollIntoView?.({block:'nearest'});
+};
 function invalidate(){
  // Keep per-exit +/- controls available for multiple changes in one edit.
  if(!$('previewBody').contains?.(document.activeElement))$('previewBody').hidden=true;
  $('pinStatus').textContent='';
- $('actionStatus').textContent='设置已修改，旧预览已失效。请重新预览后发布。';
- $('actionError').textContent='';$('download').hidden=true;dirty=true;revision++;
- previewData=null;$('generate').disabled=true;$('status').textContent='正在保存草稿…';
+ $('actionStatus').textContent='设置已修改，发布时将自动重新检查。';
+ $('actionError').textContent='';dirty=true;revision++;
+ previewData=null;$('status').textContent='';
 }
 const policyTypes={
  select:['手动选择','逐个指定组内使用的前置路径。'],
@@ -181,6 +199,7 @@ function pathAction(path,action){
  changed();renderOverrides();
 }
 function renderEditor(p,updated=false){
+ if(!$('rankDetails').open)return;
  if(ordinary)return ordinaryUI.render(p,updated);
  const s=draft;
  if(!s.guided||!supported)return;
@@ -219,7 +238,7 @@ function renderEditor(p,updated=false){
  for(const name of (grouped?['导出','后置节点','在监 / 可选','导出上限','优选依据','切换策略','入选']:['后置节点','在监','已指定']))header.append(E('span',name));
  if(!grouped)header.className+=' exact';
  editor.append(header);
- for(const key of keys){
+ for(const [index,key] of [...keys].entries()){
   const name=names.get(key)??'已缺失的后置',info=stats.get(key),group=rows.filter(n=>n.backKey===key);
   const line=E('div');line.className='recipe-row'+(grouped?'':' exact');
   const body=E('div');body.className='recipe-paths';body.hidden=!expanded.has(key);
@@ -227,6 +246,10 @@ function renderEditor(p,updated=false){
    body.hidden=!body.hidden;
    if(body.hidden)expanded.delete(key);else expanded.add(key);
    title.setAttribute('aria-expanded',String(!body.hidden));
+   if(!body.hidden){
+    renderEditor(p,updated);
+    $('exitEditor').querySelectorAll?.('.recipe-name')[index]?.focus({preventScroll:true});
+   }
   });
   title.className='recipe-name';title.title=name;title.setAttribute('aria-expanded',String(!body.hidden));
   if(grouped){
@@ -268,6 +291,10 @@ function renderEditor(p,updated=false){
    line.append(check,title,E('span',(info?.count??0)+' / '+group.filter(n=>(n.qualified??n.eligible)&&(!n.awaitingRotation||$('allowNewAdmissions').checked)).length),step,by,policy,E('b',updated?group.filter(n=>selected.has(n.id)).length:'—'));
    if(rule)body.append(button('恢复默认数量和排序',()=>{delete s.pathRules[key];changed();}));
   }else line.append(title,E('span',info?.count??0),E('b',group.filter(n=>fixed.has(n.id)).length));
+  if(!expanded.has(key)){
+   editor.append(line,body);
+   continue;
+  }
   if(!group.length)body.append(E('p','暂无在监路径'));
   else table(body,['前置节点','状态','风险分','P95','失败率','操作'],group.sort((a,b)=>Number(selected.has(b.id))-Number(selected.has(a.id))).map(n=>{
    const waiting=n.awaitingRotation&&grouped&&!$('allowNewAdmissions').checked;
@@ -314,7 +341,7 @@ function showPolicy(){
 }
 function renderPolicyOverrides(){
  const root=$('policyOverrides');root.replaceChildren();
- if(ordinary||!draft.policy||draft.guided)return;
+ if(ordinary||!draft.policy||draft.guided||!$('legacyOverrides').open)return;
  const overrides=draft.policy.overrides;
  const backs=new Map(members.filter(n=>n.kind==='back').map(n=>[n.key,n]));
  for(const key of Object.keys(overrides))if(!backs.has(key))backs.set(key,{name:'已缺失的后置',source:'—',status:'失效'});
@@ -367,7 +394,7 @@ function save(){
   // Keep override callbacks bound to their original object, retain only valid
   // policy values for fields that later become hidden.
   if(value.policy)for(const key of policyKeys)draft.policy[key]=value.policy[key];
-  dirty=false;$('status').textContent='草稿已保存，尚未发布。';
+  dirty=false;
   $('error').textContent='';$('actionError').textContent='';
  });
  return queue;
@@ -390,9 +417,24 @@ function summarize(){
  else if(draft.guided)$('limitsSummary').textContent=$('verifiedOnly').checked?'仅限已核验':'';
  const pins=Object.keys(overrideNames).reduce((n,k)=>n+(activeOverride(k)?draft[k].length:0),0);
  $('pinSummary').textContent=pins?pins+' 项':'未设置';
- $('advancedSummary').textContent=[template&&'模板'+inherited,template&&$('allowExternal').checked&&'允许外部依赖',
-   $('routingMode').value==='per-back'&&$('independent').checked&&'独立优选',
-   $('allowLan').checked&&'局域网访问',$('tun').checked&&'TUN',$('controller').value&&'控制接口'].filter(Boolean).join(' · ');
+ updateSummaries();
+}
+function updateSummaries(){
+ const s=draft,manual=s.selectionMode==='manual',grouped=s.routingMode==='per-back';
+ const windowName={'6h':'6 小时','24h':'24 小时','1week':'一周'}[$('window').value];
+ const selection=ordinary?(manual?'指定 '+s.manualNodes.length+' 个节点':s.selectionMode==='global'?'全局优选':'普通监控池 · 按地区优选'):
+  s.exitMode==='fixed'?'固定后置':s.groupScope==='custom'?'指定 '+s.selectedBacks.length+' 个后置':s.groupScope==='pinned'?'已固定的后置':s.scope==='pool'?'链式监控池':'按范围选择';
+ $('nodesSummary').textContent=selection+(manual||s.mode==='fixed'?'':' · '+windowName);
+ $('combinations').hidden=ordinary||!!capability?.single;
+ $('combinationsSummary').textContent=grouped?'按后置优选 · 每组 '+$('perBackLimit').value+' 个前置':s.routingMode==='free'?'自由搭配':'指定组合';
+ $('templates').hidden=!!capability?.nodes;
+ $('templatesSummary').textContent=$('scene').selectedOptions?.[0]?.text??'';
+ $('strategy').hidden=$('policyChoice').hidden&&$('policyPanel').hidden;
+ $('strategySummary').textContent=policyTypes[$('policy-type').value]?.[0]??'手动选择';
+ $('updatesSummary').textContent=$('autoEnabled').checked?'每 '+$('autoInterval').value+' 分钟':'手动更新';
+ $('moreSummary').textContent=capability?.nodes?'仅节点 · 配置预览':'DNS · 导出格式 · 配置预览';
+ $('rankDetails').hidden=!ordinary&&(!s.guided||s.routingMode==='free');
+ if(!ordinary)$('rankTitle').textContent='各后置独立设置、排名与组合明细';
 }
 function changed(){
  clearTimeout(timer);summarize();invalidate();renderEditor(snapshot);
@@ -408,7 +450,7 @@ function fill(s){
  for(const k of ['allowLan','tun'])$(k).checked=s.local[k];
  $('secret').value='';$('secret').placeholder=s.local.secretConfigured?'已保存，留空保留':'控制接口启用时必须填写';
  if(s.policy)for(const key of policyKeys)$('policy-'+key).value=s.policy[key];
- modeControls();showPolicy();renderPolicyOverrides();summarize();renderEditor(snapshot);tools?.render();
+ modeControls();showPolicy();renderPolicyOverrides();tools?.render();summarize();renderEditor(snapshot);
 }
 function templates(list){if(tools)return tools.renderLibrary(list);$('templateId').replaceChildren(new Option('简洁模式',''));for(const t of list)$('templateId').add(new Option(t.name+' · '+new Date(t.updatedAt).toLocaleString('zh-CN'),t.id));}
 function table(parent,cols,rows){const box=E('div');box.className='table-scroll';const t=E('table'),head=E('tr');for(const c of cols)head.append(E('th',c));const thead=E('thead');thead.append(head);t.append(thead);const body=E('tbody');for(const row of rows){const tr=E('tr');for(const value of row){const td=E('td');td.append(value instanceof Node?value:document.createTextNode(String(value??'—')));tr.append(td);}body.append(tr);}t.append(body);box.append(t);parent.append(box);}
@@ -439,7 +481,7 @@ function pinMember(kind){
  if(!draft['pin'+axis].includes(id))draft['pin'+axis].push(id);
  changed();renderMembers();$('pinStatus').textContent='已固定'+(front?'前置':'后置')+'：'+n.name+'。'+(draft.mode==='fixed'?'当前名单已冻结；自动搭配请改用“跟随范围自动更新”。':'搭档按当前范围自动选择；请预览确认。');
 }
-function renderMembers(){if(ordinary)return;const search=$('memberSearch').value.toLowerCase(),root=$('members');root.replaceChildren();const rows=members.filter(n=>(n.name+' '+n.source).toLowerCase().includes(search)).map(n=>{
+function renderMembers(){if(ordinary||!$('pins').open)return;const search=$('memberSearch').value.toLowerCase(),root=$('members');root.replaceChildren();const rows=members.filter(n=>(n.name+' '+n.source).toLowerCase().includes(search)).map(n=>{
  const axis=n.kind==='front'?'Fronts':'Backs',select=E('select');for(const [v,label]of [['auto','自动'],['pin','固定'],['exclude','排除']])select.add(new Option(label,v));select.value=draft['exclude'+axis].includes(n.key)?'exclude':draft['pin'+axis].includes(n.key)?'pin':'auto';select.setAttribute('aria-label',n.name+' 导出选择');select.onchange=()=>{for(const prefix of ['pin','exclude'])draft[prefix+axis]=draft[prefix+axis].filter(k=>k!==n.key);if(select.value!=='auto')draft[select.value+axis].push(n.key);changed();renderOverrides();};return [n.kind==='front'?'前置':'后置',n.name,n.source,n.status,n.ordinaryMonitored?'普通池前置已监测':n.chainMonitored?'链式池成员':'候选',select];});table(root,['用途','名称','来源','可用状态','监测状态','选择'],rows);
  renderPinControls();renderOverrides();}
 const overrideNames={pinFronts:'固定前置',pinBacks:'固定后置',excludeFronts:'排除前置',excludeBacks:'排除后置',pinPairs:'固定组合',excludePairs:'排除组合',fixedPairs:'固定名单'};
@@ -558,7 +600,7 @@ function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewB
  if(p.dependencies?.length){
   root.append(E('p',$('allowExternal').checked?'已允许客户端下载外部规则集或 GEO 数据。':'使用此模板前，请检查依赖清单并选择是否允许下载。'),
    button('查看继承与外部依赖',()=>{
-    $('advanced').open=$('templateOptions').open=true;
+    $('advanced').open=$('templates').open=$('templateOptions').open=true;
     $('allowExternal').focus();
    }));
  }
@@ -597,8 +639,8 @@ function renderPreview(p){snapshot=p;renderEditor(p,true);const root=$('previewB
   const actions=E('div');if(draft.guided&&draft.mode==='fixed')actions.append(button('取消指定',()=>pathAction(n,'remove')));else actions.append(button('固定',()=>{if(!draft.pinPairs.includes(n.id))draft.pinPairs.push(n.id);changed();renderOverrides();}),button('排除',()=>{draft.pinPairs=draft.pinPairs.filter(k=>k!==n.id);draft.fixedPairs=draft.fixedPairs.filter(k=>k!==n.id);if(!draft.excludePairs.includes(n.id))draft.excludePairs.push(n.id);changed();renderOverrides();}));return [n.name,n.verification,n.region,n.riskScore==null?'无证据':Number(n.riskScore).toFixed(4),details,actions];
  }));
  $('previewBody').hidden=false;
- $('generate').disabled=!!p.errors.length;
- $('actionStatus').textContent=p.errors.length?'预览存在需要调整的问题，请查看下方说明。':'预览已就绪。生成将采用本次预览的名单；预览有效期为 15 分钟。';
+ updateSummaries();
+ $('actionStatus').textContent=p.errors.length?'预览存在需要调整的问题，请查看下方说明。':'预览已就绪。发布时将重新检查名单与配置。';
 }
 async function preview({saveDraft=true}={}){
  if(previewing)return;
@@ -615,12 +657,12 @@ async function preview({saveDraft=true}={}){
   const p=await (await api('export-preview',{})).json();
   if(rev!==revision){$('actionStatus').textContent='选择已修改，请重新预览。';return;}
   members=p.members;renderMembers();renderPreview(p);previewData=p;
-  $('status').textContent='预览已更新；导出文件含节点凭据，请妥善保管。';
+  $('status').textContent='';
  }catch(e){$('actionStatus').textContent='预览未完成，请按下方提示重试。';throw e;}
  finally{
   clearInterval(ticker);previewing=false;
   for(const [el,disabled]of controls)el.disabled=disabled;
-  $('generate').disabled=!previewData||!!previewData.errors.length;
+  $('generate').disabled=false;
   updatePinControls();
  }
 }
@@ -681,35 +723,55 @@ for(const action of ['restore','reset'])$(action).onclick=async()=>{try{clearTim
 $('clearSecret').onclick=()=>{draft.local.secret='';$('controller').value='';$('secret').value='';changed();};
 $('preview').onclick=()=>preview().catch(fail);
 $('templateFile').onchange=async()=>{try{const file=$('templateFile').files[0];if(!file)return;if(file.size>5*1024*1024)throw Error('模板文件不能超过 5 MiB');const r=await (await api('export-template',{name:file.name,raw:await file.text()})).json();const state=await loadState();templates(state.templates);if(tools)tools.selectTemplate(r.id,r.hash);else{$('templateId').value=r.id;changed();}await preview();}catch(e){fail(e);}finally{$('templateFile').value='';}};
-$('generate').onclick=async()=>{
- if(generating)return;
- if(!previewData){fail(Error('请先保存草稿并重新预览，再生成配置。'));return;}
- if(previewData.errors.length)return;
- if(previewData.risks?.length&&!confirm(previewData.risks.join('\n')+'\n确认按这份预览发布？'))return;
- const token=previewData.token,controls=[...document.querySelectorAll('input,select,button')].map(el=>[el,el.disabled]),started=Date.now();
- generating=true;for(const [el]of controls)el.disabled=true;
- $('error').textContent='';$('actionError').textContent='';$('download').hidden=true;
- $('generate').textContent='正在生成…';
- const progress=()=>{$('actionStatus').textContent=`正在检查名单、校验输出并发布订阅… 已等待 ${Math.floor((Date.now()-started)/1000)} 秒，请勿重复点击。`;};progress();const ticker=setInterval(progress,1000);
+function schedule(){
+ return {enabled:$('autoEnabled').checked,intervalMinutes:$('autoInterval').valueAsNumber,verifiedSnapshot:$('verifiedSnapshot').checked};
+}
+async function publish(){
+ if(!initialized||generating||previewing||actionPending||showingResult)return;
+ if(tools&&!tools.checkEdit())return;
+ const submit=$('generate'),label=submit.textContent;
+ generating=true;$('main').inert=true;submit.disabled=true;$('status').textContent='';
+ $('error').textContent='';
  try{
-  await queue;
-  const r=await api('export',{token,...previewData.risks?.length?{confirm:token}:{}}),blob=await r.blob();
-  if(downloadUrl)URL.revokeObjectURL(downloadUrl);
-  downloadUrl=URL.createObjectURL(blob);const a=$('download');a.href=downloadUrl;a.download=filename;a.hidden=false;a.click();
-  $('status').textContent=clientName+' 配置已校验并发布。';
-  $('actionStatus').textContent=capability?.experimental?'已发布实验性配置并发起下载。'+capability.importMode:'发布成功，已发起浏览器下载。各设备可刷新原订阅链接，无需重新导入。';
-  previewData=null;
- }catch(e){
-  if(['EXPORT_PREVIEW_CHANGED','EXPORT_PREVIEW_BLOCKED'].includes(e.code))previewData=null;
-  $('actionStatus').textContent='本次操作未完成；请按下方提示处理。';fail(e);
- }finally{
-  clearInterval(ticker);generating=false;for(const [el,disabled]of controls)el.disabled=disabled;
-  $('generate').textContent='生成并发布';$('generate').disabled=!previewData||!!previewData.errors.length;await refreshState(false,true).catch(publicationFail);
+  if(!$('autoInterval').checkValidity())throw Error('请在自动更新中填写 1 到 10080 分钟的整数。');
+  submit.textContent='正在优选与检查…';
+  await save();
+  const p=await (await api('export-preview',{compact:true})).json();
+  if(p.errors.length){
+   const errors=readablePinErrors(p.errors);
+   if(!ordinary&&capability?.single&&!draft.fixedBack){
+    $('advanced').open=$('nodes').open=true;
+    throw Error('此客户端需要固定一个出口。请在节点选择中指定后置后再发布。');
+   }
+   throw Error(/没有达标节点|没有符合条件的留存节点/.test(errors[0])?errors[0]:errors.slice(0,2).join(' ')+' 请检查节点选择或配置预览。');
+  }
+  if(p.risks.length&&!confirm(p.risks.join('\n')+'\n确认发布这份配置？')){
+   $('status').textContent='已取消发布，草稿已保留。';
+   return;
+  }
+  submit.textContent='正在发布…';
+  await api('export-publish',{token:p.token,editVersion,...p.risks.length?{confirm:p.token}:{},
+   ...autoDirty||creating||initial.recommendOnPublish?{automation:schedule()}:{}});
+  dirty=false;autoDirty=false;showingResult=true;
+  location.replace(editorURL()+'&result=1&success=1');
+ }catch(e){fail(e);}
+ finally{
+  generating=false;submit.disabled=showingResult;submit.textContent=label;$('main').inert=false;
  }
-};
+}
 window.addEventListener('pagehide',()=>{
- if(initialized&&dirty&&draft)fetch(routeURL('export-draft'),{...postOptions({settings:collect(),editVersion}),keepalive:true}).catch(()=>{});
+ if(initialized&&!pending&&dirty&&draft&&!generating)fetch(routeURL('export-draft'),{...postOptions({settings:collect(),editVersion}),keepalive:true}).catch(()=>{});
+ $('qrClose').click();
 });
+async function leave(url){
+ if(tools&&!tools.checkEdit())return;
+ if(autoDirty&&!confirm('自动更新计划尚未保存，放弃修改并离开？'))return;
+ $('main').inert=true;
+ try{
+  if(dirty)await save();else await queue;
+  location.assign(url);
+ }catch(e){$('main').inert=false;fail(e);}
+}
 
 let publication,importTimer,importDeadline=0;
 const publicationFail=e=>{$('publicationError').textContent=e.message;};
@@ -723,6 +785,17 @@ async function refreshPublication(){
  $('copyFunnel').disabled=!publication.ready||!publication.links?.funnel;
  $('copyLocal').disabled=!publication.ready;$('copyTail').disabled=!publication.ready||!publication.links.tailscale;
  $('importClash').disabled=target!=='mihomo'||!publication.ready;$('publishedDownload').hidden=!publication.ready;
+ if(showingResult){
+  $('importTarget').querySelector('option[value="tailscale"]').disabled=!publication.links.tailscale;
+  const kind=capability?.mobile?(publication.links.tailscale?'tailscale':'funnel'):'local';
+  const primary=$('copyPrimary');
+  primary.hidden=!publication.ready||!publication.links[kind];
+  primary.textContent=kind==='funnel'?'复制公网订阅链接':'复制订阅链接';
+  primary.onclick=()=>copyLink(kind);
+  $('vergeImport').hidden=target!=='mihomo'||!publication.client?.hasCurrent;
+  if(!$('vergeImport').hidden)$('resultLinks').prepend($('vergeImport'));
+  if(primary.hidden)$('publishedDownload').className='download-primary';
+ }
  return publication;
 }
 const linkNames={local:'本机',tailscale:'Tailscale 私网',funnel:'公网'};
@@ -736,6 +809,7 @@ async function copyLink(kind){
   await navigator.clipboard.writeText(link);
   $('publicationError').textContent='';
   $('publicationStatus').textContent='已复制'+linkNames[kind]+'订阅链接。';
+  $('importStatus').textContent=$('publicationStatus').textContent;
  }catch(e){publicationFail(Error('复制失败，请检查浏览器剪贴板权限；可重试。'));}
 }
 for(const [id,kind] of [['copyLocal','local'],['copyTail','tailscale'],['copyFunnel','funnel']])$(id).onclick=()=>copyLink(kind);
@@ -789,46 +863,35 @@ function renderProbe(probe){
  }
 }
 const resultLabels={confirming:'等待再次确认优选名单',published:'已发布',unchanged:'配置未变',failed:'发布失败','rolled-back':'已回滚'};
-function renderProfiles(state){
- if(!state.profiles)return;
- const select=$('profileSelect');
- $('profileChoice').hidden=$('profileActions').hidden=false;
- $('profileLabel').textContent='发布订阅 · '+state.profiles.length+' 份';
- $('profileRename').hidden=$('profileDelete').hidden=!profileId;
- $('profileWarning').hidden=!state.unavailableProfiles;
- $('profileWarning').textContent=state.unavailableProfiles?'有 '+state.unavailableProfiles+' 份订阅无法读取。请检查加密文件与服务账户。':'';
- select.replaceChildren();
- for(const p of state.profiles){
-  const schedule=p.enabled?'每 '+p.intervalMinutes+' 分钟':'手动更新';
-  const status=p.publishedAt?'已发布 · '+schedule:'未发布';
-  select.add(new Option(p.name+' · '+status+(p.hasDraft?' · 有草稿':'')+(p.result==='failed'?' · 更新失败':''),p.id));
-  if(p.id===profileId)profileName=p.name;
- }
- select.value=profileId;
- document.title=profileName+' · 配置导出 · Network Monitor';
- for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理')+' · '+profileName;
-}
 function renderState(state){
  if(registry?.[target]?.native){
   $('outputFormat').disabled=!!state.lastAt;
   $('outputFormat').title=state.lastAt?'已发布，切换节点与完整配置请新建订阅':'';
  }
- renderProfiles(state);
+
+ profileName=state.profiles?.find(p=>p.id===profileId)?.name??'默认订阅';
+ $('restore').hidden=!state.lastAt;
+ const description=clientName+' · '+(ordinary?'普通代理':'链式代理');
+ if(!creating)$('editing').textContent=profileName.startsWith(description)?profileName:profileName+' · '+description;
+
  const a=state.automation;
- $('targetSummary').textContent=(state.lastAt?'已发布 '+time(state.lastAt):'尚未发布')+(a?.enabled?' · 每 '+a.intervalMinutes+' 分钟检查':' · 手动发布');
+
  if(!supported)return;
  renderProbe(state.probe);
  if(!a)return;
  const issues=state.sourceIssues??[];
  $('sourceHealth').textContent=issues.length?'来源异常 · '+issues.map(s=>s.name+'（'+s.error+'，上次成功 '+time(s.lastSuccessAt)+'）').join('、'):'';
  $('sourceHealth').className=issues.length?'warnings':'';
- if(!autoDirty){
+ if(!autoDirty&&(!creating||state===initial)){
+  if(state.recommendOnPublish&&!state.lastAt)Object.assign(a,state.recommendedSchedule);
   $('autoEnabled').checked=a.enabled;
   $('autoInterval').value=a.intervalMinutes;
   $('verifiedSnapshot').checked=!!a.verifiedSnapshot;
  }
- const unavailable=(!state.lastAt&&!a.enabled)||a.running;
+ updateSummaries();
+ const unavailable=!!a.running;
  for(const id of ['autoApply','autoEnabled','autoInterval','verifiedSnapshot'])$(id).disabled=unavailable;
+ $('autoApply').disabled=!state.lastAt||!!a.running;
  $('autoRun').disabled=!state.lastAt||a.running;
  $('rollback').disabled=!state.previousAt||a.running;
  $('rollbackInfo').textContent=state.previousAt?'上一版发布于 '+time(state.previousAt)+'，回滚会暂停自动发布并保留草稿。':'暂无可回滚的版本。';
@@ -839,7 +902,7 @@ function renderState(state){
  if(a.error)$('autoTime').textContent+=' · '+(errors[a.error]??'更新失败，继续提供上次有效版本。');
 }
 function invalidatePublishedPreview(){
- previewData=null;$('generate').disabled=true;$('download').hidden=true;
+ previewData=null;
  $('actionStatus').textContent='已发布版本变化，请重新预览后生成。';
 }
 async function refreshState(force=false,ownWrite=false){
@@ -848,7 +911,7 @@ async function refreshState(force=false,ownWrite=false){
  if(ownWrite)editVersion=state.editVersion;
  renderState(state);
  if(previewData&&previewData.lastAt!==state.lastAt)invalidatePublishedPreview();
- if(force||publication?.publishedAt!==state.lastAt||!publication)await refreshPublication();
+ if(showingResult&&(force||publication?.publishedAt!==state.lastAt||!publication))await refreshPublication();
 }
 async function action(route,body,progress,success){
  if(actionPending||previewing||generating)return;
@@ -871,21 +934,22 @@ async function action(route,body,progress,success){
      $('status').textContent=result.hasDraft?'已回滚，保留当前草稿。可用“恢复上次生成”载入回滚版本。':'已载入回滚版本。';
     }
    }
-   if(route!=='export-automation')await refreshPublication().catch(publicationFail);
+   if(showingResult&&route!=='export-automation')await refreshPublication().catch(publicationFail);
   }
+  if(!probe)window.dispatchEvent?.(new Event('subscriptions-changed'));
   feedback.textContent=route==='export-run'?'本次执行结果 · '+(resultLabels[result.automation.result]??'已提交'):success;
  }catch(e){
   error.textContent=e.message;feedback.textContent='';
-  if(!probe)await loadState().then(renderState).catch(()=>{});
+  if(!probe){await loadState().then(renderState).catch(()=>{});window.dispatchEvent?.(new Event('subscriptions-changed'));}
  }finally{
   $('main').inert=false;actionPending=false;
  }
 }
-$('verifiedSnapshot').onchange=$('autoEnabled').onchange=$('autoInterval').oninput=()=>{autoDirty=true;$('autoFeedback').textContent='计划有修改，保存后生效。';};
+$('verifiedSnapshot').onchange=$('autoEnabled').onchange=$('autoInterval').oninput=()=>{autoDirty=true;updateSummaries();$('autoFeedback').textContent='计划有修改，保存后生效。';};
 $('probeKernel').onchange=()=>{probeDirty=true;$('probeFeedback').textContent='尚未应用探测设置。';};
 $('probeApply').onclick=()=>action('probe-kernel',{kernel:$('probeKernel').value},'正在校验内核…','设置已保存，请查看后续采集轮次。');
 $('autoApply').onclick=()=>{
- $('autoOptions').open=true;
+
  if(!$('autoInterval').reportValidity())return;
  return action('export-automation',{enabled:$('autoEnabled').checked,verifiedSnapshot:$('verifiedSnapshot').checked,intervalMinutes:$('autoInterval').valueAsNumber},'正在保存计划…','计划已保存。');
 };
@@ -898,72 +962,6 @@ $('refreshState').onclick=async()=>{
  catch(e){$('autoError').textContent=e.message;}
  finally{$('refreshState').disabled=false;}
 };
-$('ordinaryTab').onclick=()=>switchExport(target,true);
-$('chainTab').onclick=()=>{
- if(capability&&!capability.chain){$('chainChoices').hidden=false;return;}
- return switchExport(target,false);
-};
-$('chooseMihomo').onclick=()=>switchExport('mihomo',false);
-$('chooseConcord').onclick=()=>switchExport('concord',false);
-$('target').onchange=()=>switchExport($('target').value,ordinary);
-$('profileSelect').onchange=()=>switchExport(target,ordinary,$('profileSelect').value);
-function editProfile(action){
- profileAction=action;
- $('profileError').textContent='';
- $('profilePrompt').textContent=action==='rename'?'新名称':'订阅名称';
- $('profileSave').textContent=action==='rename'?'保存名称':action==='copy'?'创建副本':'创建订阅';
- $('profileHint').textContent=action==='rename'?'原有订阅链接和发布计划保持不变。':
-  (action==='copy'?'复制当前配置，包括已保存的草稿和本地控制设置。':'从推荐设置开始。')+'新订阅需要单独发布，自动发布默认关闭。';
- $('profileName').value=action==='rename'?profileName:action==='copy'?profileName.slice(0,55)+' 副本':'';
- $('profileForm').hidden=false;
- $('profileName').focus();
- $('profileName').select();
-}
-for(const [id,action] of [['profileCreate','create'],['profileCopy','copy'],['profileRename','rename']])$(id).onclick=()=>editProfile(action);
-$('profileCancel').onclick=()=>{$('profileForm').hidden=true;$('profileError').textContent='';};
-$('profileForm').onsubmit=event=>{event.preventDefault();return manageProfile(profileAction);};
-$('profileDelete').onclick=()=>{
- if(profileId&&confirm('删除“'+profileName+'”？这份订阅的所有链接将失效，草稿、发布记录和自动更新计划将一并删除。此操作无法撤销。'))return manageProfile('delete');
-};
-async function manageProfile(action){
- if(actionPending||previewing||generating)return;
- if(action!=='rename'&&autoDirty&&!confirm('自动发布计划尚未保存，确定放弃计划修改并离开？'))return;
- actionPending=true;pollId++;$('main').inert=true;$('profileError').textContent='';
- try{
-  if(action==='delete'){clearTimeout(timer);await queue.catch(()=>{});}
-  else if(dirty)await save();else await queue;
-  const {id}=await (await api('export-profiles',{action,name:$('profileName').value})).json();
-  if(action==='rename'){
-   renderProfiles(await loadState());
-   $('profileForm').hidden=true;
-  }else{
-   dirty=false;
-   location.assign(exportPage(target,ordinary,id));
-  }
- }catch(e){$('profileError').textContent=e.message;}
- finally{actionPending=false;$('main').inert=false;}
-}
-async function switchExport(next,toOrdinary,id=''){
- if(next===target&&ordinary===toOrdinary&&id===profileId)return;
- $('profileSelect').value=profileId;
- $('target').value=target;
- if(tools&&!tools.checkEdit())return;
- if(autoDirty&&!confirm('自动发布计划尚未保存，确定放弃计划修改并离开？'))return;
- $('probeSettings').hidden=location.hash!=='#probeSettings';
- if(!$('probeSettings').hidden)$('probeSettings').querySelector('details').open=true;
- if(!initialized){location.assign(exportPage(next,toOrdinary,id));return;}
- $('main').inert=true;
- try{
-  if(dirty)await save();else await queue;
- }catch(e){
-  if(!confirm('当前草稿保存失败。仍要离开并放弃未保存的修改吗？')){$('target').value=target;$('main').inert=false;fail(e);return;}
-  dirty=false;
- }
- location.assign(exportPage(next,toOrdinary,id));
-};
-window.addEventListener('pageshow',event=>{
- if(event.persisted){$('target').value=target;$('profileSelect').value=profileId;$('main').inert=false;refreshState(true).catch(fail);}
-});
 function displayFormat(format){
  const base=registry[target];
  capability=base.native?.formats.includes(format)?base.native:base;
@@ -981,13 +979,9 @@ function setupClient(s){
  registry=s.clients;capability=registry?.[target];
  if(!capability){$('outputControls').hidden=$('scenarioPanel').hidden=$('sceneField').hidden=true;return;}
  const c=capability;
- for(const [id,item]of Object.entries(registry))if(!item.legacy){
-  const opt=new Option(item.label+(ordinary?'':' · '+(item.chain?item.chainEvidence?.doubleHop?'双跳已验证':'实验性':'暂不支持')),id);
-  opt.disabled=!ordinary&&!item.chain;$('target').add(opt);
- }
- $('target').value=target;
+ clientName=c.label.split(' · ')[0];
  if(extended){
-  clientName=c.label;
+
   for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理');
   filename='network-monitor-'+(ordinary?'ordinary-':'')+target+(profileId?'-'+profileId:'')+'.'+c.extension;
   $('publishedDownload').download=filename;
@@ -1031,21 +1025,20 @@ function setupClient(s){
  $('localOptions').hidden=!c.legacy;
 }
 async function start(){
- $('main').inert=true;$('target').value=target;
- $('ordinaryTab').setAttribute('aria-pressed',String(ordinary));
- $('chainTab').setAttribute('aria-pressed',String(!ordinary));
- for(const el of document.querySelectorAll('[data-client]'))el.textContent=clientName+(ordinary?' · 普通代理':' · 链式代理');
+ $('main').inert=true;
  for(const id of ['vergeImport','vergeHelp','vergeDirect'])$(id).hidden=target!=='mihomo';
  $('flclashHelp').hidden=!concord;
  $('publishedDownload').href=routeURL('export-download');$('publishedDownload').download=filename;
  $('preview').disabled=true;$('generate').disabled=true;
  try{
   const s=await loadState();
-  editVersion=s.editVersion;
+  if(params.has('result')&&s.lastSettings)s.settings=s.lastSettings;
+  initial=s;editVersion=s.editVersion;
   setupClient(s);
   if(typeof setupTools==='function'&&capability)tools=setupTools({$,E,state:s,ordinary,getDraft:()=>draft,getClient:()=>capability,api,loadState,changed,chooseMode});
   addPolicyOptions($('policy-type'));
   if(ordinary){
+   $('ordinaryModes').append($('modePicker'));
    const {ordinaryEditor}=await import('./ordinary-editor.mjs');
    ordinaryUI=ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft:()=>draft,changed,showPolicy});
   }
@@ -1053,33 +1046,96 @@ async function start(){
   if(!supported){
    $('probeSettings').hidden=false;$('probeSummary').textContent=restartHint;
    $('automation').hidden=true;
-   $('target').querySelector('[value="concord"]').disabled=true;
+
    $('routingMode').querySelector('[value="per-back"]').disabled=true;
   }
   templates(s.templates);fill(s.settings);renderState(s);
   initialized=true;
-  $('target').disabled=false;$('preview').disabled=false;
-  $('status').textContent=s.hasDraft?'已恢复未生成的草稿。':s.lastAt?'已恢复上次成功生成设置。':'已载入推荐范围。';
-  await refreshPublication().catch(publicationFail);
-  $('main').inert=false;
-  await preview({saveDraft:false});
- }catch(e){
-  fail(e);
-  if(!initialized){
-   for(const id of ['ordinaryTab','chainTab'])$(id).disabled=false;
-   for(const section of document.querySelectorAll('main > section'))section.hidden=true;
-   $('status').textContent='无法载入 '+clientName+' 设置。';
-   const link=E('a',profileParams.length?'返回默认订阅':concord?'返回 Clash Verge 配置':'重新加载');
-   link.href=profileParams.length?exportPage(target,ordinary):'/chain-export';$('status').append(link);
-   if(!concord&&e.code==='EXPORT_TARGET_UNAVAILABLE'){
-    const other=E('a','打开 FlClash 配置');other.href='/chain-export?target=concord';$('status').append(' · ',other);
-   }
-  }
+  $('preview').disabled=$('generate').disabled=false;
+  $('categories').hidden=false;
+
+
+  setupDetails();
  }finally{$('main').inert=false;}
  if(initialized&&supported)setInterval(async()=>{
-  if(document.hidden||polling||actionPending||previewing||generating)return;
+  if(document.hidden||pending||polling||actionPending||previewing||generating)return;
   polling=true;
   try{await refreshState();}catch(e){$('autoError').textContent='状态刷新失败。'+e.message;}finally{polling=false;}
  },30000);
 }
-await start();
+
+
+function setupDetails(){
+ let loading;
+ // Rank and pin controls share one snapshot. No inventory fetch on landing.
+ async function inventory(){
+  if(snapshot&&snapshot.settings.window===$('window').value)return;
+  loading??=(async()=>{
+   if(dirty)await save();
+   const p=await (await api('export-preview',{})).json();
+   members=p.members;snapshot=p;tools?.preview(p);
+  })().finally(()=>{loading=null;});
+  await loading;
+ }
+ for(const id of ['nodes','rankDetails','pins','legacyOverrides','businessPanel','review']){
+  $(id).ontoggle=async()=>{
+   if(!$(id).open||generating)return;
+   try{
+    if(id==='review'){
+     if(!previewData)await preview({saveDraft:dirty});
+     return;
+    }
+    if(id==='nodes'&&(ordinary||draft.exitMode!=='fixed'&&!capability.single))return;
+    if(id==='businessPanel')tools?.renderBusiness();
+    await inventory();
+    if(id==='rankDetails')renderEditor(snapshot,!!previewData);
+    if(id==='pins')renderMembers();
+    if(id==='legacyOverrides')renderPolicyOverrides();
+   }catch(e){fail(e);}
+  };
+ }
+ $('exitMode').addEventListener('change',()=>inventory().catch(fail));
+ $('choosePairs').addEventListener('click',()=>{
+  $('nodes').open=$('rankDetails').open=true;
+  $('rankDetails').scrollIntoView?.({block:'nearest'});
+ });
+ $('rankWindow').addEventListener('change',()=>{
+  if($('rankDetails').open)inventory().then(()=>renderEditor(snapshot)).catch(fail);
+ });
+ $('groupScope').addEventListener('change',()=>{
+  if(draft.groupScope==='custom')$('rankDetails').open=true;
+ });
+ $('defaults').onclick=async()=>{
+  if(!tools?.checkEdit()||!confirm('将当前草稿与更新计划恢复为推荐设置？已发布的版本和链接保持不变，重新发布后生效。'))return;
+  try{
+   const base=initial.recommended;
+   const locked=initial.lastAt&&registry[target].native&&registry[target].nodes&&initial.lastSettings.format!==base.format;
+   if(locked)throw Error('这份订阅已绑定节点格式。请使用节点选择中的重置推荐范围，或新建完整配置订阅。');
+   const value=structuredClone(base);
+   value.local.secret='';
+   snapshot=null;members=[];
+   fill(value);tools.formatChanged();
+   $('autoEnabled').checked=true;$('autoInterval').value=initial.recommendedSchedule.intervalMinutes;
+   $('verifiedSnapshot').checked=false;autoDirty=true;
+   for(const panel of document.querySelectorAll('.category'))panel.open=false;
+   changed();
+  }catch(e){fail(e);}
+ };
+}
+async function showResult(item){
+ showingResult=true;
+ const {enabled,intervalMinutes,count}=item;
+ const c=clientName+' · '+(ordinary?'普通代理 · '+count+' 个节点':'链式代理 · '+count+' 个出口');
+ $('pageTitle').textContent=params.has('success')?'发布成功':'订阅详情';
+ $('resultName').textContent=profileName;
+ $('resultInfo').textContent=(profileName.startsWith(clientName+' · '+(ordinary?'普通代理':'链式代理'))?c.split(' · ').at(-1):c)+' · '+(enabled?'每 '+intervalMinutes+' 分钟更新':'手动更新');
+ $('modify').href=editorURL();
+ $('publication').hidden=false;
+ $('tutorial').textContent=capability.importMode+'。在客户端添加订阅地址并开启定时刷新。下载的文件含节点凭据，请妥善保管。';
+ const links=$('resultLinks');
+ links.append($('publishedDownload'),$('qrTail'),$('qrPublic'),$('qrClose'));
+ $('publishMore').prepend($('publicationStatus'),$('copyLocal').parentElement,$('funnelHelp'));
+ $('publication').insertBefore($('qrCanvas'),$('publishMore'));
+ if(params.has('reset'))$('publishMore').open=$('resetPanel').open=true;
+ await refreshPublication();
+}

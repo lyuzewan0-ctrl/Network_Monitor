@@ -68,23 +68,26 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   const origin='http://127.0.0.1:'+f.ports.web,errors=[];
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')||r.request().url().startsWith('blob:')?r.continue():r.abort());
   page.on('pageerror',e=>errors.push(e.name));
-  const ready=()=>page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('预览已更新'));
+  const ready=async()=>{
+   await page.click('#advanced>summary');await page.waitForSelector('#categories');
+   for(const id of ['more','nodes','templates'])await page.click('#'+id+'>summary');
+  };
   await page.goto(origin+'/chain-export?target=shadowrocket');await ready();
   await page.click('#chainMatrix summary');
   assert.equal(await page.locator('.evidence-row').count(),14);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  await page.click('#profileCreate');await page.fill('#profileName','测试原生配置');await page.click('#profileSave');
-  await page.waitForURL(/profile=/);await ready();
+  await page.selectOption('#exitMode','fixed');await page.selectOption('#fixedBack',fixedBack);
+  await page.click('#review>summary');
+  await page.waitForFunction(()=>document.querySelector('#actionStatus').textContent.includes('就绪'));
   const id=new URL(page.url()).searchParams.get('profile');
   const publication=()=>f.control('/profiles/'+id+'/publication-state?target=shadowrocket');
-  await page.selectOption('#exitMode','fixed');await page.selectOption('#fixedBack',fixedBack);
-  await page.click('#preview');await page.waitForSelector('#generate:enabled');
   page.once('dialog',d=>d.dismiss());
   await page.click('#generate');
-  assert.equal((await publication()).ready,false);
+  await page.waitForSelector('#generate:enabled');assert.equal((await publication()).ready,false);
   page.on('dialog',d=>d.accept());
   const publish=async()=>{
-   const [file]=await Promise.all([page.waitForEvent('download'),page.click('#generate')]);
+   await page.click('#generate');
+   const [file]=await Promise.all([page.waitForEvent('download'),page.click('#publishedDownload')]);
    assert.ok(file.suggestedFilename().endsWith('.conf'));
    const output=await readFile(await file.path(),'utf8');await file.delete();
    assert.match(output,/close-if-proxy-chain-missing = true/);
@@ -92,10 +95,12 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   };
   const first=await publish(),link=(await publication()).links.local;
   assert.equal((await f.read(link)).raw,first);
-  await page.selectOption('#policy-type','fallback');
-  await page.click('#preview');await page.waitForSelector('#generate:enabled');
+  await page.click('#modify');await page.click('#strategy>summary');
+  assert.equal(await page.inputValue('#policy-type'),'fallback');
+  await page.selectOption('#policy-type','select');
   const second=await publish();
   assert.notEqual(first,second);assert.equal((await f.read(link)).raw,second);
+  await page.click('#modify');await page.click('#updates>summary');
   await page.getByText('版本回滚',{exact:true}).click();await page.click('#rollback');
   await page.waitForFunction(()=>document.querySelector('#autoFeedback').textContent.includes('回滚成功'));
   assert.equal((await f.read(link)).raw,first);

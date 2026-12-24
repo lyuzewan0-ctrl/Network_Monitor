@@ -54,6 +54,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   $('providerInfo').textContent=[...t.providers,...t.issues,...t.changes].join(' · ');
  }
  function renderBusiness(){
+  if(!$('businessPanel').open)return;
   const s=getDraft(),box=$('business'),locked=isFixed(s);
   const allowDirect=ordinary||client.legacy&&!locked&&!state.presets[s.scene];
   const items=[['off','未单独设置，继续匹配'],['proxy','明确走默认代理'],...allowDirect?[['DIRECT','显式直连']]:[],['REJECT','拒绝'],
@@ -244,7 +245,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   $('copyLocal').hidden=!!client.mobile;
   $('mobileHint').textContent=client.mobile&&!link('tailscale')&&!link('funnel')?
    '尚未配置跨设备地址。手机无法使用发布电脑的回环链接。可先下载文件，或配置受信私网。':
-   '二维码包含完整订阅令牌，仅在本机生成。供客户端添加订阅使用。';
+   '';
   for(const [id,kind] of [['qrTail','tailscale'],['qrPublic','funnel']]){
    const url=link(kind),button=$(id);button.hidden=!p.ready||!url;
    button.onclick=()=>{
@@ -262,7 +263,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  }
  return {render,renderLibrary,publication,selectTemplate,checkEdit,
   formatChanged(){client=getClient();renderLibrary(library);render();},
-  preview(p){latest=p;render();},
+  preview(p){latest=p;render();},renderBusiness,
   describe(p){return [p.template?p.template.name+' · '+p.template.hash.slice(0,8):state.scenes[p.scene]??'简洁模式',
    'DNS · '+dnsNames[p.dnsMode], '跳过 '+p.skipped.reduce((sum,x)=>sum+x.count,0)+(ordinary?' 个不兼容节点':' 条不兼容组合')].join('　');}};
 }

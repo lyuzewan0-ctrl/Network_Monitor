@@ -53,7 +53,7 @@ test('preview prevents duplicate clicks and reports failure, then allows a succe
  assert.equal(h.elements.get('preview').disabled,true);await h.run();assert.equal(calls,1);assert.equal(saves,1);
  release();await assert.rejects(first,/TIMEOUT/);
  assert.match(h.elements.get('actionStatus').textContent,/预览未完成/);
- assert.equal(h.elements.get('preview').disabled,false);assert.equal(h.elements.get('generate').disabled,true);
+ assert.equal(h.elements.get('preview').disabled,false);assert.equal(h.elements.get('generate').disabled,false);
  await h.run();assert.equal(calls,2);assert.equal(h.elements.get('generate').disabled,false);assert.equal(h.elements.get('actionStatus').textContent,'ready');
 });
 

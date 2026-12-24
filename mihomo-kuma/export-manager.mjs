@@ -94,6 +94,11 @@ const automaticErrors=new Set(['EXPORT_KERNEL_INCOMPATIBLE','EXPORT_PREVIEW_BLOC
 const needsConsent=(c,s)=>c.experimental||c.experimentalTemplates&&Object.hasOwn(presets,s.scene);
 const experimentalWarning=c=>!c.chain||c.experimentalTemplates?'实验性完整配置 · '+c.label+' · '+c.version+'，待真机验证。请先核对客户端导入、分流和刷新行为。确认后开放本实例下载和订阅。':'实验性链式配置 · '+c.label+' · '+c.version+'。客户端可能忽略链路字段，须先在隔离环境核对两跳和全部失效行为。确认后开启本实例的配置下载和订阅。'+
  (c.validator==='shadowrocket'?'「核对两跳」组首项为 REJECT，每次导入或刷新后先核对「代理通过」，勿直接启用。':'');
+const checkedSchedule=({enabled,intervalMinutes,verifiedSnapshot=false},startAt)=>{
+ if(typeof enabled!=='boolean'||typeof verifiedSnapshot!=='boolean'||!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>10080)throw Error('EXPORT_INVALID_SETTINGS');
+ return {enabled,intervalMinutes,verifiedSnapshot,startAt};
+};
+export const recommendedSchedule={enabled:true,intervalMinutes:60,verifiedSnapshot:false};
 const policyDefault={enabled:false,intervalMinutes:30,verifiedSnapshot:false};
 export class ExportManager{
  constructor(root,{target='mihomo',ordinary=false,vault=exportVault(root,target,ordinary),library,evidence=w=>readExportEvidence(root,w,undefined,ordinary),
@@ -136,7 +141,9 @@ export class ExportManager{
  }
  fresh(){
   const base=clientFor(this.target,this.ordinary),c=base.native??base;
+  const type=['smart','fallback'].find(t=>c.policies.includes(t))??c.policies[0];
   return this.normalize({guided:true,routingMode:'per-back',format:c.formats[0],scene:c.nodes?'legacy':'smart',
+   policy:{type},window:'24h',allowNewAdmissions:false,dnsMode:'default',perBackLimit:c.single?1:5,
    exitMode:!this.ordinary&&c.single?'fixed':'pool',
    customRules:[],...this.ordinary&&c.single?{selectionMode:'global',totalLimit:1,globalGroup:false,regionGroups:false}:{}});
  }
@@ -219,7 +226,7 @@ export class ExportManager{
  }
  status(){
   const last=this.state.last;
-  return {clients:registryFor(this.ordinary),scenes,presets,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
+  return {recommendOnPublish:!!this.state.recommendOnPublish,recommended:publicSettings(this.fresh()),recommendedSchedule,clients:registryFor(this.ordinary),scenes,presets,catalog,defaults:Object.fromEntries(Object.keys(scenes).map(key=>[key,defaultsFor(key)])),target:this.target,ordinary:this.ordinary,settings:publicSettings(this.current()),hasDraft:!!this.state.draft,lastAt:last?.at??null,
    previousAt:this.state.previous?.at??null,automation:this.automation(),editVersion:this.editVersion(),
    publishedPaths:(last?.selected??[]).flatMap(({id,version})=>{
     const name=last.aliases?.['pair:'+id];
@@ -493,7 +500,7 @@ export class ExportManager{
   this.publishedLast=next.last;
   this.schedule=next.run;
  }
- async issue(prepared,s,reviewed,automatic){
+ async issue(prepared,s,reviewed,automatic,schedule){
   if(this.state.last&&!!clientFor(this.target,this.ordinary,s.format).nodes!==!!clientFor(this.target,this.ordinary,this.state.last.settings.format).nodes)
    throw Error('EXPORT_FORMAT_LOCKED');
   if(automatic&&prepared.healthy===false)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
@@ -542,30 +549,32 @@ export class ExportManager{
    this.checkExits(s,current.selection.selected);
   }
   const at=this.clock(),next={...this.state,run:{lastAt:at,result:changed?'published':'unchanged',error:null}};
+  if(schedule)next.automation=schedule;
   if(old&&changed)next.previous=old;
   const confirmed=s.templateId?{...s,templateHash:prepared.public.template.hash}:s;
   const regionFallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
   next.last={extensionHash:prepared.extensionHash,at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
   this.checkRecord(next.last);
-  if(!automatic){delete next.draft;delete next.draftAt;}
+  if(!automatic){delete next.recommendOnPublish;delete next.draft;delete next.draftAt;}
   await this.commit(next,changed);
   return output;
  }
- generate(token,confirm){return this.serial(async()=>{
+ generate(token,confirm,{editVersion,automation}={}){return this.serial(async()=>{
+  this.assertVersion(editVersion);
+  const schedule=automation===undefined?undefined:checkedSchedule(automation,this.clock());
   const reviewed=this.previews.get(token);
   if(!reviewed||this.clock()-reviewed.at>=900000)throw Error('EXPORT_PREVIEW_CHANGED');
   const s=this.current(),prepared=await this.prepare(s,reviewed);
   if(prepared.public.errors.length)throw Error('EXPORT_PREVIEW_BLOCKED');
   if(token!==prepared.public.token)throw Error('EXPORT_PREVIEW_CHANGED');
   if(prepared.public.risks.length&&confirm!==token)throw Error('EXPORT_CONFIRM_REQUIRED');
-  const output=await this.issue(prepared,s,reviewed,false);
+  const output=await this.issue(prepared,s,reviewed,false,schedule);
   this.previews.delete(token);return output;
  });}
  configureAutomation({enabled,intervalMinutes,verifiedSnapshot=false,editVersion}){return this.serial(async()=>{
   this.assertVersion(editVersion);
-  if(typeof enabled!=='boolean'||typeof verifiedSnapshot!=='boolean'||!Number.isInteger(intervalMinutes)||intervalMinutes<1||intervalMinutes>10080)throw Error('EXPORT_INVALID_SETTINGS');
+  const automation=checkedSchedule({enabled,intervalMinutes,verifiedSnapshot},this.clock());
   if(enabled&&!this.state.last)throw Error('EXPORT_NOT_GENERATED');
-  const automation={enabled,intervalMinutes,verifiedSnapshot,startAt:this.clock()};
   await this.persist({...this.state,automation,run:this.schedule});
   return this.status();
  });}

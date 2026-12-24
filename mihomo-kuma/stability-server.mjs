@@ -56,6 +56,7 @@ assets.set('/quality.css',['quality.css','text/css; charset=utf-8']);
 assets.set('/chain-export',['export.html','text/html; charset=utf-8']);
 assets.set('/ordinary-editor.mjs',['ordinary-editor.mjs','text/javascript; charset=utf-8']);
 assets.set('/export-tools.mjs',['export-tools.mjs','text/javascript; charset=utf-8']);
+assets.set('/publish.mjs',['publish.mjs','text/javascript; charset=utf-8']);
 assets.set('/export.js',['export.js','text/javascript; charset=utf-8']);
 assets.set('/export.css',['export.css','text/css; charset=utf-8']);
 for(const [url,file,type]of [['/exclusions','exclusions.html','text/html'],['/exclusions.js','exclusions.js','text/javascript'],['/exclusions.css','exclusions.css','text/css']])assets.set(url,[file,type+'; charset=utf-8']);
@@ -96,7 +97,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       const sub=(ordinary?url.pathname.replace('/ordinary/','/'):url.pathname).match(/^\/api\/subscriptions(?:\/(concord))?(?:\/profiles\/([0-9a-f]{24}))?(?:\/([a-z-]+))?$/);
       if(sub){
         const profileId=sub[2],route=sub[3]??'status',post=req.method==='POST';
-        const allowed=post?['settings','refresh','export','export-draft','export-preview','export-template','publication-reset','export-automation','export-run','export-rollback','export-profiles','probe-kernel']:['status','publication-state','export-state','export-download'];
+        const allowed=post?['settings','refresh','export','export-draft','export-preview','export-publish','export-template','publication-reset','export-automation','export-run','export-rollback','export-profiles','probe-kernel']:['status','publication-state','export-state','export-index','export-download'];
         if((!post&&req.method!=='GET')||!allowed.includes(route)||(ordinary||profileId)&&!/^(export|publication)/.test(route))return send(404,'NOT_FOUND');
         let input;
         if(post){

@@ -85,6 +85,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
    const target=exportTarget(prefix?'concord':query??input.target);
    if(!ordinary&&!clientFor(target).chain||url.searchParams.getAll('target').some(v=>v!==target)||query!==undefined&&query!==target||input.target!==undefined&&input.target!==target)throw Error('EXPORT_INVALID_TARGET');
    const key=ordinary?'ordinary-'+target:target;
+   if(req.method==='GET'&&pathname==='/export-index')return send(200,profiles.index());
    if(!profileId&&!clientFor(target).legacy)await ensure(ordinary,target);
    const exporter=exporters[profileId||key],publication=publications[profileId||key];
    if(profileId&&publication?.key!==key)return send(404,{error:'EXPORT_PROFILE_MISSING'});
@@ -108,16 +109,26 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
     if(route==='/probe-kernel')return send(200,await setProbeKernel(root,input.kernel));
     if(route==='/export-draft')return send(200,await exporter.draft(input));
     if(route==='/export-preview'){
-     const preview=(await exporter.prepare()).public;
+     if(input.editVersion!==undefined)exporter.assertVersion(input.editVersion);
+     const preview=(input.recommended?await exporter.prepare(exporter.fresh(),null,{remember:false}):await exporter.prepare()).public;
      for(const source of manager.report().sources){
       if(ordinary&&source.kind!=='front')continue;
       if(source.templateError)preview.warnings.push(source.name+'：最新完整模板尚未保存，当前模板仍为旧快照。');
       if(source.enabled&&source.pendingURL)preview.warnings.push(source.name+'：新地址尚未验证，此前的节点仍来自旧快照。');
       else if(source.enabled&&source.error)preview.warnings.push(source.name+'：来源更新失败，本次使用上一次有效快照。');
      }
+     if(input.compact){
+      const {token,risks,errors}=preview;
+      return send(200,{token,risks,errors});
+     }
      return send(200,preview);
     }
     if(route==='/export-template')return send(200,await templatesOwner().importTemplate(input,ordinary));
+    if(route==='/export-publish'){
+     if(!input.editVersion)throw Error('EXPORT_PREVIEW_CHANGED');
+     await exporter.generate(input.token,input.confirm,input);
+     return send(200,{published:true});
+    }
     if(route==='/export')return download(await exporter.generate(input.token,input.confirm),target,exporter.publishedLast.settings.format);
     if(route==='/export-automation'){await exporter.configureAutomation(input);return await state();}
     if(route==='/export-run'){await exporter.run();return await state();}

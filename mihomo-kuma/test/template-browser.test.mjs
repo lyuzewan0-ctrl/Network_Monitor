@@ -31,7 +31,10 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
   await f.control('/settings',{id,enabled:true,intervalMinutes:60,url:'https://fixtures.invalid/'+kind});
  }
  await f.service.tick();
- const ready=()=>page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('预览已更新'));
+ const ready=async()=>{
+  await page.waitForSelector('#categories');
+  for(const id of ['nodes','more','templates'])if(await page.isVisible('#'+id))await page.click('#'+id+'>summary');
+ };
  const saved=[];
  for(const [target,base] of Object.entries(clients))for(const ordinary of [true,false]){
   if(!ordinary&&!base.chain)continue;
@@ -43,6 +46,13 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
    const url=origin+'/chain-export?target='+target+'&profile='+id+(ordinary?'&kind=ordinary':'');
    await page.goto(url);await ready();
    const s=(await api('export-state')).settings,c=clientFor(target,ordinary,s.format);
+   assert.equal(s.policy.type,c.policies.includes('smart')?'smart':c.policies.includes('fallback')?'fallback':'select');
+   assert.equal(s.window,'24h');assert.equal(s.allowNewAdmissions,false);
+   assert.equal(s.dnsMode,'default');
+   if(!ordinary){
+    assert.equal(s.scope,'pool');assert.equal(s.perBackLimit,c.single?1:5);
+    assert.equal(s.routingMode,'per-back');assert.equal(s.groupScope,'all');
+   }else assert.equal(s.by,'risk');
    assert.equal(await page.inputValue('#outputFormat'),s.format);
    for(const width of [1280,390]){
     await page.setViewportSize({width,height:850});
@@ -50,17 +60,17 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
     assert.equal(await page.isVisible('#scenarioPanel'),!c.nodes);
     if(!ordinary)assert.equal(await page.isVisible('#fixedBack'),!!c.single);
    }
-   if(!ordinary&&c.single)await page.selectOption('#fixedBack',{index:1});
+   if(!ordinary&&c.single){await page.waitForSelector('#fixedBack option:nth-child(2)',{state:'attached'});await page.selectOption('#fixedBack',{index:1});}
    if(!c.nodes){
     assert.equal(await page.inputValue('#scene'),'smart');
     await page.selectOption('#scene','ai');
    }else await page.selectOption('#outputFormat','uri');
    const publish=async()=>{
-    await page.click('#preview');await page.waitForSelector('#generate:enabled');
-    const [file]=await Promise.all([page.waitForEvent('download'),page.click('#generate')]);
+    await page.click('#generate');await page.waitForSelector('#publishedDownload');
+    const [file]=await Promise.all([page.waitForEvent('download'),page.click('#publishedDownload')]);
     assert.ok(file.suggestedFilename().endsWith('.'+c.extension));
     const body=await readFile(await file.path(),'utf8');await file.delete();
-    await page.waitForFunction(()=>!document.querySelector('#profileCreate').disabled);
+    assert.equal(await page.isVisible('#copyPrimary'),true);
     return body;
    };
    const first=await publish(),{links}=await api('publication-state');
@@ -70,7 +80,7 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
    assert.equal(reply.headers['content-type'],c.mime+'; charset=utf-8');
    assert.ok(reply.headers['content-disposition'].endsWith('.'+c.extension+'"'));
    await f.read(links.local,304,{'If-None-Match':reply.headers.etag});
-   await page.reload();await ready();
+   await page.click('#modify');await ready();
    if(!c.nodes){
     assert.equal(await page.inputValue('#scene'),'ai');
     await page.selectOption('#scene','streaming');
@@ -91,6 +101,7 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
   await f.advance(3700000);
   const {id}=await f.control('/export-profiles?target=shadowrocket',{action:'create',name:'Mieru 实验'});
   await page.goto(origin+'/chain-export?target=shadowrocket&profile='+id);await ready();
+  await page.click('#review>summary');
   const details=page.locator('#previewBody details').filter({hasText:'跳过与阻断明细'});
   await details.locator('summary').click();
   assert.match(await details.innerText(),/snell/);
@@ -99,7 +110,8 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
    await page.setViewportSize({width,height:850});
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
-  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#generate')]);
+  await page.click('#generate');
+  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#publishedDownload')]);
   const output=await readFile(await download.path(),'utf8');await download.delete();
   assert.equal(output.match(/ = mieru,/g)?.length,2);
   assert.equal(output.match(/chain=前置/g)?.length,4);

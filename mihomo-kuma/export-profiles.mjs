@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {SourceVault} from './source-vault.mjs';
 import {ExportManager,exportTarget} from './export-manager.mjs';
+import {clients} from './export-clients.mjs';
 import {Publication,freshToken} from './publication.mjs';
 
 const defaultName='默认订阅';
@@ -83,6 +84,22 @@ export class ExportProfiles{
   }
   return this;
  }
+ index(){
+  // Public metadata only. Fetch bearer URLs separately, on demand.
+  const items=[];
+  for(const p of Object.values(this.publications)){
+   const e=p.exporter,last=e.publishedLast,id=e.profileId,record=this.records.get(id)?.data;
+   if(!record&&!last&&!e.state.draft&&!e.state.previous)continue;
+   const auto=e.automation(),selected=last?.selected??[];
+   items.push({id,name:record?.name??defaultName,target:p.target,ordinary:e.ordinary,
+    publishedAt:last?.at??null,previousAt:e.state.previous?.at??null,hasDraft:!!e.state.draft,
+    count:e.ordinary?selected.length:new Set(selected.map(n=>n.backKey??n.id.split('::')[1])).size,
+    enabled:auto.enabled,intervalMinutes:auto.intervalMinutes,result:auto.result,running:auto.running});
+  }
+  return {clients:Object.fromEntries(Object.entries(clients).map(([id,c])=>[id,{
+   name:c.label.split(' · ')[0],chain:!!c.chain,mobile:!!c.mobile
+  }])),unavailable:this.unavailable,items:items.sort((a,b)=>b.publishedAt-a.publishedAt)};
+ }
  list(key){
   return Object.values(this.publications).filter(p=>p.key===key).map(p=>{
    const e=p.exporter,id=e.profileId,record=this.records.get(id)?.data;
@@ -108,6 +125,13 @@ export class ExportProfiles{
    delete this.publications[id];delete this.exporters[id];
    return {id:''};
   }
+  const recommendOnPublish=action==='create'&&name===undefined;
+  if(recommendOnPublish){
+   const base=clients[source.target].label.split(' · ')[0]+(source.exporter.ordinary?' · 普通代理':' · 链式代理');
+   const used=new Set(this.list(key).map(p=>p.name.toLowerCase()));
+   name=base;
+   for(let i=2;used.has(name.toLowerCase());i++)name=base+' '+i;
+  }
   name=cleanName(name);
   if(this.list(key).some(p=>p.name.toLowerCase()===name.toLowerCase()&&!(action==='rename'&&p.id===id)))
    throw Error('EXPORT_PROFILE_DUPLICATE');
@@ -118,11 +142,11 @@ export class ExportProfiles{
   }
   if(action!=='create'&&action!=='copy')throw invalid();
   const newId=randomBytes(12).toString('hex'),vault=new SourceVault(this.root,'export-profile-'+newId);
-  const settings=action==='copy'?{draft:structuredClone(source.exporter.current()),draftAt:this.clock()}:{};
+  const settings=action==='copy'?{draft:structuredClone(source.exporter.current()),draftAt:this.clock()}:recommendOnPublish?{recommendOnPublish:true}:{};
   const access={token:freshToken(),createdAt:this.clock()};
   if(this.network.funnel)access.funnelToken=freshToken();
   await this.open(newId,vault,{id:newId,name,createdAt:this.clock(),target:source.target,
    ordinary:source.exporter.ordinary,settings,access},true);
-  return {id:newId};
+  return {id:newId,editVersion:this.exporters[newId].editVersion()};
  }
 }

@@ -7,7 +7,7 @@ const cards=[
 ];
 const order={risk:'稳定优先',latency:'低延迟优先',speed:'最近成功 · 旧版',avg:'所选均速',effectiveAvg:'有效均速',successAvg:'成功均速',successRate:'测速成功率',cv:'低波动优先'};
 export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft,changed,showPolicy}){
- const expanded=new Set();
+ const expanded=new Set(),seen=new Set();
  let last,valid=false;
  function controls(){
   const s=getDraft(),manual=s.selectionMode==='manual',regional=s.selectionMode==='region';
@@ -77,6 +77,10 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    if(!rows.length)continue;
    shown++;
    const rule=s.regionRules[code]??{},enabled=rule.enabled!==false;
+   if(manual&&!seen.has(code)){
+    seen.add(code);
+    if(all.some(n=>wanted.has(n.id)))expanded.add(code);
+   }
    const line=E('div'),body=E('div');line.className=rowClass;
    body.className='recipe-paths region-table';body.hidden=!expanded.has(code)&&!query;
    const display=()=>{

@@ -45,6 +45,24 @@ test('all qualified defaults, different capacities, exclusions, observation and 
  data.sources.b.nodes[1].present=false;
  assert.equal(pick().counts.pairs,1);
 });
+test('FlClash preview and automated update hold new paths even with early admissions enabled',async()=>{
+ const {data,e}=pool();
+ e.healthy=false;e.treeHealthy=true;
+ e.chain.batch.targets[0].retainedSample=false;
+ const manager=await new ExportManager('.',{target:'concord',clock:()=>now,library:()=>data,evidence:()=>e,
+  vault:{read:async()=>({}),write:async()=>{}},publish:async()=>{},validate:async()=>{}}).init();
+ await manager.draft({settings:{...manager.current(),allowNewAdmissions:true}});
+ const p=(await manager.prepare()).public;
+ assert.deepEqual(p.errors,[]);assert.equal(p.selected.length,17);
+ assert.ok(!p.selected.some(n=>n.id==='f1::b1'));
+ await manager.generate(p.token,p.token);
+ await manager.run();
+ const last=manager.publishedLast;
+ e.treeHealthy=false;e.issue='检测网卡不可用';
+ assert.ok((await manager.prepare()).public.errors.includes(e.issue));
+ await assert.rejects(manager.run(),/EVIDENCE/);
+ assert.equal(last,manager.publishedLast);
+});
 test('tree intent survives hidden results and membership changes in either pool',()=>{
  const {e,s,data,pick}=pool();
  const first=pick().choices[0];

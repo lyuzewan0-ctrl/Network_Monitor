@@ -112,7 +112,11 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         if(typeof target!=='string'||!Object.hasOwn(clients,target)||!ordinary&&!clients[target].chain||url.searchParams.getAll('target').some(v=>v!==target)||input?.target!==undefined&&input.target!==target)return send(400,'INVALID_TARGET');
         const prefix=(ordinary?'/ordinary':'')+(target==='concord'?'/concord':'')+(profileId?'/profiles/'+profileId:'');
         const suffix=clients[target].legacy?'':'?target='+target;
-        const r=await subscriptionClient(prefix+'/'+route+suffix,input);
+        let r;
+        try{r=await subscriptionClient(prefix+'/'+route+suffix,input);}catch(e){
+          if(!['EXPORT_REQUEST_TIMEOUT','SUBSCRIPTION_SERVICE_UNAVAILABLE'].includes(e.message))throw e;
+          return send(503,JSON.stringify({error:e.message}),{'Content-Type':'application/json'});
+        }
         if(post)invalidate();
         const file='network-monitor-'+filenameFor(target,ordinary,profileId,r.format);
         return send(r.status,r.body,{'Content-Type':r.type,...(['export','export-download'].includes(route)?{'Content-Disposition':'attachment; filename="'+file+'"'}:{})});

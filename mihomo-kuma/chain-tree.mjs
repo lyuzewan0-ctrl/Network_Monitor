@@ -4,7 +4,7 @@ import {digest} from './core.mjs';
 import {MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
 import {assigned,movable,omitted} from './stability-web/tree-plan.mjs';
 
-function groupsFor(s){
+export function groupsFor(s){
  const pref=s.settings.preferences;
  if(!pref?.enabled||!pref.groups)return [];
  return s.focus?.revision===s.settings.preferenceRevision?s.focus.plan:pref.groups;

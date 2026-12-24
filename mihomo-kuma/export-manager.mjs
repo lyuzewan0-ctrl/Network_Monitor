@@ -34,6 +34,25 @@ export function exportVault(root,target='mihomo',ordinary=false){
  if(ordinary)return new SourceVault(root,'export-ordinary-'+exportTarget(target));
  return new SourceVault(root,exportTarget(target)==='mihomo'?'export-settings':'export-'+target);
 }
+function collectionIssue(collection){
+ if(collection.ok)return null;
+ if(collection.sourceErrors?.length)return '普通池来源异常，请检查订阅来源后重试。';
+ if(collection.code==='PROBE_INTERFACE_UNAVAILABLE')return '检测网卡不可用，请检查网络连接，等待下一轮检测。';
+ if(collection.code==='COLLECTOR_STOPPED')return '普通池采集已停止，请检查监控服务。';
+ return '普通池最近一轮检测不完整，请等待下一轮后重试。';
+}
+export function chainIssue(chain,now,tree=false){
+ if(!chain?.batch?.targets.length)return null;
+ if(chain.state!=='running')return '链式采集已停止，请检查监控服务。';
+ if(chain.sourceError)return '链式来源异常，请检查订阅来源后重试。';
+ const r=chain.round,age=now-r?.completedAt;
+ if(!r||!Number.isFinite(age)||age<0||!(age<=Math.max(90000,r.periodMs*1.5))||r.session!==chain.producer?.session)
+  return '链式检测数据已过期，请等待采集恢复后重试。';
+ if(r.error||r.collectionErrors)return '链式池最近一轮检测不完整，请等待下一轮后重试。';
+ if(r.purpose==='recheck'||r.batchId!==chain.batch.id&&!(tree&&chain.batch.targets.some(t=>t.retainedSample)))
+  return '链式池正在轮换，请等待新一轮检测后重新预览。';
+ return null;
+}
 export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
  const now=asOf??Date.now();
  const file=path.join(root,'runtime','stability.sqlite');
@@ -57,19 +76,19 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
   if(days!==undefined)downloadEvidence(fileQuality,ordinary,'ordinary',days,now,exclusions,policy.quality.ordinary);
   else try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
   catch{return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
-  return {...ruleContext,ordinary,exclusions,reputation,lastRotationAt,healthy:report.collection.ok};
+  return {...ruleContext,ordinary,exclusions,reputation,lastRotationAt,healthy:report.collection.ok,issue:collectionIssue(report.collection)};
  }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.
  const chainNow=asOf??Date.now();
- const chain=chainReport({window,exportAdmissions:true,now:chainNow,exclusionFile:file},path.join(root,'runtime','chain.sqlite'));
- const round=chain?.round,age=chainNow-round?.completedAt;
- const healthy=report.collection.ok&&(!chain?.batch?.targets.length||chain.state==='running'&&!chain.sourceError&&
-  round?.batchId===chain.batch.id&&round.purpose!=='recheck'&&!round.error&&!round.collectionErrors&&age>=0&&age<=Math.max(90000,round.periodMs*1.5));
+ const chain=chainReport({window,exportOnly:true,exportAdmissions:true,now:chainNow,exclusionFile:file},path.join(root,'runtime','chain.sqlite'));
+ const ordinaryIssue=collectionIssue(report.collection);
+ const issue=ordinaryIssue??chainIssue(chain,chainNow,true);
+ const healthy=!ordinaryIssue&&!chainIssue(chain,chainNow);
  if(unreliable(chain?.ranking?.targets??[]))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
  if(policy.revision!==chain?.ruleRevision&&chain?.batch)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
  downloadEvidence(fileQuality,chain?.ranking?.targets??[],'chain',days,chainNow,exclusions,policy.quality.chain);
- return {...ruleContext,ordinary,exclusions,reputation,chain,healthy};
+ return {...ruleContext,ordinary,exclusions,reputation,chain,healthy,treeHealthy:!issue,issue};
 }
 function publicSettings(s){
  const result=structuredClone(s);delete result.local.secret;
@@ -265,7 +284,8 @@ export class ExportManager{
   const recipe=isFixed(s)&&!this.ordinary&&s.routingMode==='per-back'?
    {...s,guided:true,groupScope:'custom',selectedBacks:s.fixedBack?[s.fixedBack]:[]}:s;
   const selection=this.ordinary?selectOrdinary(data,evidence,s,this.clock()):selectExport(data,evidence,recipe,this.clock(),reviewed?.ids);
-  if(s.tree&&evidence.healthy===false)selection.errors.push('监控数据已过期，请待采集恢复后重试。');
+  const healthy=s.tree?evidence.treeHealthy??evidence.healthy:evidence.healthy;
+  if(s.tree&&healthy===false)selection.errors.push(evidence.issue??'监控数据已过期，请待采集恢复后重试。');
   if(evidence.speedError&&needsDownloads(s.filters))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
   if(this.ordinary&&evidence.speedError)selection.warnings.push('测速记录暂不可用，缺少测速的节点按稳定性排序。');
   // A disappeared, degraded, excluded or expired member cannot veto its
@@ -420,11 +440,11 @@ export class ExportManager{
    const stats=ranks.get(t.key),r=current&&stats?.configVersion===version?stats:null;
    const qualified=available.has(frontKey)&&available.has(back.key)&&pathEvidence(r,version,current,s.policy).policySource==='chain';
    const awaitingRotation=!!t.awaitingRotation;
-   const eligible=!r?.ruleFlags?.blockExport&&qualified&&(!awaitingRotation||s.allowNewAdmissions||s.routingMode!=='per-back');
+   const eligible=(!s.tree||t.retainedSample!==false)&&!r?.ruleFlags?.blockExport&&qualified&&(!awaitingRotation||s.allowNewAdmissions||s.routingMode!=='per-back');
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
-  return {guard,extensionHash,config,selection,reviewIds,viable,healthy:evidence.healthy,aliases:built.aliases,public:{...selection,
+  return {guard,extensionHash,config,selection,reviewIds,viable,healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    inventoryDays:days,ipEnabled:!!evidence.reputation?.enabled,monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),

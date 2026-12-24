@@ -12,6 +12,8 @@ import {ChainPool,fairMapLimit,runPool} from '../chain-pool.mjs';
 import {buildChainConfig,ChainTransport} from '../chain-transport.mjs';
 import {excludedSource} from '../source-catalog.mjs';
 import {chainReport,chainCSV} from '../chain-api.mjs';
+import {markRetainedSamples} from '../export-rotation.mjs';
+import {chainIssue} from '../export-manager.mjs';
 const HOUR=3600000,BASE=1700000000000;
 function metadata(){return {fronts:Array.from({length:50},(_,i)=>({key:'front'+String(i).padStart(2,'0'),sourceId:'front-source',name:'前置'+i,configVersion:'fv'+i})),backs:Array.from({length:20},(_,i)=>({key:'back'+String(i).padStart(2,'0'),sourceId:'back-source',name:'后置'+i,configVersion:'bv'+i})),selected:Array.from({length:45},(_,i)=>'front'+String(i).padStart(2,'0'))};}
 function fixture(t,{file=':memory:',settings={stageMs:HOUR,rotationMs:HOUR}}={}){
@@ -43,6 +45,30 @@ function fill(f,{fail=()=>false,count=60,duration=HOUR}={}){
   for(const t of b.targets)f.store.db.prepare('INSERT INTO chain_exits VALUES (?,?,?,?,?)').run(randomUUID(),t.key,t.configVersion,b.startedAt+duration,JSON.stringify({key:t.key,version:t.configVersion,at:b.startedAt+duration,verified:true,ip:'192.0.2.'+(Number(t.backKey?.slice(4)??0)+1)}));
 }
 function passChecks(f){const checks=f.campaign.recheckTargets();f.campaign.finishRechecks(checks.map(t=>({...t,kind:'success',code:'HTTP_204_VERIFIED',exitVerified:true})));return checks;}
+test('subscription ranking preserves path scores and only bridges fresh same-version admitted expansion samples',t=>{
+ const f=fixture(t),c=f.campaign,s=c.state();
+ const first=c.open(s,'steady',s.fronts.slice(0,2).map(n=>n.key),[s.backs[0].key],f.now,'initial');
+ c.save(s);fill(f);
+ const last=f.store.db.prepare('SELECT round_id FROM records ORDER BY detected_at DESC LIMIT 1').get();
+ const round={id:last.round_id,session:f.store.session,batchId:first.id,completedAt:f.now,periodMs:60000,purpose:'sample_and_recheck',collectionErrors:0};
+ f.store.meta('chainRound',round);
+ c.open(s,'steady',[...first.fronts,s.fronts[2].key],first.backs,f.now,'逐步补齐9×5');c.save(s);
+ const options={now:f.now,window:'24h'};
+ const report=c.report({...options,exportOnly:true});
+ assert.deepEqual(report.ranking.targets,c.report(options).ranking.targets);
+ assert.equal(report.evaluation,undefined);
+ markRetainedSamples(f.store,report);
+ const [a,b,added]=report.batch.targets;
+ assert.ok(a.retainedSample&&b.retainedSample);assert.equal(added.retainedSample,false);
+ assert.equal(chainIssue(report,f.now,true),null);
+ assert.match(chainIssue(report,f.now,false),/轮换/);
+ assert.match(chainIssue(report,f.now+90001,true),/过期/);
+ assert.match(chainIssue({...report,round:{...round,collectionErrors:1}},f.now,true),/不完整/);
+ assert.match(chainIssue({...report,round:{...round,session:'previous'}},f.now,true),/过期/);
+ a.configVersion='changed';b.observationBatches=[report.batch.id];
+ markRetainedSamples(f.store,report);
+ assert.match(chainIssue(report,f.now,true),/轮换/);
+});
 function promote(f){fill(f);f.campaign.advance();assert.equal(f.campaign.state().phase,'back_screen');fill(f,{fail:(target,n)=>Number(target.backKey.slice(4))>=5&&n%6===0});f.campaign.advance();assert.ok(f.campaign.state().pending);passChecks(f);assert.equal(f.campaign.state().phase,'steady');}
 
 test('9x5 transition preserves current observation, retains fronts, uses independent FIFO and commits only successful budget rechecks',t=>{

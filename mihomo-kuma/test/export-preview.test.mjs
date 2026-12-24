@@ -9,6 +9,38 @@ import {EventEmitter} from 'node:events';
 import {ReportService} from '../report-service.mjs';
 import {StabilityStore} from '../stability-store.mjs';
 import {subscriptionRequest} from '../subscription-api.mjs';
+import {createServer} from '../stability-server.mjs';
+
+test('Concord preview keeps timeout and service disconnect distinct without exposing unexpected errors',async t=>{
+ const store=new StabilityStore(':memory:');
+ let code;
+ const server=createServer(store,{subscriptionClient:async()=>{throw Error(code);}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>{server.close();store.close();});
+ for(code of ['EXPORT_REQUEST_TIMEOUT','SUBSCRIPTION_SERVICE_UNAVAILABLE','private detail']){
+  const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/subscriptions/concord/export-preview',
+   {method:'POST',headers:{'content-type':'application/json','x-rotation-control':'1'},body:'{}'});
+  assert.equal(r.status,503);
+  assert.equal((await r.json()).error,code==='private detail'?'ANALYSIS_UNAVAILABLE':code);
+ }
+});
+
+test('isolated preview releases the reader, coalesces identical reads and recovers after process failure',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'export-reader-'));await fs.mkdir(path.join(root,'runtime'));
+ new StabilityStore(path.join(root,'runtime/stability.sqlite')).close();
+ const service=new ReportService({files:{root},ttl:0,isolate:true,workerURL:new URL('../export-evidence-worker.mjs',import.meta.url)});
+ t.after(async()=>{await service.close();await fs.rm(root,{recursive:true,force:true});});
+ const read=()=>service.get('export',{window:'24h'});
+ const first=read(),worker=service.worker;
+ assert.notEqual(worker.pid,process.pid);assert.equal(first,read());
+ const other=service.get('export',{window:'6h'});
+ assert.equal(service.worker,worker);
+ assert.deepEqual((await first).ordinary,[]);await other;
+ assert.equal(service.worker,null);
+ const failed=read();service.worker.kill();
+ await assert.rejects(failed,/REPORT_WORKER_UNAVAILABLE/);
+ assert.deepEqual((await read()).ordinary,[]);
+});
 
 test('preview and freeze requests have time to finish; timeout is actionable and ordinary reads stay bounded',async t=>{
  let timeout,expire;

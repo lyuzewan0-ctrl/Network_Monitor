@@ -1,5 +1,28 @@
 import {sameObservation} from './observation-policy.mjs';
 
+// Expansion can commit a new batch immediately after each sampling round.
+// Only trust an uninterrupted path with an admitted sample in the adjacent
+// batch, never a recheck, a re-admission or even a soft version change.
+export function markRetainedSamples(store,report){
+ const {batch,round,producer}=report??{};
+ if(!batch||!round||batch.id===round.batchId||round.purpose!=='sample_and_recheck'||
+    !round.session||round.session!==producer?.session||round.completedAt>batch.startedAt)return;
+ const previous=store.db.prepare('SELECT ended_at FROM chain_batches WHERE id=?').get(round.batchId);
+ if(previous?.ended_at!==batch.startedAt)return;
+ const samples=store.db.prepare(`SELECT r.node_key,v.config_version,r.detected_at
+  FROM records r INDEXED BY records_round JOIN record_versions v ON v.id=r.id
+  JOIN chain_observations c ON c.id=r.id
+  WHERE r.round_id=? AND r.session=? AND c.batch_id=? AND c.purpose='sample'
+    AND r.admitted=1 AND r.provenance='production' AND r.exclusion IS NULL
+    AND r.kind IN ('success','timeout','connection_failure','http_status')`).all(round.id,round.session,round.batchId);
+ const byKey=new Map(samples.map(r=>[r.node_key,r]));
+ for(const t of batch.targets){
+  const r=byKey.get(t.key);
+  t.retainedSample=!!(r&&r.config_version===t.configVersion&&t.observationBatches?.includes(round.batchId)&&
+   t.observationSince<=r.detected_at&&r.detected_at<=round.completedAt);
+ }
+}
+
 // This is also the dashboard's "retained before last rotation" boundary.
 // With no completed rotation the ordinary ranking gates remain sufficient.
 export function awaitingRotation(enteredAt,lastRotationAt){

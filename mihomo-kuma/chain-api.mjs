@@ -1,7 +1,7 @@
 import {readBook} from './rule-store.mjs';
 import {existsSync} from 'node:fs';
 import {ChainStore,CHAIN_DB} from './chain-store.mjs';
-import {markChainAdmissions} from './export-rotation.mjs';
+import {markChainAdmissions,markRetainedSamples} from './export-rotation.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 
 // Open only on demand so starting the old dashboard cannot initialize, sample,
@@ -15,6 +15,7 @@ export function chainReport(options={},file=CHAIN_DB){
     store.db.exec('BEGIN');try{
       const report=new ChainCampaign(store,{check:options.check}).report(options);
       if(options.exportAdmissions)markChainAdmissions(store,report?.batch);
+      if(options.exportOnly)markRetainedSamples(store,report);
       return report;
     }finally{store.db.exec('COMMIT');}
   }finally{store.close();}

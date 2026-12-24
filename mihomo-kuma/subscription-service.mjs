@@ -15,7 +15,7 @@ import {ReportService} from './report-service.mjs';
 const safeCode=e=>/^(?:INVALID_SUBSCRIPTION_[A-Z_]+|SUBSCRIPTION_NOT_CONFIGURED|EXPORT_[A-Z_]+|PROBE_(?:KERNEL_INVALID|BINARY_INVALID|CHOICE_UNAVAILABLE))$/.test(e.message)?e.message:'SUBSCRIPTION_OPERATION_FAILED';
 export async function createSubscriptionService(root=ROOT,{subscriptions={},evidence,clock=Date.now}={}){
  // A single evidence worker and one source library serve both targets.
- const reports=new ReportService({files:{root},ttl:0,workerURL:new URL('./export-evidence-worker.mjs',import.meta.url)});
+ const reports=new ReportService({files:{root},ttl:0,isolate:true,workerURL:new URL('./export-evidence-worker.mjs',import.meta.url)});
  const exporters={},publications={};
  let network={};
  try{network=JSON.parse(await fs.readFile(path.join(root,'publication-network.json'),'utf8'));}

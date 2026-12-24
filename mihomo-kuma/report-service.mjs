@@ -1,9 +1,23 @@
 import {Worker} from 'node:worker_threads';
+import {fork} from 'node:child_process';
+
+// Heavy subscription reads must not count against the serving process's RSS
+// limit. Keep the same request coalescing and only one reader per queue.
+function isolatedReader(url,files){
+  const child=fork(url,[],{windowsHide:true,stdio:['ignore','ignore','ignore','ipc'],
+    execArgv:['--max-old-space-size=192'],serialization:'advanced'});
+  child.postMessage=({id,kind,options})=>child.send({id,kind,options,files});
+  child.terminate=()=>{
+    if(child.exitCode!==null||child.signalCode!==null||!child.pid)return;
+    return new Promise(resolve=>{child.once('exit',resolve);child.kill();});
+  };
+  return child;
+}
 
 // Coalesce identical reads; never reuse a result after a write or clock expiry.
 export class ReportService {
-  constructor({files,revision=()=>'',ttl=2000,clock=Date.now,workerURL=new URL('./report-worker.mjs',import.meta.url)}={}) {
-    Object.assign(this,{files,revision,ttl,clock,workerURL});
+  constructor({files,revision=()=>'',ttl=2000,clock=Date.now,workerURL=new URL('./report-worker.mjs',import.meta.url),isolate=false}={}) {
+    Object.assign(this,{files,revision,ttl,clock,workerURL,isolate});
     this.cache=new Map();this.pending=new Map();this.jobs=new Map();this.serial=0;this.epoch=0;this.closed=false;
   }
   invalidate(){this.epoch++;this.cache.clear();}
@@ -42,10 +56,15 @@ export class ReportService {
   }
   start(){
     if(this.worker)return this.worker;
-    const worker=new Worker(this.workerURL,{workerData:this.files,resourceLimits:{maxOldGenerationSizeMb:192}});
+    const worker=this.isolate?isolatedReader(this.workerURL,this.files):
+      new Worker(this.workerURL,{workerData:this.files,resourceLimits:{maxOldGenerationSizeMb:192}});
     this.worker=worker;
     worker.on('message',({id,value,error})=>{
       const job=this.jobs.get(id);if(!job)return;this.jobs.delete(id);
+      if(this.isolate&&!this.jobs.size){
+        this.worker=null;
+        worker.disconnect();
+      }
       if(Atomics.load(job.cancel,0))return job.reject(Error('REPORT_CANCELLED'));
       if(error)return job.reject(Error(error));
       let unchanged=false;try{unchanged=job.stamp===this.stamp();}catch{}

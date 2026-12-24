@@ -3,7 +3,7 @@ import {basicNotice} from './rule-model.mjs';
 import {currentRules,readBook} from './rule-store.mjs';
 import {normalizeQuality,decorate,filterEntries} from './rule-quality.mjs';
 import {independentDefaults,syncResidencies} from './chain-exploration.mjs';
-import {treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
+import {groupsFor,treeReport,treeSettings,treeBasis} from './chain-tree.mjs';
 import {preferences} from './chain-preferences.mjs';
 import {focusQuota,updateFocus,finishFocus} from './chain-focus.mjs';
 import {chainFronts,targetFronts,chainCapacity,validateCapacity,MAX_CHAIN_FRONTS,MAX_CHAIN_TARGETS} from './pool-capacity.mjs';
@@ -253,7 +253,7 @@ export class ChainCampaign{
     const s=this.state(),duration=batch.durationMs??(batch.phase==='steady'?s.settings.rotationMs:s.settings.stageMs);
     return this.summarize(batch,now,duration);
   }
-  ranking(batch=this.batch(),now=this.clock(),window='24h',evaluation){
+  ranking(batch=this.batch(),now=this.clock(),window='24h',evaluation,pathsOnly=false){
     if(!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
     const end=batch.endedAt??now,start=end-WINDOWS[window];
     const history=this.store.db.prepare('SELECT body,ended_at FROM chain_batches WHERE started_at<=? AND ended_at>? AND id<>? ORDER BY started_at DESC,rowid DESC').all(batch.startedAt,start,batch.id).map(r=>({...JSON.parse(r.body),endedAt:r.ended_at}));
@@ -279,14 +279,14 @@ export class ChainCampaign{
         JSON.stringify(t.observationBatches)===JSON.stringify(old.observationBatches)&&
         JSON.stringify(t.observationVersions)===JSON.stringify(old.observationVersions);
     });
-    const report=same?{...evaluation,targets:[...evaluation.targets],fronts:[...evaluation.fronts],backs:[...evaluation.backs]}:this.summarize({...batch,targets},now,WINDOWS[window]);
+    const report=same?{...evaluation,targets:[...evaluation.targets],fronts:[...evaluation.fronts],backs:[...evaluation.backs]}:this.summarize({...batch,targets},now,WINDOWS[window],pathsOnly);
     // Viewing a shorter window cannot complete an observation or choose members.
     delete report.complete;
     delete report.rotation;
     for(const key of ['targets','fronts','backs'])report[key].sort((a,b)=>Number(b.rankingEligible)-Number(a.rankingEligible)||(key==='targets'?compare:compareAdjusted)(a,b));
     return {...report,window};
   }
-  summarize(batch,now,duration){
+  summarize(batch,now,duration,pathsOnly=false){
     const s=this.state();
     const end=batch.endedAt??now,start=end-duration,window={now:end,duration,producer:this.store.meta('producer')};
     // Use the covering (config_version,id) index before fetching batch metadata.
@@ -306,11 +306,11 @@ export class ChainCampaign{
       const rawRecords=readPath(t,since);
       const realtime=rules.length?analyzeNode({...t,active:!batch.endedAt},rawRecords,events.filter(e=>e.at>since),window):null;
       const records=evaluationRecords(rawRecords,t,rules),successes=records.filter(r=>r.admitted&&r.provenance==='production'&&r.kind==='success'&&Number.isFinite(r.latency)).map(r=>r.latency);
-      for(const axis of ['front','back']){const key=t[axis+'Key'];if(key)latencies[axis].set(key,[...(latencies[axis].get(key)??[]),...successes]);}
+      if(!pathsOnly)for(const axis of ['front','back']){const key=t[axis+'Key'];if(key)latencies[axis].set(key,[...(latencies[axis].get(key)??[]),...successes]);}
       const node={...t,active:!batch.endedAt,first_seen:t.observationSince??batch.startedAt},boundaries=events.filter(e=>e.at>since);
       const score=input=>analyzeNode(node,input,boundaries,{...window,exclusions:rules});
       const {timeline,...analysis}=withEvidence(score(records),records,t,end);
-      if(batch.backs.length){
+      if(!pathsOnly&&batch.backs.length){
         indexRounds(rounds,records,paths.length,batch.targets.length);
         paths.push({target:t,since,raw:analysis,score});
       }
@@ -334,6 +334,8 @@ export class ChainCampaign{
       decorate(this.store,'chain',rows,end,policy);
       for(const path of paths)path.raw=rows.find(r=>r.key===path.target.key);
     }
+    // Exports use path scores, never partner-adjusted endpoint aggregates.
+    if(pathsOnly)return {targets:rows,fronts:[],backs:[]};
     const commonMatrix=batch.fronts.length>=2&&batch.backs.length>=5&&batch.fronts.length*batch.backs.length===rows.length&&
       batch.fronts.every(f=>batch.backs.every(b=>rows.filter(r=>r.frontKey===f&&r.backKey===b).length===1));
     const decisionExclusionHold=blocksEvaluation(this.store,start,end);
@@ -552,10 +554,18 @@ export class ChainCampaign{
       return {...e,manualExcluded:t?!this.allowed(t,e.at,this.clock(),state):false};
     }).filter(Boolean);
   }
-  report({now=this.clock(),batchId,window,table=false}={}){
+  report({now=this.clock(),batchId,window,table=false,exportOnly=false}={}){
     if(window!==undefined&&!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
     const s=this.state();if(!s)return {state:'not_started'};
     const batch=this.batch(batchId??s.batchId);if(!batch)return null;
+    if(exportOnly){
+      const producer=this.store.meta('producer'),round=this.store.meta('chainRound');
+      const ranking=this.ranking(batch,now,window,undefined,true);
+      return {batch,ranking,round,producer,sourceError:s.sourceError,settings:s.settings,
+        state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',
+        ruleRevision:currentRules(this.store).revision,tree:s.unified?{groups:groupsFor(s)}:null,
+        exits:this.latestExits({state:s})};
+    }
     const evaluation=this.evaluation(batch,now),producer=this.store.meta('producer'),exits=this.latestExits({targets:table?batch.targets:null,state:s}).map(exit=>{
       const target=batch.targets.find(t=>t.key===exit.key&&t.configVersion===exit.version);
       return target?{...exit,...chainRegionReport(target,exit,now,s.settings.exitEveryMs)}:exit;

@@ -86,6 +86,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  if(reviewedIds&&!s.tree){s.mode='fixed';s.fixedPairs=reviewedIds;}
  const perBack=s.routingMode==='per-back',rules=evidence.exclusions??[];
  const independent=perBack&&s.independent;
+ const unconfirmed=new Set(targets.filter(t=>t.retainedSample===false).map(t=>t.key));
  const waiting=new Set(targets.filter(t=>t.awaitingRotation).map(t=>t.key));
  let held=0;
  const currentTargets=new Map(targets.map(t=>[t.key,t.configVersion]));
@@ -129,7 +130,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
     continue;
    }
    if(s.tree){
-    if(!current||r?.failureRate===1){excluded.evidence++;continue;}
+    if(!current||unconfirmed.has(key)||r?.failureRate===1){excluded.evidence++;continue;}
     if(!s.allowNewAdmissions&&(waiting.has(key)||r?.observationDueAt>now)){held++;continue;}
    }
    const region=verified?chainRegionReport({...subject,configVersion:version},proof,now,freshMs).region:null;

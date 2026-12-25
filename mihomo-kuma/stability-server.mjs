@@ -1,3 +1,4 @@
+import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {currentRules} from './rule-store.mjs';
 import {config} from '../network-monitor.config.cjs';
 import {createHash} from 'node:crypto';
@@ -46,6 +47,7 @@ assets.set('/subscriptions.js',['subscriptions.js','text/javascript; charset=utf
 for(const route of ['/','/chain','/subscriptions','/history'])assets.set(route,['workspace.html','text/html; charset=utf-8']);
 for(const file of ['node-filter','filter-editor','selection-tree','selection-editor'])
  assets.set('/'+file+'.mjs',[file+'.mjs','text/javascript; charset=utf-8']);
+assets.set('/pool-draft.mjs',['pool-draft.mjs','text/javascript; charset=utf-8']);
 assets.set('/pool.mjs',['pool.mjs','text/javascript; charset=utf-8']);
 assets.set('/pool.css',['pool.css','text/css; charset=utf-8']);
 assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf-8']);
@@ -94,7 +96,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         if(req.method==='POST'){
           if(req.headers['content-type']!=='application/json'||req.headers['x-rotation-control']!=='1')return send(403,'SAME_ORIGIN_JSON_REQUIRED');
           let body='';req.setEncoding('utf8');
-          for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>131072)return send(413,'TOO_LARGE');}
+          let bytes=0;for await(const chunk of req){bytes+=Buffer.byteLength(chunk);body+=chunk;if(bytes>16*1024*1024)return send(413,'TOO_LARGE');}
           try{input=JSON.parse(body);}catch{throw Error('POOL_INVALID');}
           if(!input||typeof input!=='object'||Array.isArray(input))throw Error('POOL_INVALID');
         }else if(req.method!=='GET')return send(405,'METHOD_NOT_ALLOWED');
@@ -109,7 +111,7 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         if(req.method==='GET')return send(200,JSON.stringify(exclusionRequest(store)),{'Content-Type':'application/json; charset=utf-8'});
         if(req.method!=='POST')return send(405,'METHOD_NOT_ALLOWED');
         if(req.headers['content-type']!=='application/json'||req.headers['x-rotation-control']!=='1')return send(403,'SAME_ORIGIN_JSON_REQUIRED');
-        let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>131072)return send(413,'TOO_LARGE');}
+        let body='';let bytes=0;for await(const chunk of req){bytes+=Buffer.byteLength(chunk);body+=chunk;if(bytes>16*1024*1024)return send(413,'TOO_LARGE');}
         let input;try{input=JSON.parse(body);}catch{return send(400,JSON.stringify({error:'INVALID_EXCLUSION'}),{'Content-Type':'application/json'});}
         if(!input||!['preview','create','end','revoke','events'].includes(input.action))throw Error('INVALID_EXCLUSION');
         if(input.action==='events'&&reports?.exclusionEvents){
@@ -261,7 +263,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         return known;
       };
       const quality=new QualityStore(undefined,()=>downloadExclusions(store),sources());
-      server.quality=new QualityService(quality,reports,{sources,catalog,rules:()=>currentRules(store)});
+      server.quality=new QualityService(quality,reports,{coordinator:new ProbeCoordinator('quality'),sources,catalog,rules:()=>currentRules(store)});
       server.quality.start();
     }catch{console.error('QUALITY_UNAVAILABLE');}
   });

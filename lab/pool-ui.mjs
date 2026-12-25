@@ -21,7 +21,7 @@ const nodes=(prefix,length)=>Array.from({length},(_,i)=>({
 store.start();
 const engine=new Rotation(store);
 engine.configure({capacity:8});
-const fronts=nodes('Entry',24),backs=nodes('Exit',4);
+const fronts=nodes('Entry',Number(process.env.POOL_INVENTORY??24)),backs=nodes('Exit',4);
 engine.sync({profile:'local',nodes:fronts,multiSource:true});
 await engine.apply();
 const chainStore=new ChainStore(file);
@@ -40,13 +40,13 @@ try{
     const page=await browser.newPage({locale:lang,viewport:{width,height:width===320?640:900}});
     page.setDefaultTimeout(7000);
     const errors=[];
-    page.on('pageerror',e=>errors.push(e.message));
+    page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
     for(const scope of ['ordinary','chain']){
       const base='http://127.0.0.1:'+server.address().port;
       await page.goto(base+(scope==='chain'?'/chain':'/'));
       await page.locator('#pool-manage').click();
       const dialog=page.locator('.pool-dialog');
-      const tabs=dialog.locator('.pool-tabs button');
+      const panes=dialog.locator('.pool-pane');
       async function check(step){
         await dialog.locator('.pool-error:empty').waitFor({state:'attached'});
         assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&
@@ -54,25 +54,51 @@ try{
           !/\[\[|pool\.[a-z]/.test(d.textContent)),scope+' '+lang+' '+width+' '+step);
         if(process.env.POOL_SCREENSHOTS)await dialog.screenshot({path:join(process.env.POOL_SCREENSHOTS,[lang,width,scope,step].join('-')+'.png')});
       }
-      await tabs.nth(1).click();
-      await dialog.locator('input[type=search]').fill('Tokyo');
-      const rows=dialog.locator('.pool-list label');
+      await panes.nth(1).waitFor();
+      await check('members');
+      if(fronts.length>200&&scope==='ordinary'){
+        assert.equal(await panes.nth(1).locator('label').count(),80);
+        await panes.nth(1).locator('.pool-bar input').check();
+        await dialog.locator('.pool-add').click();
+        assert.match(await dialog.locator('.pool-impact').innerText(),new RegExp(String(fronts.length)));
+        await dialog.locator('.pool-undo').click();
+      }
+      await panes.nth(1).locator('label').first().click();
+      await dialog.locator('.pool-add').click();
+      assert.match(await dialog.locator('.pool-impact').innerText(),/\+1/);
+      await panes.first().locator('label').first().click();
+      await dialog.locator('.pool-remove').click();
+      assert.match(await dialog.locator('.pool-impact').innerText(),/−1/);
+      await page.keyboard.press('Control+z');await page.keyboard.press('Control+z');
+      assert.ok(await dialog.locator('.pool-undo').isDisabled());
+      const search=dialog.locator('input[type=search]');
+      await search.fill('Tokyo');
+      const rows=panes.nth(1).locator('label');
       await rows.first().click();await rows.nth(1).click();
       await check('stock');
-      const go=dialog.locator('footer .pool-primary');
-      await go.click();await dialog.locator('.pool-body > label').click();
-      await go.click();await dialog.locator('.pool-names strong').first().waitFor();
+      await dialog.locator('.pool-add').click();
+      await search.fill('');
       await check('preview');
-      await go.click();await dialog.locator('footer button').nth(1).waitFor();
-      await dialog.locator('footer button').first().click();
-      await dialog.locator('.pool-names strong').first().waitFor();
-      await go.click();await dialog.locator('.pool-body > p:only-child').waitFor();
-      await dialog.locator('.pool-x').click();
-      await page.goto(base+(scope==='chain'?'/chain':'/')+'?pool=1');
-      await tabs.nth(3).click();await dialog.locator('details').first().click();
-      await check('history');await tabs.first().click();await check('members');
-      await dialog.locator('.pool-line .pool-link').first().click();
-      await check('mode');await page.keyboard.press('Escape');
+      if(width>1000){
+        await rows.first().dragTo(panes.nth(0));
+        assert.match(await dialog.locator('.pool-impact').innerText(),/\+3/);
+        await page.keyboard.press('Control+z');
+      }
+      if(scope==='chain'){
+        await dialog.locator('.pool-extra summary').click();
+        await dialog.locator('.pool-extra select').first().selectOption('Exit1');
+        assert.equal(await panes.first().locator('label').count(),4);
+        await dialog.locator('.pool-undo').click();
+      }
+      const go=dialog.locator('footer .pool-primary');
+      await go.click();
+      await page.waitForSelector('.pool-impact strong');
+      await dialog.locator('.pool-history').click();
+      await dialog.locator('.pool-log summary').first().click();
+      await check('history');
+      await go.click();
+      await page.waitForSelector('.pool-impact strong');
+      await page.keyboard.press('Escape');
       assert.equal((scope==='chain'?managePool(c,true):managePool(engine,false)).members.length,scope==='chain'?2:8);
       assert.deepEqual(errors,[]);
       console.log(lang,width,scope,'passed');

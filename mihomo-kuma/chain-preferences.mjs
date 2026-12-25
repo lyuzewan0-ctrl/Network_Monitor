@@ -11,7 +11,7 @@ export function preferences(value,backs,old){
   if(!value||typeof value!=='object'||Array.isArray(value))bad();
   const {enabled,client='manual',budget=45,explore=0,items=[]}=value;
   if(typeof enabled!=='boolean'||!['manual','verge','flclash'].includes(client)||
-    !integer(budget,2,MAX_CHAIN_TARGETS)||!integer(explore,0,budget-1)||
+    !integer(budget,1,MAX_CHAIN_TARGETS)||!integer(explore,0,budget-1)||
     !Array.isArray(items)||items.length>MAX_CHAIN_TARGETS||enabled&&client==='manual'&&!items.length)bad();
   const available=new Set([...backs,...(old?.items??[])].map(n=>n.key)),seen=new Set();
   const clean=items.map(item=>{
@@ -98,6 +98,20 @@ export function quotas(pref,available,follow,exploring=[]){
   const other=[...new Set([...exploring,...available])].filter(k=>pool.has(k)&&!items.some(n=>n.key===k)).slice(0,Math.min(pref.explore,3));
   if(!other.length)free+=pref.explore;
   for(const item of items)item.count=item.min;
+  // Skip complete weighted cycles. The loop below handles ties in the
+  // original order, even with a very large legacy allocation.
+  if(free>0){
+    const budget=free+items.reduce((sum,i)=>sum+i.count,0);
+    const at=level=>items.reduce((sum,i)=>sum+Math.max(i.min,level*i.weight),0);
+    let low=0,high=budget;
+    while(low<high){
+      const mid=low+Math.ceil((high-low)/2);
+      if(at(mid)<=budget)low=mid;
+      else high=mid-1;
+    }
+    for(const item of items)item.count=Math.max(item.min,low*item.weight);
+    free=budget-at(low);
+  }
   while(free-->0){
     const next=items.reduce((a,b)=>(a.count+1)*b.weight<=(b.count+1)*a.weight?a:b);
     next.count++;

@@ -12,7 +12,7 @@ import {confirmProbeInterface} from './probe-interface.mjs';
 async function freePort(){const server=net.createServer();await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const port=server.address().port;await new Promise(resolve=>server.close(resolve));return port;}
 export const alias=t=>t.backKey?'l-'+t.key:'f-'+t.frontKey;
 export async function buildChainConfig(targets,sources,{allocate=freePort}={}){
-  if(targets.length>MAX_CHAIN_TARGETS)throw fail('CHAIN_CAPACITY');
+  if(targets.length>MAX_CHAIN_TARGETS||new Set(targets.map(t=>t.key)).size!==targets.length)throw fail('CHAIN_CAPACITY');
   const fronts=new Map(),links=[],listeners=[],available=new Set(),ports=new Set();
   const password=randomBytes(32).toString('hex');
   for(const t of targets){
@@ -20,7 +20,12 @@ export async function buildChainConfig(targets,sources,{allocate=freePort}={}){
     if(!front||(t.backKey&&!back))continue;
     fronts.set(front.key,{...front.config,name:'f-'+front.key});
     if(back)links.push({...back.config,name:alias(t),'dialer-proxy':'f-'+front.key});
-    let port=await allocate();while(ports.has(port))port=await allocate();ports.add(port);
+    let port=await allocate(),tries=0;
+    while(ports.has(port)){
+      if(++tries>32)throw fail('CHAIN_PORT_UNAVAILABLE');
+      port=await allocate();
+    }
+    ports.add(port);
     listeners.push({name:'exit-'+t.key,type:'mixed',listen:'127.0.0.1',port,proxy:alias(t),users:[{username:'chain',password}]});available.add(t.key);
   }
   const config=isolatedConfig({dns:sources.data.dns,proxies:[...fronts.values(),...links],'proxy-groups':[]});
@@ -28,6 +33,7 @@ export async function buildChainConfig(targets,sources,{allocate=freePort}={}){
   return {config,available,ports:new Map(listeners.map(l=>[l.name.slice(5),l.port])),authorization:'Basic '+Buffer.from('chain:'+password).toString('base64')};
 }
 export class ChainTransport{
+  blockSize=256;
   constructor(sources,{start=startInstance,routed=createRoutedJSON,readInterface}={}){Object.assign(this,{sources,start,routed,readInterface});this.core=null;this.signature=null;}
   async confirmInterface(){if(this.readInterface)await confirmProbeInterface(this.probeInterface,this.readInterface);}
   async ensure(targets){

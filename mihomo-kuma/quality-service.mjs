@@ -19,8 +19,8 @@ function ordered(tasks){
 }
 
 export class QualityService{
-  constructor(store,reports,{clock=Date.now,sources=()=>[],catalog=async()=>[],rules=()=>null,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
-    Object.assign(this,{store,clock,sample,candidates,rules,sources,catalog});
+  constructor(store,reports,{coordinator,clock=Date.now,sources=()=>[],catalog=async()=>[],rules=()=>null,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
+    Object.assign(this,{store,coordinator,clock,sample,candidates,rules,sources,catalog});
   }
   start(){
     this.timer=setInterval(()=>this.tick(),30000);
@@ -30,6 +30,7 @@ export class QualityService{
     clearInterval(this.timer);this.closed=true;
     this.controller?.abort();
     await this.running?.catch(()=>{});
+    this.coordinator?.close();
     this.store.close();
   }
   tick(){
@@ -159,7 +160,8 @@ export class QualityService{
   }
   async speed(id,nodes,c,signal,step,pool){
     const now=this.clock();
-    const available=nodes.filter(n=>n.online&&n.configVersion).map(n=>({n,last:this.store.last(n)}));
+    const distinct=new Map(nodes.filter(n=>n.online&&n.configVersion).map(n=>[n.id,n]));
+    const available=[...distinct.values()].map(n=>({n,last:this.store.last(n)}));
     const eligible=available.filter(v=>v.last==null||now-v.last>=15*minutes);
     step.cooldown=available.length-eligible.length;
     // Interleave the two pools on cold start so the "chain:" prefix cannot
@@ -176,16 +178,20 @@ export class QualityService{
     const worker=async()=>{
       while(queue.length&&!signal.aborted){
         const {n}=queue.shift();
-        const ticket=this.store.reserve(id,n,c,this.clock());
-        // A sibling may still refund a short read. Leave work for that worker.
-        if(!ticket){queue.unshift({n});return;}
-        let r;
-        try{r=await this.sample(n,{...c,url:this.store.endpoint(ticket)},signal);}
-        catch{r={reason:'PROBE_ERROR',bytes:Math.floor(c.sampleMiB*MiB)};}
-        this.store.finish(ticket,r);
-        if(r.mbps==null)step.failures[r.reason]=(step.failures[r.reason]??0)+1;
-        else results.push({...n,mbps:r.mbps});
-        this.current.completed=++step.tested;
+        // Wait outside the traffic reservation and the measured sample.
+        const release=await this.coordinator?.acquire(n.nodeKeys?.[0]??n.frontKey??n.key,signal,3);
+        try{
+          const ticket=this.store.reserve(id,n,c,this.clock());
+          // A sibling may still refund a short read. Leave work for that worker.
+          if(!ticket){queue.unshift({n});return;}
+          let r;
+          try{r=await this.sample(n,{...c,url:this.store.endpoint(ticket)},signal);}
+          catch{r={reason:'PROBE_ERROR',bytes:Math.floor(c.sampleMiB*MiB)};}
+          this.store.finish(ticket,r);
+          if(r.mbps==null)step.failures[r.reason]=(step.failures[r.reason]??0)+1;
+          else results.push({...n,mbps:r.mbps});
+          this.current.completed=++step.tested;
+        }finally{release?.();}
       }
     };
     // Never release the scheduler while a sibling still owns a core or reservation.

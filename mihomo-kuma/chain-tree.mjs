@@ -15,9 +15,9 @@ export function treeSettings(value,s){
  const bad=()=>{throw Error('INVALID_CHAIN_SETTINGS');};
  const {enabled,budget,client,groups,omit=[],basis}=value;
  if(basis!==treeBasis(s))throw Error('CHAIN_TREE_CHANGED');
- if(enabled!==true||!Number.isInteger(budget)||budget<2||budget>MAX_CHAIN_TARGETS||
-    !['manual','verge','flclash'].includes(client)||!Array.isArray(groups)||!groups.length||groups.length>budget||
-    !Array.isArray(omit)||omit.length>500)bad();
+ if(enabled!==true||!Number.isInteger(budget)||budget<0||budget>MAX_CHAIN_TARGETS||
+    !['manual','verge','flclash'].includes(client)||!Array.isArray(groups)||groups.length>budget||
+    !Array.isArray(omit))bad();
  const backs=new Set(s.backs.map(n=>n.key)),fronts=new Set(s.fronts.map(n=>n.key));
  for(const g of groupsFor(s)){
    backs.add(g.key);for(const k of g.locked)fronts.add(k);

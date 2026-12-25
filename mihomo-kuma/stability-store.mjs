@@ -40,6 +40,9 @@ export class StabilityStore {
         exclusion TEXT, runtime_id TEXT, recorded_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS records_node_time ON records(node_key, detected_at, id);
       CREATE INDEX IF NOT EXISTS records_round ON records(round_id);
+      CREATE TABLE IF NOT EXISTS schedule_delays (
+        id TEXT PRIMARY KEY, ended INTEGER NOT NULL, delay INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS schedule_time ON schedule_delays(ended);
       CREATE TABLE IF NOT EXISTS events (
         id TEXT PRIMARY KEY, node_key TEXT, at INTEGER NOT NULL, kind TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS events_time ON events(at);
@@ -87,8 +90,11 @@ export class StabilityStore {
       for (const n of this.db.prepare('SELECT key FROM nodes WHERE active=1').all()) {
         if (!keys.has(n.key)) { this.event('paused', now, n.key); this.db.prepare('UPDATE nodes SET active=0 WHERE key=?').run(n.key); }
       }
+      const existing=this.db.prepare('SELECT active,name,region,monitor_id FROM nodes WHERE key=?');
       for (const n of nodes) {
-        const old = this.db.prepare('SELECT active FROM nodes WHERE key=?').get(n.key);
+        const old=existing.get(n.key);
+        if(old?.active&&old.name===n.name&&old.region===(n.region??null)&&
+          (n.monitorId==null||n.monitorId===old.monitor_id))continue;
         if (old && !old.active) this.event('config_change', now, n.key);
         this.db.prepare(`INSERT INTO nodes VALUES (?,?,?,?,?,?,1) ON CONFLICT(key) DO UPDATE SET
           name=excluded.name,region=excluded.region,monitor_id=COALESCE(excluded.monitor_id,nodes.monitor_id),active=1`)
@@ -116,9 +122,18 @@ export class StabilityStore {
         Number.isFinite(result.ping) ? result.ping : null, result.provenance === 'acceptance' ? 'acceptance' : 'production',
         VALID_TYPES.has(kind) ? null : kind, id);
   }
-  confirm(roundId, invalidKeys = []) {
+  // A late, completed sampling round is one opportunity per member.
+  // No credit for sleep, downtime, abandoned rounds or missing samples.
+  scheduleDelays(start,end){
+    if(!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='schedule_delays'").get())return new Map();
+    return new Map(this.db.prepare('SELECT id,delay FROM schedule_delays WHERE ended>? AND ended<=?')
+      .all(start,end).map(r=>[r.id,r.delay]));
+  }
+  confirm(roundId, invalidKeys = [], started, ended=Date.now()) {
     this.transaction(() => {
       this.db.prepare("UPDATE records SET admitted=1 WHERE round_id=? AND kind!='in_progress'").run(roundId);
+      if(ended-started>60000)this.db.prepare('INSERT OR IGNORE INTO schedule_delays VALUES (?,?,?)')
+        .run(roundId,ended,ended-started-60000);
       for (const key of invalidKeys) {
         this.db.prepare("UPDATE records SET admitted=0,exclusion='CONFIG_CHANGED' WHERE round_id=? AND node_key=?").run(roundId, key);
         this.event('config_change', Date.now(), key);
@@ -133,7 +148,10 @@ export class StabilityStore {
   }
   prune(now = Date.now()) {
     this.transaction(() => {
-      this.db.prepare('DELETE FROM records WHERE detected_at < ?').run(now - RETENTION_MS);
+      const cutoff=now-RETENTION_MS;
+      this.db.prepare('DELETE FROM schedule_delays WHERE ended < ?').run(cutoff);
+      this.db.prepare('DELETE FROM record_versions WHERE id IN (SELECT id FROM records WHERE detected_at < ?)').run(cutoff);
+      this.db.prepare('DELETE FROM records WHERE detected_at < ?').run(cutoff);
       this.db.prepare('DELETE FROM events WHERE at < ?').run(now - RETENTION_MS);
     });
   }

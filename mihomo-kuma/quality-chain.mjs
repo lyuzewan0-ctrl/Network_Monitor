@@ -1,5 +1,4 @@
 import {held,pairId} from './pool-policy.mjs';
-import {targetFronts} from './pool-capacity.mjs';
 import {pendingJobs,jobRun,tickJobs} from './rule-schedule.mjs';
 import {omitted} from './stability-web/tree-plan.mjs';
 import {orderCandidates} from './chain-exploration.mjs';
@@ -34,7 +33,7 @@ export function chainReview(c,s,b,now,rules,report=c.evaluation(b,now),run){
     const sustained=report.backs.find(r=>r.key===n.backKey)?.sustained;
     return {...n,pinned:g?.locked?.includes(n.frontKey),eligible:ready,qualityHold:sustained?'后置持续异常':null};
   });
-  const capacity=b.focus?s.settings.preferences.budget:targetFronts(s)*5;
+  const capacity=s.pool?.mode==='manual'?0:rows.filter(n=>!n.pinned).length;
   const review=qualityPlan(c.store,'chain',rows,rules,now,s.quality,hold,run,capacity);
   const reserved=new Map();
   const eligible=b.focus?c.candidateFronts(s,now).filter(k=>(s.cooldown.front[k]??0)<=now&&!f.failures[k]):[];

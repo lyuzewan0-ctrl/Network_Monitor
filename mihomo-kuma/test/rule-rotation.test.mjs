@@ -212,12 +212,12 @@ test('multiple seats in a single due group are verified separately and cannot bo
   assert.ok(events.every(e=>e.backKey===key&&e.normal.key===key&&e.normal.quota===2));
   assert.equal(r.batch.targets.filter(n=>!f.batch.targets.some(t=>t.key===n.key)).length,2);
 });
-test('chain quota uses configured capacity even when not all slots are assigned',async t=>{
+test('chain quota counts live rotating paths and ignores vacancies',async t=>{
   const f=await chainFixture(t),s=f.c.state();
   s.settings.preferences.budget=50;
   const review=chainReview(f.c,s,f.batch,NOW,currentRules(f.store));
-  assert.equal(review.capacity,50);assert.equal(review.count,3);
-  assert.equal(review.selected.length,3);
+  assert.equal(review.capacity,15);assert.equal(review.count,1);
+  assert.equal(review.selected.length,1);
 });
 test('balanced matrix exposes scores and ranks without breaking the cross product',async t=>{
   const f=await chainFixture(t);

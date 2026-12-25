@@ -1,3 +1,4 @@
+import {editRoster} from './pool-edit.mjs';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {digest} from './core.mjs';
@@ -19,7 +20,9 @@ const fields=({key,name,sourceName,region,protocol})=>({key,name,sourceName,regi
 const groupFor=(groups,k)=>groups.find(g=>g.key===k);
 const blocked=(model,id)=>Object.hasOwn(model.holds,id);
 const reserve=m=>reservations({pool:m});
-const signature=m=>digest({...m,members:[...m.members].sort(),pins:[...m.pins].sort()});
+const signature=m=>digest([m.mode,m.capacity,m.client??'manual',m.followGroup??'',
+  [...m.members].sort(),[...m.pins].sort(),m.holds,m.omit,
+  m.groups.map(g=>[g.key,g.count,g.pinned,[...g.locked].sort()])]);
 const byRisk=(a,b)=>(b.riskScore??-1)-(a.riskScore??-1)||a.key.localeCompare(b.key);
 const path=t=>pairId(t.frontKey,t.backKey);
 const ledger=store=>store.meta('poolLedger')??{events:[]};
@@ -34,15 +37,16 @@ function context(engine,chain,now){
     key,count:batch.targets.filter(t=>t.backKey===key).length||targetFronts(s)
   }))).map(g=>({key:g.key,count:g.count,locked:[...(g.locked??[])],pinned:g.pinned??g.kind==='manual'})):[];
   const members=chain?batch.targets.map(path):Object.keys(p.active);
-  const model={mode:policyOf(s).mode,holds:policyOf(s).holds,members,groups,omit:pref?.omit??[],
+  const active=new Set(members);
+  const model={...(chain?{client:pref?.client??'manual',followGroup:pref?.followGroup??''}:{}),mode:policyOf(s).mode,holds:policyOf(s).holds,members,groups,omit:pref?.omit??[],
     capacity:chain?(pref?.enabled?pref.budget:targetFronts(s)*5):ordinaryCapacity(s),
-    pins:chain?groups.flatMap(g=>g.locked.map(k=>pairId(k,g.key))).filter(id=>members.includes(id)):members.filter(k=>p.active[k].pinned)};
+    pins:chain?groups.flatMap(g=>g.locked.map(k=>pairId(k,g.key))).filter(id=>active.has(id)):members.filter(k=>p.active[k].pinned)};
   const fronts=new Map((chain?s.fronts:Object.values(p.nodes)).map(n=>[n.key,n]));
   const backs=new Map((s.backs??[]).map(n=>[n.key,n]));
   const lookup=id=>{
     if(!chain)return fronts.get(id);
     const [f,b,...extra]=id.split('::');
-    if(!extra.length&&fronts.has(f)&&backs.has(b))return engine.pair(s,f,b);
+    if(!extra.length&&fronts.has(f)&&backs.has(b))return engine.pair({...s,fronts:[fronts.get(f)],backs:[backs.get(b)]},f,b);
   };
   const name=id=>lookup(id)?.name??model.holds[id]?.name??id;
   const inventory=[...fronts.values(),...backs.values()].map(n=>[n.key,n.configVersion,n.name,n.region]);
@@ -53,10 +57,13 @@ function context(engine,chain,now){
 function inventory(ctx,history){
   const {basis,fronts,backs,s,model,chain,batch}=ctx;
   const {members,mode,pins,capacity,holds,omit}=model;
-  return {basis,mode,capacity,members,pins,holds,omit,reserved:reserve(model),
+  return {basis,mode,capacity,client:model.client,followGroup:model.followGroup,
+    exits:model.groups.filter(g=>g.pinned).map(g=>g.key),members,pins,holds,omit,reserved:reserve(model),
     nodes:[...fronts.values()].map(fields),backs:[...backs.values()].map(fields),
     current:chain?batch.targets.map(t=>[t.key,path(t)]):[],
-    events:history.events,undo:history.undo?.id,independent:!!s.settings?.preferences?.groups};
+    queue:chain?(s.frontQueue??[]).map(q=>q.key):ctx.p.queue,
+    events:history.events.map(({selected,added,removed,...event})=>({...event,total:selected.length,
+      selected:selected.slice(0,100),added:added.length,removed:removed.length})),undo:history.undo?.id,independent:!!s.settings?.preferences?.groups};
 }
 
 function chooseOutgoing(ctx,n){
@@ -96,7 +103,7 @@ function change(ctx,input){
   const {action,ids=[],replace=[],strategy='expand',shrink=false}=input;
   requirePool(!shrink||['remove','exclude'].includes(action));
   requirePool(actions.includes(action)&&Array.isArray(ids)&&Array.isArray(replace)&&
-    [ids,replace].every(a=>a.length<=(['exclude','restore'].includes(action)?2048:MAX_CAPACITY)&&a.every(id=>typeof id==='string'&&id.length<=512)&&distinct(a).length===a.length)&&
+    [ids,replace].every(a=>a.every(id=>typeof id==='string'&&id.length<=512)&&distinct(a).length===a.length)&&
     ['expand','worst','choose'].includes(strategy)&&typeof shrink==='boolean');
   const m=structuredClone(model),warnings=[];
   requirePool(action!=='mode'||!ids.length);
@@ -198,29 +205,30 @@ function change(ctx,input){
     const counts=regionCounts(m.members.map(k=>p.nodes[k]),region);
     for(const [key,r] of Object.entries(s.regionRules))if(r.enabled&&counts[key]>r.limit)warnings.push('quota');
   }
-  requirePool(m.capacity<=MAX_CAPACITY&&m.capacity>=(chain?2:5),'CAPACITY');
+  requirePool(m.capacity<=MAX_CAPACITY&&m.capacity>=0,'CAPACITY');
   requirePool(signature(m)!==signature(model),'UNCHANGED');
   return {m,warnings,selected};
 }
 
 function applyOrdinary({engine,s,p,now},m,event,previous){
-  if(event.action==='mode'&&m.mode!=='manual'&&!s.enabled){
+  if(event.priorMode!==m.mode&&m.mode!=='manual'&&!s.enabled){
     s.enabled=true;s.recoveryAfter=now;s.nextDue=now+WINDOWS[s.period];
   }
   if(previous&&previous.enabled!==undefined){
     s.enabled=previous.enabled;s.nextDue=previous.nextDue;
   }
   const original=Object.keys(p.active);
-  const leaving=new Set(original.filter(k=>!m.members.includes(k)));
+  const members=new Set(m.members),pins=new Set(m.pins);
+  const leaving=new Set(original.filter(k=>!members.has(k)));
   if(leaving.size)engine.archive(event.id,engine.scores(s,now,undefined,undefined,leaving),now);
-  for(const id of original)if(!m.members.includes(id)){
+  for(const id of leaving){
     delete p.active[id];
     if(p.waiting)p.waiting[id]=now;
     if(s.early?.evidence)delete s.early.evidence[id];
   }
   for(const id of m.members){
     p.active[id]??={enteredAt:now,observeUntil:now+WINDOWS[s.period],preserveHistory:false};
-    p.active[id].pinned=m.pins.includes(id);
+    p.active[id].pinned=pins.has(id);
   }
   p.queue=distinct([...p.queue,...original]).filter(k=>p.nodes[k]&&!p.active[k]);
   s.capacity=m.capacity;s.revision++;s.retryAt=null;
@@ -231,7 +239,7 @@ function applyOrdinary({engine,s,p,now},m,event,previous){
 function applyChain({engine,s,batch,now},m,previous){
   const old=s.settings.preferences;
   const pref=previous?previous.preferences:{enabled:true,budget:m.capacity,groups:m.groups,omit:m.omit,
-    client:old?.client??'manual',followGroup:old?.followGroup??'',explore:0,
+    client:m.client??old?.client??'manual',followGroup:m.followGroup??old?.followGroup??'',explore:0,
     items:m.groups.filter(g=>g.pinned).map(g=>({key:g.key,min:g.count,weight:1}))};
   s.settings.preferences=pref;
   const revision=s.settings.preferenceRevision=(s.settings.preferenceRevision??0)+1;
@@ -245,7 +253,8 @@ function applyChain({engine,s,batch,now},m,previous){
   engine.store.meta('chain',s);
   const rows=m.members.map(id=>{const [frontKey,backKey]=id.split('::');return {frontKey,backKey};});
   const sparse=!previous||previous.focus;
-  if(Boolean(batch.focus)!==sparse||m.members.length!==batch.targets.length||batch.targets.some(t=>!m.members.includes(path(t)))){
+  const members=new Set(m.members);
+  if(Boolean(batch.focus)!==sparse||m.members.length!==batch.targets.length||batch.targets.some(t=>!members.has(path(t)))){
     const fronts=distinct(rows.map(t=>t.frontKey)),backs=distinct(rows.map(t=>t.backKey));
     engine.open(s,'steady',fronts,backs,now,'pool_edit',sparse?rows:null);
   }
@@ -273,20 +282,27 @@ export function managePool(engine,chain,input=null,now=Date.now(),dependencies=(
       // A natural refill may occupy a vacancy before Undo. Reject other
       // changes, including a later pin or a rotated-out incumbent.
       const expected=record.after;
-      const retained=model.members.filter(k=>expected.members.includes(k));
+      const wanted=new Set(expected.members);
+      const retained=model.members.filter(k=>wanted.has(k));
       requirePool(signature({...model,members:retained})===signature(expected)&&
         record.before.members.every(id=>ctx.lookup(id)?.configVersion===record.versions[id]&&ctx.lookup(id)),'STALE');
       previous=record.previous;
       result={m:record.before,warnings:[],selected:record.selected};
+    }else if(input.action==='edit'||(['add','remove','exclude'].includes(input.action)&&
+      !('pin' in input||'strategy' in input||'shrink' in input))){
+      result=editRoster(ctx,input.action==='edit'?input.steps:[input],at);
+      requirePool(signature(result.m)!==signature(model),'UNCHANGED');
     }else result=change(ctx,{...input,until:at+(input.action==='pause'?input.minutes:1440)*60000});
     const {m,warnings,selected}=result;
     if(chain&&!s.settings.preferences?.groups&&!undo)warnings.push('convert');
     if(chain&&s.pending)warnings.push('pending');
-    const added=m.members.filter(id=>!model.members.includes(id));
-    const removed=model.members.filter(id=>!m.members.includes(id));
+    const before=new Set(model.members),after=new Set(m.members);
+    const added=m.members.filter(id=>!before.has(id));
+    const removed=model.members.filter(id=>!after.has(id));
     if(added.length||removed.length)warnings.push('publication');
     if(!chain&&removed.length&&dependencies(removed))warnings.push('dependency');
-    const preview={action:input.action,at,selected,added:added.map(name),removed:removed.map(name),
+    const changes=input.action==='edit'?input.steps.map(step=>({action:step.action,count:step.ids?.length??0})):undefined;
+    const preview={action:input.action,at,changes,selected,added:added.map(name),removed:removed.map(name),
       mode:m.mode,capacity:m.capacity,size:m.members.length,pins:m.pins.length,warnings:distinct(warnings)};
     const token=digest([basis,preview,m]);
     if(!commit)return {...preview,token};
@@ -297,10 +313,18 @@ export function managePool(engine,chain,input=null,now=Date.now(),dependencies=(
     const id=randomUUID();
     const event={...preview,id,at:now,from:model.capacity,priorMode:model.mode};
     history.events=[event,...history.events].slice(0,50);
-    history.undo=undo?null:{id,profile:s.currentProfile,before:model,after:m,selected,
+    history.stack??=[];
+    if(!undo&&history.undo){
+      store.meta('poolUndo:'+history.undo.id,history.undo);
+      history.stack.push(history.undo.id);
+      if(history.stack.length>49)store.db.prepare('DELETE FROM meta WHERE key=?').run('poolUndo:'+history.stack.shift());
+    }
+    const prior=undo&&history.stack.pop();
+    history.undo=undo?(prior?store.meta('poolUndo:'+prior):null):{id,profile:s.currentProfile,before:model,after:m,selected,
       versions:Object.fromEntries(model.members.map(k=>[k,ctx.lookup(k)?.configVersion])),
       previous:chain?{preferences:s.settings.preferences,focus:!!batch.focus,observeExit:s.pool?.observeExit}:
-        input.action==='mode'?{enabled:s.enabled,nextDue:s.nextDue}:null};
+        model.mode!==m.mode?{enabled:s.enabled,nextDue:s.nextDue}:null};
+    if(prior)store.db.prepare('DELETE FROM meta WHERE key=?').run('poolUndo:'+prior);
     const touched=chain?undefined:Object.fromEntries(Object.entries(s.pool?.touched??{}).filter(([,at])=>now-at<15*86400000));
     if(!chain)for(const k of [...added,...removed,...selected.map(n=>n.id)])touched[k]=now;
     s.pool={version:1,serial:policyOf(s).serial+1,mode:m.mode,holds:m.holds,changedAt:now,
@@ -322,7 +346,8 @@ export function poolRequest(rotation,scope,input,file=CHAIN_DB){
     try{
       const campaign=new ChainCampaign(db),state=campaign.state();
       if(!state?.batchId)return false;
-      const affected=new Set(state.fronts.filter(n=>ids.includes(n.ordinaryKey??n.key)).map(n=>n.key));
+      const removed=new Set(ids);
+      const affected=new Set(state.fronts.filter(n=>removed.has(n.ordinaryKey??n.key)).map(n=>n.key));
       return campaign.batch(state.batchId).targets.some(t=>affected.has(t.frontKey));
     }finally{db.close();}
   });

@@ -55,7 +55,7 @@ function chain(t){
 }
 test('ordinary validates bounds and saving/preview never change membership or history',async t=>{
  const f=await ordinary(t),before=f.r.state().profiles.p;
- for(const capacity of [0,4,121,40.5,'40',null])assert.throws(()=>f.r.configure({capacity}),/INVALID_POOL_CAPACITY/);
+ for(const capacity of [-1,NaN,Infinity,40.5,'40',null])assert.throws(()=>f.r.configure({capacity}),/INVALID_POOL_CAPACITY/);
  const preview=f.r.capacityPreview(40);assert.equal(preview.waiting,5);assert.equal(preview.ready,false);
  f.r.configure({capacity:40});assert.deepEqual(f.r.state().profiles.p,before);assert.equal(new Rotation(f.store).report().capacity,40);
  assert.equal(await f.r.finishRound({now:f.now}),false);assert.equal(Object.keys(f.r.state().profiles.p.active).length,45);
@@ -126,7 +126,7 @@ test('chain expansion shares 45 job budget, requires FIFO check, and preserves o
 });
 test('chain validation, pending protection and stale campaign saves preserve new target',t=>{
  const f=chain(t),before=f.c.state();
- for(const frontCount of [1,25,8.1,'8',null])assert.throws(()=>f.c.configure({frontCount}),/INVALID_POOL_CAPACITY/);
+ for(const frontCount of [-1,Infinity,8.1,'8',null])assert.throws(()=>f.c.configure({frontCount}),/INVALID_POOL_CAPACITY/);
  f.c.configure({frontCount:8});f.c.save(before);assert.equal(f.c.state().settings.frontCount,8);
  f.fill();f.c.advance();f.c.configure({frontCount:9});f.c.advance();assert.throws(()=>f.c.configure({frontCount:7}),/CHAIN_TRANSITION_PENDING/);
 });
@@ -146,15 +146,15 @@ test('HTTP capacity preview is read-only, validates input and enforces same-orig
  const f=await ordinary(t),server=createServer(f.store);await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>server.close());
  const url='http://127.0.0.1:'+server.address().port,post=(route,data,headers={})=>fetch(url+route,{method:'POST',headers:{'content-type':'application/json','x-rotation-control':'1',...headers},body:JSON.stringify(data)});
  assert.equal((await post('/api/rotation/capacity-preview',{capacity:40})).status,200);assert.equal(f.r.report().capacity,45);
- assert.equal((await post('/api/rotation/capacity-preview',{capacity:121})).status,400);
+ assert.equal((await post('/api/rotation/capacity-preview',{capacity:121})).status,200);
  assert.equal((await post('/api/rotation/capacity-preview',{capacity:40},{origin:'http://example.com'})).status,403);
  assert.equal((await post('/api/rotation/settings',{capacity:40})).status,200);assert.equal(f.r.report().capacity,40);
- assert.equal(f.r.report().adaptiveConcurrency,false);
+ assert.equal(f.r.report().adaptiveConcurrency,true);
  assert.equal((await post('/api/rotation/settings',{capacity:90,adaptiveConcurrency:'false'})).status,400);
  assert.equal(f.r.report().capacity,40);
  assert.equal((await post('/api/rotation/settings',{capacity:120,adaptiveConcurrency:true})).status,200);
  const report=new Rotation(f.store).report();
- assert.equal(report.maxCapacity,120);assert.equal(report.capacity,120);
+ assert.ok(report.maxCapacity>120);assert.equal(report.capacity,120);
  assert.equal(report.adaptiveConcurrency,true);assert.equal(report.concurrency.nextLimit,8);
  assert.equal((await post('/api/rotation/settings',{adaptiveConcurrency:false})).status,200);
  assert.equal(f.r.report().adaptiveConcurrency,false);assert.equal(f.r.report().capacity,120);

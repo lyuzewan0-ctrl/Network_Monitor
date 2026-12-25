@@ -54,7 +54,7 @@ test('manual guarantees, weighted seats, exploration and strict validation',()=>
  const p=preferences({...pref,budget:25,explore:5},backs);
  const q=quotas(p,keys);
  assert.deepEqual(q.map(n=>n.count),[12,8,2,2,1]);
- for(const input of [{budget:121},{budget:3},{items:[]},{items:[pref.items[0],pref.items[0]]},{items:[{key:'b0',min:1,weight:6}]}])
+ for(const input of [{budget:1.5},{budget:3},{items:[]},{items:[pref.items[0],pref.items[0]]},{items:[{key:'b0',min:1,weight:6}]}])
   assert.throws(()=>preferences({...pref,...input},backs),/INVALID_CHAIN_SETTINGS/);
  assert.deepEqual(quotas(p,[]),[]);
 });

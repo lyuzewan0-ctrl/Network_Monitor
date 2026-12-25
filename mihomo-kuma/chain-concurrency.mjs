@@ -5,7 +5,7 @@ export const EXIT_BATCH=3;
 export const chainBase=count=>count<=45?6:count<=60?8:12;
 
 export function chainPlan(settings,batch,previous,session,now){
-  const adaptive=settings.adaptiveConcurrency===true&&batch.phase==='steady';
+  const adaptive=settings.adaptiveConcurrency!==false&&batch.phase==='steady';
   const generation=settings.concurrencyGeneration??0;
   const base=batch.phase==='steady'?chainBase(batch.targets.length):3;
   const prior=previous?.concurrency;
@@ -19,7 +19,7 @@ export function chainPlan(settings,batch,previous,session,now){
 
 export function finishChainPlan(plan,status,fronts){
   const {adaptive,base,tier}=plan;
-  const healthy=status.purpose==='sample'&&!status.error&&!status.collectionErrors&&status.targets>0;
+  const healthy=!plan.load?.restMs&&status.purpose==='sample'&&!status.error&&!status.collectionErrors&&status.targets>0;
   const index=tiers.indexOf(tier);
   let slow=0,fast=0,nextTier=base;
   if(adaptive&&healthy){

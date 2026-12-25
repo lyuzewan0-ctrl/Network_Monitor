@@ -19,7 +19,7 @@ import { geoState, regionDetails } from './geolocation.mjs';
 import {EARLY,earlyThresholds,earlyState,resetEarly,candidateQueue,recordEarlyRound,earlyEligible,earlyAllowance} from './early-rotation.mjs';
 
 export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
-const normalCount=(s,plan)=>rotationCount(ordinaryCapacity(s),plan.normalPercent);
+const normalCount=(s,plan)=>rotationCount(s.pool?.mode==='manual'?0:Object.values(s.profiles[s.currentProfile]?.active??{}).filter(n=>!n.pinned).length,plan.normalPercent);
 
 const labelRegion=n=>n.region??'OTHER';
 const RETRY_MS = 60000;
@@ -166,7 +166,11 @@ export class Rotation {
   beginRound(now=Date.now()) {
     return this.store.transaction(()=>{
       const s=this.state();
-      if(s.lastStartedAt && now-s.lastStartedAt>FRESH_MS){s.recoveryAfter=now;resetEarly(s);}
+      const last=this.store.meta('collectionRound');
+      const completed=last?.session===this.store.session&&last?.completedAt>=s.lastStartedAt&&last.completedAt<=now;
+      if(s.lastStartedAt&&now-s.lastStartedAt>FRESH_MS&&(!completed||now-last.completedAt>FRESH_MS-60000)){
+        s.recoveryAfter=now;resetEarly(s);
+      }
       s.lastStartedAt=now;this.save(s);
       // Account for pending exchanges before allowing regular or early churn.
       const pending=s.pending?this.store.db.prepare('SELECT kind,data FROM rotation_log WHERE id=?').get(s.pending.id):null;
@@ -192,7 +196,7 @@ export class Rotation {
         if(input.capacity<fixed+reservations(s)||s.pool?.mode==='manual'&&input.capacity<Object.keys(s.profiles[s.currentProfile].active).length+reservations(s))throw Error('CAPACITY_BELOW_PINNED');
         s.capacity=input.capacity;s.retryAt=null;
       }
-      if('adaptiveConcurrency' in input && input.adaptiveConcurrency!==(s.adaptiveConcurrency??false)){
+      if('adaptiveConcurrency' in input && input.adaptiveConcurrency!==(s.adaptiveConcurrency??true)){
         s.adaptiveConcurrency=input.adaptiveConcurrency;
         s.concurrencyGeneration=(s.concurrencyGeneration??0)+1;
       }
@@ -221,7 +225,7 @@ export class Rotation {
       }
       s.revision++;
       this.log('settings',input,now); this.save(s);
-      return {enabled:s.enabled,period:s.period,window:s.window,revision:s.revision,capacity:ordinaryCapacity(s),adaptiveConcurrency:s.adaptiveConcurrency??false,regionRules:s.regionRules};
+      return {enabled:s.enabled,period:s.period,window:s.window,revision:s.revision,capacity:ordinaryCapacity(s),adaptiveConcurrency:s.adaptiveConcurrency??true,regionRules:s.regionRules};
     });
   }
   capacityPreview(capacity,now=Date.now(),s=this.state(),scores=this.scores(s,now)) {
@@ -328,7 +332,8 @@ export class Rotation {
       const slots=Math.max(0,ordinaryCapacity(s)-Object.keys(p.active).length-reservations(s));
       const {incoming,skipped}=takeCandidates(this.queue(s,p,now,true),p.nodes,counts,s.regionRules,new Set(),slots,labelRegion);
       s.admissionQueueBefore=[...p.queue];
-      p.queue=p.queue.filter(k=>!incoming.includes(k));
+      const admitted=new Set(incoming);
+      p.queue=p.queue.filter(k=>!admitted.has(k));
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
       if(switched) {
         resetEarly(s);
@@ -447,14 +452,14 @@ export class Rotation {
   scores(s,now,check,custom=currentRules(this.store),only=null) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
-    const read=observationReader(this.store.db),rules=activeRules(this.store);
+    const read=observationReader(this.store.db),rules=activeRules(this.store),delays=this.store.scheduleDelays(now-WINDOWS[s.window],now);
     const producer=this.store.meta('producer');
     const rows=Object.entries(p.active).filter(([key])=>!only||only.has(key)).map(([key,entry])=>{
       check?.();
       const node=this.store.db.prepare('SELECT * FROM nodes WHERE key=?').get(key)??{...p.nodes[key],active:1,first_seen:now};
       const start=evaluationStart(entry,now,WINDOWS[s.window]);
       const version=versionFilter(p.nodes[key]);const records=evaluationRecords(read(key,start,now,version),p.nodes[key],rules);
-      const score=withEvidence(analyzeNode({...node,...p.nodes[key]},records,events.filter(e=>e.at>start),{now,duration:WINDOWS[s.window],producer,exclusions:rules}),records,p.nodes[key],now);
+      const score=withEvidence(analyzeNode({...node,...p.nodes[key]},records,events.filter(e=>e.at>start),{now,duration:WINDOWS[s.window],producer,delays,exclusions:rules}),records,p.nodes[key],now);
       const fresh=records.filter(r=>r.detected_at>(s.recoveryAfter??0)&&r.admitted&&r.provenance==='production'&&VALID_TYPES.has(r.kind));
       const last=records.filter(r=>r.kind!=='acceptance'&&r.kind!=='in_progress').at(-1);
       let reason=null;
@@ -464,7 +469,7 @@ export class Rotation {
       else if(entry.enteredAt==null||now<Math.max(entry.observeUntil??0,entry.enteredAt+WINDOWS[s.period])+excludedDuration(rules,p.nodes[key],entry.enteredAt??now,now))reason='observation';
       else if(score.insufficient)reason='samples';
       else if(fresh.length<30)reason='recovery';
-      else if(!last?.admitted||!VALID_TYPES.has(last.kind)||now-last.detected_at>FRESH_MS)reason='collection';
+      else if(!last?.admitted||!VALID_TYPES.has(last.kind)||now-last.detected_at>FRESH_MS+(delays.get(last.round_id)??0))reason='collection';
       else if(!score.evaluationEligible)reason=score.rankingReasons[0];
       return {...score,...p.nodes[key],...entry,freshSamples:fresh.length,reason,eligible:!reason,scoreStart:start,scoredAt:now};
     });
@@ -568,7 +573,8 @@ export class Rotation {
       const incoming=view.incoming.slice(0,count).map(n=>n.key);
       s.admissionRollback={profile:structuredClone(p),nextDue:s.nextDue,fairness:structuredClone(s.fairness),early:structuredClone(s.early)};
       s.admissionQueueBefore=[...p.queue];
-      p.queue=p.queue.filter(k=>!incoming.includes(k));
+      const admitted=new Set(incoming);
+      p.queue=p.queue.filter(k=>!admitted.has(k));
       for(const key of outgoing){delete p.active[key];p.queue.push(key);if(p.waiting)p.waiting[key]=now;}
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
       for(const region of Object.keys(view.awards))s.fairness.last[region]=++s.fairness.sequence;
@@ -597,7 +603,8 @@ export class Rotation {
       const e=earlyState(s);
       const archived=view.outgoing.map(n=>({...n,decision:'persistent_failure',earlyEvidence:e.evidence[n.key]}));
       s.admissionQueueBefore=[...p.queue];
-      p.queue=p.queue.filter(k=>!incoming.includes(k));
+      const admitted=new Set(incoming);
+      p.queue=p.queue.filter(k=>!admitted.has(k));
       for(const key of outgoing){delete p.active[key];p.queue.push(key);if(p.waiting)p.waiting[key]=now;e.cooldowns[key]=now+EARLY.day;delete e.evidence[key];}
       for(const key of incoming)p.active[key]={enteredAt:null,observeUntil:null,pinned:false};
       for(const region of Object.keys(view.awards))s.fairness.last[region]=++s.fairness.sequence;
@@ -618,9 +625,10 @@ export class Rotation {
       const expected=this.expectedAdmission(s,now,{plan:execution,geolocation:g});
       if(table)for(const n of view.scores)delete n.timeline;
       const history=this.store.db.prepare('SELECT at,data FROM rotation_history WHERE node_key=? ORDER BY at DESC LIMIT 1');
+      const monitorByKey=this.store.db.prepare('SELECT monitor_id FROM nodes WHERE key=?');
       const queue=(p?.queue??[]).filter(k=>!held(s,k)).map((key,index)=>{
         const row=history.get(key);
-        const monitor=this.store.db.prepare('SELECT monitor_id FROM nodes WHERE key=?').get(key);
+        const monitor=monitorByKey.get(key);
         return {...p.nodes[key],...regionDetails(p.nodes[key],g,now),...admissionStatus(p.nodes[key],g,now),position:index+1,cooldownUntil:Math.max(earlyState(s).cooldowns[key]??0,s.quality?.cooldown?.[key]??0)||null,monitorId:monitor?.monitor_id??null,
           historical:row?{...JSON.parse(row.data),archivedAt:row.at}:null};
       });

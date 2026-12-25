@@ -299,7 +299,7 @@ export function chainWindowText(report){
 export function matrixProgressText(report){
  const b=report.batch,p=report.matrixPlan;
  if(!b)return '';
- if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?msg('presentation.independentExploration'):msg('presentation.weightedAllocation'))+b.targets.length+' / '+(report.settings.preferences?.budget??'—')+msg('presentation.pairsRotateByRiskWithinEachExit');
+ if(b.focus||report.settings?.preferences?.enabled)return (report.settings?.preferences?.groups?msg('presentation.independentExploration'):msg('presentation.weightedAllocation'))+b.targets.length+msg('presentation.pairsRotateByRiskWithinEachExit');
  const current=msg('presentation.nowPairsTarget5', {v0: b.fronts.length, v1: b.backs.length, v2: b.targets.length, v3: p?.fronts??9});
  if(p?.expanding)return msg('presentation.stillNeededEntriesAndExitsSamplingContinues', {v0: current, v1: Math.max(0,(p?.fronts??9)-b.fronts.length), v2: Math.max(0,5-b.backs.length)});
  if(report.capacityPlan?.excess)return msg('presentation.entriesWillLeaveAtTheNextRegular', {v0: current, v1: report.capacityPlan.excess});

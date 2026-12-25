@@ -18,7 +18,7 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const hold=s.pool?.mode==='manual'||!s.enabled?'轮换已暂停':s.pending||s.roundAdmissions||rows.length!==ordinaryCapacity(s)?'等待名单稳定':
     producer?.state!=='running'||!(now-producer.heartbeat<=70000&&producer.heartbeat<=now)||
     !rows.every(n=>healthy.has(n.key)&&ready(n))||rows.filter(n=>n.currentState==='success').length<.8*rows.length?'采集或健康对照不足':null;
-  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run,ordinaryCapacity(s));
+  const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run,s.pool?.mode==='manual'?0:rows.filter(n=>!n.pinned).length);
   const worst=review.selected.map(key=>rows.find(n=>n.key===key));
   const queue=p?rotation.queue(s,p,now,false,rules).filter(k=>ready(p.nodes[k])):[];
   const plan=planRegions({worst,active:rows,queue,nodes:p?.nodes??{},rules:s.regionRules,

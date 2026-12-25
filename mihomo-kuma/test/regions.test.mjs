@@ -57,7 +57,7 @@ test('protected regions defer their quota without displacing eligible global evi
   const zero=plan(active,c,{HK:rule(0,'limit')});assert.ok(!zero.incoming.includes('x'));
   const off=plan(active,c,{HK:{...rule(0),enabled:false}});assert.equal(off.incoming[0],'x');
   assert.doesNotThrow(()=>validateRules({HK:rule(120)}));
-  for(const limit of [-1,121,1.5])assert.throws(()=>validateRules({HK:rule(limit)}),/INVALID_REGION_RULES/);
+  for(const limit of [-1,Infinity,1.5])assert.throws(()=>validateRules({HK:rule(limit)}),/INVALID_REGION_RULES/);
   assert.throws(()=>validateRules(JSON.parse('{"__proto__":{"enabled":true,"limit":1,"mode":"limit","slots":1}}')),/INVALID_REGION_RULES/);
 });
 

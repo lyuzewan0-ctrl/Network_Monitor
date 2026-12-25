@@ -72,7 +72,7 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   await page.click('#simulate');await page.waitForSelector('#decisions tbody tr');
   assert.equal(await page.locator('#decisions tbody tr').count(),5);
   assert.deepEqual(await page.locator('#decisions tbody tr').evaluateAll(rows=>rows.map(row=>row.className)),results);
-  assert.match(await page.innerText('#summary'),/容量 5 × 5%，本轮 1 个名额/);
+  assert.match(await page.innerText('#summary'),/可轮换 5 × 5%，本轮 1 个名额/);
   assert.match(await page.innerText('#decisions'),/倒数第 1/);
   assert.equal(await page.locator('#pools input[type=number]').count(),8);
   assert.equal(await page.getByLabel('普通池轮换周期（天）').inputValue(),'4');

@@ -45,15 +45,18 @@ function reconcile(c,s,b,now,plan,available){
   return b;
 }
 
-function groupQuota(s,plan,now,{key,count:capacity}){
+function groupQuota(s,plan,now,{key,count,locked=[],rows}){
+  const fixed=new Set(locked);
+  const capacity=s.pool?.mode==='manual'?0:rows?rows.filter(t=>!fixed.has(t.frontKey)).length:Math.max(0,count-fixed.size);
   const percent=plan.chainNormalPercent,quota=rotationCount(capacity,percent);
   const next=s.focus.next[key]??null;
   const used=next>now?s.focus.normalUsed?.[key]??0:0;
   return {key,capacity,percent,quota,used,next,remaining:Math.max(0,quota-used)};
 }
 
-export function focusQuota(s,plan,now){
-  const groups=s.focus.plan.map(g=>({...groupQuota(s,plan,now,g),name:s.backs.find(n=>n.key===g.key)?.name??g.key}));
+export function focusQuota(s,plan,now,targets){
+  const byExit=targets&&Map.groupBy(targets,t=>t.backKey);
+  const groups=s.focus.plan.map(g=>({...groupQuota(s,plan,now,byExit?{...g,rows:byExit.get(g.key)??[]}:g),name:s.backs.find(n=>n.key===g.key)?.name??g.key}));
   const sum=field=>groups.reduce((n,g)=>n+g[field],0);
   return {percent:plan.chainNormalPercent,groups,quota:sum('quota'),used:sum('used'),remaining:sum('remaining')};
 }
@@ -94,12 +97,12 @@ function normalPaths(c,s,b,now,rules,evaluate,groups,candidates,commit=false){
 }
 
 export function forecastFocus(c,s,b,now,rules,report){
-  if(s.pool?.mode==='manual')return {...focusQuota(s,rules.plan,now),enabled:false,out:[],into:[]};
+  if(s.pool?.mode==='manual')return {...focusQuota(s,rules.plan,now,b.targets),enabled:false,out:[],into:[]};
   const groups=s.focus.plan.map(g=>({...g,rows:pairsFor(b.targets,g.key)}));
   const candidates=chainFailures(c,s,b,now).shared?[]:c.candidateFronts(s,now)
     .filter(k=>(s.cooldown.front[k]??0)<=now&&retriable(s,k,now));
   const paths=normalPaths(c,s,b,now,rules,()=>report,groups,candidates);
-  return {...focusQuota(s,rules.plan,now),enabled:rules.plan.normal,out:paths.map(p=>p.outgoing.name),
+  return {...focusQuota(s,rules.plan,now,b.targets),enabled:rules.plan.normal,out:paths.map(p=>p.outgoing.name),
     into:paths.map(p=>c.pair(s,p.queue[0],p.outgoing.backKey).name)};
 }
 

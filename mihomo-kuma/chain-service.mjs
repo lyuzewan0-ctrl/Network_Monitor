@@ -1,3 +1,4 @@
+import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {readClientChoice} from './chain-preferences.mjs';
 import {chainCapacity} from './pool-capacity.mjs';
 import {chainPlan} from './chain-concurrency.mjs';
@@ -33,8 +34,9 @@ export async function initChainSources(sources,signal,{attempts=30,delay=2000}={
 export async function main(){
   const lock = await acquireServiceLock('mihomo-chain', ROOT);
   const abort=new AbortController();for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>abort.abort());
-  let store,transport,heartbeat,watchdog,database;
+  let store,transport,coordinator,heartbeat,watchdog,database;
   try{
+    coordinator=new ProbeCoordinator('chain');
     store=new ChainStore();store.start();heartbeat=setInterval(()=>store.touch(),10000);
     const sources=await initChainSources(new ChainSources(ROOT),abort.signal,{attempts:process.argv.includes('--once')?1:30});
     if(!sources||abort.signal.aborted)return;
@@ -42,7 +44,7 @@ export async function main(){
     database=new GeoDatabase(ROOT,{log}).start();
     transport=new ChainTransport(sources,{readInterface:readProbeInterface});
     const progress=()=>{clearTimeout(watchdog);watchdog=setTimeout(()=>{log({event:'chain_watchdog',code:'NO_PROGRESS_55S'});process.exit(1);},55000);};
-    const pool=new ChainPool({store,campaign,transport,regions:new ChainRegions(store,{database}),onProgress:progress,beforeRecheckCommit:async()=>{
+    const pool=new ChainPool({store,campaign,transport,coordinator,regions:new ChainRegions(store,{database}),onProgress:progress,beforeRecheckCommit:async()=>{
       // Membership/version changes while verification was in flight must be
       // reconciled before selecting a replacement. This is a read, not a probe.
       await sources.refresh();campaign.updateMetadata(sources.metadata());
@@ -56,6 +58,6 @@ export async function main(){
     const state=campaign.state(),plan=chainPlan(state.settings,campaign.batch(),null,store.session,Date.now());
     log({event:'chain_started',phase:state.phase,capacity:state.settings.preferences?.enabled?state.settings.preferences.budget:chainCapacity(state),concurrency:plan.limit,adaptive:plan.adaptive});
     if(!abort.signal.aborted)await runPool(pool,{signal:abort.signal,once:process.argv.includes('--once'),onRound:r=>log({event:'chain_round',...r})});
-  }finally{clearInterval(heartbeat);clearTimeout(watchdog);await database?.close();await transport?.close();if(store){store.stop();store.close();}lock.close();}
+  }finally{clearInterval(heartbeat);clearTimeout(watchdog);await database?.close();await transport?.close();if(store){store.stop();store.close();}coordinator?.close();lock.close();}
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(e=>{log({event:'chain_fatal',code:safeError(e)});process.exitCode=1;});

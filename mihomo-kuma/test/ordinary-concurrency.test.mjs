@@ -32,14 +32,14 @@ test('adaptive concurrency changes one level at a time and discards interrupted 
   return concurrency.nextLimit;
  }
  assert.deepEqual([45000,44999,65000,45000,45000,45000,90000].map(ms=>step(ms)),[8,8,8,12,12,16,16]);
- for(const [s,session,now] of [[{},'s',60000],[settings,'new',60000],[settings,'s',150000],[{...settings,concurrencyGeneration:2},'s',60000]]){
+ for(const [s,session,now] of [[{adaptiveConcurrency:false},'s',60000],[settings,'new',60000],[settings,'s',150000],[{...settings,concurrencyGeneration:2},'s',60000]]){
   assert.equal(concurrencyPlan(s,last,session,now).limit,8);
  }
  assert.deepEqual([25000,25001,1,1,1,1,25000,1,1,1,1,1].map(ms=>step(ms)),[16,16,16,16,16,16,12,12,12,12,12,8]);
  step(50000);assert.equal(step(50000),12);
  assert.equal(step(50000,false),8);
  assert.equal(step(50000),8);
- assert.equal(finishConcurrency(concurrencyPlan({},last,'s',60000),75000,8,true).slowRounds,0);
+ assert.equal(finishConcurrency(concurrencyPlan({adaptiveConcurrency:false},last,'s',60000),75000,8,true).slowRounds,0);
 });
 
 test('90 ordinary nodes share a global budget and changes during a round apply on the next round',async t=>{
@@ -47,7 +47,7 @@ test('90 ordinary nodes share a global budget and changes during a round apply o
  t.mock.method(Date,'now',()=>clock);
  const recorder=new StabilityStore(':memory:');recorder.start();t.after(()=>recorder.close());
  const rotation=new Rotation(recorder);
- rotation.configure({capacity:90,regionRules:{}});
+ rotation.configure({capacity:90,regionRules:{},adaptiveConcurrency:false});
  const nodes=Array.from({length:90},(_,i)=>({key:'key'+i,id:'id'+i,name:'node'+i,sourceId:'source'+i%3,configVersion:'v',region:'US'}));
  const live={profile:'p',multiSource:true,nodes};
  rotation.sync(live,nodes.map(n=>n.key));await rotation.apply();

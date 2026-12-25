@@ -4,7 +4,7 @@ export const FIXED_CONCURRENCY = LEVELS[0];
 export const thresholds = {slowMs:45000, slowRounds:2, fastMs:25000, fastRounds:5};
 
 export function concurrencyPlan(settings, last, session, now) {
-  const adaptive = settings?.adaptiveConcurrency === true;
+  const adaptive = settings?.adaptiveConcurrency !== false;
   const generation = settings?.concurrencyGeneration ?? 0;
   const prior = last?.concurrency;
   const resume = adaptive && prior?.adaptive && generation === prior.generation &&

@@ -118,7 +118,8 @@ export class QualityStore{
     return this.db.prepare('SELECT coalesce(sum(charged),0) used FROM samples WHERE at>?').get(now-DAY).used;
   }
   last(n){
-    return this.db.prepare('SELECT max(at) at FROM samples WHERE target=?').get(n.id).at;
+    this.latestSample??=this.db.prepare('SELECT max(at) at FROM samples WHERE target=?');
+    return this.latestSample.get(n.id).at;
   }
   reserve(run,n,c,now){
     const cap=Math.floor(c.sampleMiB*MiB);

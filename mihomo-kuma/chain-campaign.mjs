@@ -121,8 +121,9 @@ export class ChainCampaign{
     // observation start, but stop carrying batch ids beyond the longest view.
     const recent=pairs||previous?.focus?new Set(this.store.db.prepare(
       'SELECT id FROM chain_batches WHERE ended_at>?').all(now-WINDOWS['1week']).map(r=>r.id)):null;
+    const prior=new Map(carry?previous.targets.map(t=>[t.key,t]):[]);
     batch.targets=batch.targets.map(t=>{
-      const old=carry?previous.targets.find(x=>x.key===t.key):null,compatible=sameObservation(old,t);
+      const old=prior.get(t.key),compatible=sameObservation(old,t);
       return {...inheritObservation(compatible?old:null,t),observationSince:compatible?old.observationSince??previous.startedAt:now,
         observationUntil:compatible?old.observationUntil??(old.observationSince??previous.startedAt)+previous.durationMs:now+batch.durationMs,
         observationBatches:compatible?[...new Set([...(old.observationBatches??[previous.id]).filter(id=>!recent||recent.has(id)),batch.id])]:[batch.id]};
@@ -300,7 +301,7 @@ export class ChainCampaign{
   }
   summarize(batch,now,duration,pathsOnly=false){
     const s=this.state();
-    const end=batch.endedAt??now,start=end-duration,window={now:end,duration,producer:this.store.meta('producer')};
+    const end=batch.endedAt??now,start=end-duration,window={now:end,duration,producer:this.store.meta('producer'),delays:this.store.scheduleDelays(start,end)};
     // Use the covering (config_version,id) index before fetching batch metadata.
     const query=this.store.db.prepare(`SELECT r.id,r.round_id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version
       FROM records r CROSS JOIN record_versions v INDEXED BY record_versions_config ON v.id=r.id CROSS JOIN chain_observations c ON c.id=r.id
@@ -318,7 +319,7 @@ export class ChainCampaign{
       const rawRecords=readPath(t,since);
       const realtime=rules.length?analyzeNode({...t,active:!batch.endedAt},rawRecords,events.filter(e=>e.at>since),window):null;
       const records=evaluationRecords(rawRecords,t,rules),successes=records.filter(r=>r.admitted&&r.provenance==='production'&&r.kind==='success'&&Number.isFinite(r.latency)).map(r=>r.latency);
-      if(!pathsOnly)for(const axis of ['front','back']){const key=t[axis+'Key'];if(key)latencies[axis].set(key,[...(latencies[axis].get(key)??[]),...successes]);}
+      if(!pathsOnly)for(const axis of ['front','back']){const key=t[axis+'Key'];if(key){if(!latencies[axis].has(key))latencies[axis].set(key,[]);for(const ms of successes)latencies[axis].get(key).push(ms);}}
       const node={...t,active:!batch.endedAt,first_seen:t.observationSince??batch.startedAt},boundaries=events.filter(e=>e.at>since);
       const score=input=>analyzeNode(node,input,boundaries,{...window,exclusions:rules});
       const {timeline,...analysis}=withEvidence(score(records),records,t,end);
@@ -349,7 +350,7 @@ export class ChainCampaign{
     // Exports use path scores, never partner-adjusted endpoint aggregates.
     if(pathsOnly)return {targets:rows,fronts:[],backs:[]};
     const commonMatrix=batch.fronts.length>=2&&batch.backs.length>=5&&batch.fronts.length*batch.backs.length===rows.length&&
-      batch.fronts.every(f=>batch.backs.every(b=>rows.filter(r=>r.frontKey===f&&r.backKey===b).length===1));
+      new Set(rows.map(r=>r.frontKey+'::'+r.backKey)).size===rows.length;
     const decisionExclusionHold=blocksEvaluation(this.store,start,end);
     const complete=!decisionExclusionHold&&(batch.focus?rows.length>0:s.unified&&batch.phase==='back_screen'?commonMatrix:rows.length===(batch.phase==='steady'?(batch.targetFrontCount??9)*5:45)&&!s.repair&&!s.expansion)&&rows.every(r=>r.evaluationEligible&&r.observationElapsedMs>=duration&&end>=r.observationDueAt);
     const context={...batch,windowStart:end-duration,windowEnd:end};
@@ -491,7 +492,7 @@ export class ChainCampaign{
     });
   }
   capacityPreview(frontCount,now=this.clock(),evaluation) {
-    validateCapacity(frontCount,2,MAX_CHAIN_FRONTS);
+    validateCapacity(frontCount,0,MAX_CHAIN_FRONTS);
     const s=this.state(),b=this.batch();evaluation??=this.evaluation(b,now);
     if(b.focus||s.settings.preferences?.enabled)return {
       current:b.fronts.length,target:null,backs:b.backs.length,combinations:s.settings.preferences?.budget,
@@ -526,7 +527,7 @@ export class ChainCampaign{
       ('adaptiveConcurrency' in input&&typeof input.adaptiveConcurrency!=='boolean')||
       ('rotationHours' in input&&(!Number.isFinite(input.rotationHours)||input.rotationHours<1||input.rotationHours>168)))throw Error('INVALID_CHAIN_SETTINGS');
     for(const k of ['backRotationDays','backProtectionDays'])if(k in input&&(!Number.isInteger(input[k])||input[k]<1||input[k]>90))throw Error('INVALID_CHAIN_SETTINGS');
-    if('frontCount' in input)validateCapacity(input.frontCount,2,MAX_CHAIN_FRONTS);
+    if('frontCount' in input)validateCapacity(input.frontCount,0,MAX_CHAIN_FRONTS);
     return this.store.transaction(()=>{
       const s=this.state();
       if('preferences' in input){
@@ -551,12 +552,12 @@ export class ChainCampaign{
       }
       for(const k of ['backRotationDays','backProtectionDays'])if(k in input)s.settings[k]=input[k];
       if('rotationHours' in input)s.settings.rotationMs=input.rotationHours*3600000;
-      if('adaptiveConcurrency' in input&&input.adaptiveConcurrency!==(s.settings.adaptiveConcurrency??false)){
+      if('adaptiveConcurrency' in input&&input.adaptiveConcurrency!==(s.settings.adaptiveConcurrency??true)){
         s.settings.adaptiveConcurrency=input.adaptiveConcurrency;
         s.settings.concurrencyGeneration=(s.settings.concurrencyGeneration??0)+1;
       }
       this.store.meta('chain',s);this.log('settings',input);
-      return {rotationHours:s.settings.rotationMs/3600000,frontCount:targetFronts(s),adaptiveConcurrency:s.settings.adaptiveConcurrency??false};
+      return {rotationHours:s.settings.rotationMs/3600000,frontCount:targetFronts(s),adaptiveConcurrency:s.settings.adaptiveConcurrency??true};
     });
   }
   latestExits({targets,state=this.state()}={}){
@@ -601,7 +602,7 @@ export class ChainCampaign{
     return {poolMode:s.pool?.mode??'mixed',ruleNotice:basicNotice(policy,'chain'),ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
-      focus:s.focus?{normal:focusQuota(s,policy.plan,now),plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
+      focus:s.focus?{normal:focusQuota(s,policy.plan,now,batch.targets),plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,
         current:s.focus.follow?.key,group:s.focus.follow?.group,options:s.focus.follow?.options,
         lastActive:s.focus.follow?.lastActive,at:s.focus.follow?.at,scheduledBack:s.pending?.kind==='focus'?s.pending.backs[0]:null}:null,
       maxFronts:MAX_CHAIN_FRONTS,concurrency:{adaptive:plan.adaptive,limit:plan.limit,exitBatch:EXIT_BATCH},

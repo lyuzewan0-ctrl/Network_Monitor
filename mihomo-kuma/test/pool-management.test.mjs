@@ -83,7 +83,7 @@ test('explicit replacement, synchronous shrink, refill and undo',async t=>{
   assert.ok(read().members.includes('f7'));assert.ok(!read().members.includes('f0'));
   edit('remove',['f7'],{shrink:true});assert.equal(read().capacity,5);
   undo();assert.equal(read().capacity,6);
-  edit('remove',['f7']);assert.ok(read().members.includes('f6'));
+  edit('remove',['f7'],{shrink:false});assert.ok(read().members.includes('f6'));
   undo();assert.ok(read().members.includes('f7'));
 });
 test('sparse chains preserve compatible observations, cancel pending and restore pinned dependencies',t=>{
@@ -183,4 +183,71 @@ test('pausing all nodes leaves the ordinary collector alive without issuing prob
     discoverLive:async()=>live,probeNode:async()=>assert.fail('paused node was sampled'),persist:async()=>{}});
   assert.equal(status.service,'up');
   assert.equal(collectionHealth(store).state,'idle');
+});
+
+test('one save spans multiple gestures, manual admissions pin and multiple undos survive reload',async t=>{
+  const {edit,read,undo,engine:r,store,live}=await ordinary(t);
+  const before=read();
+  edit('edit',[],{steps:[{action:'add',ids:['f9','f8']},{action:'remove',ids:['f1']},
+    {action:'pause',ids:['f9'],minutes:65}]});
+  assert.equal(read().capacity,7);
+  assert.deepEqual(read().pins,['f8']);
+  assert.equal(read().holds.f9.pinned,true);
+  assert.equal(read().members.length,6);
+  edit('unpin',['f8']);
+  const fresh=driver(new Rotation(store),false);
+  fresh.undo();assert.deepEqual(read().pins,['f8']);
+  undo();assert.deepEqual(read().members.sort(),before.members.sort());
+  edit('remove',read().members);
+  r.sync(live,[],epoch+500);
+  assert.equal(read().capacity,0);
+  assert.equal(read().members.length,0);
+  edit('add',['f0']);
+  assert.deepEqual(read().pins,['f0']);
+  assert.equal(r.report().batch,0);
+});
+
+test('a concrete multi-exit draft can merge, release and pin without disturbing peer observations',t=>{
+  const {edit,read,engine:c,undo}=chain(t);
+  edit('edit',[],{steps:[{action:'add',ids:['f1::b1','f2::b1','f1::b2']},{action:'exit',key:'b2',fixed:true}]});
+  const first=c.batch().targets.find(n=>n.backKey==='b2');
+  edit('edit',[],{steps:[{action:'remove',ids:['f1::b1']},{action:'add',ids:['f2::b2']}]});
+  assert.equal(read().pins.length,3);
+  assert.equal(c.batch().targets.find(n=>n.key===first.key).observationSince,first.observationSince);
+  assert.deepEqual(read().exits,['b2']);
+  undo();undo();assert.equal(read().members.length,0);
+});
+
+test('coverage discounts only confirmed work, never invents valid samples',async()=>{
+  const {analyzeNode}=await import('../stability-analysis.mjs');
+  const now=epoch,duration=6*3600000;
+  const records=Array.from({length:180},(_,i)=>({id:String(i),round_id:String(i),detected_at:now-i*120000,
+    kind:'success',raw_code:'HTTP_204_VERIFIED',admitted:1,provenance:'production'}));
+  const delays=new Map(records.map(r=>[r.round_id,60000]));
+  const score=(rows,delays)=>analyzeNode({key:'f',active:true},rows,[],{now,duration,delays,producer:{state:'running',heartbeat:now}});
+  assert.equal(score(records).rankingEligible,false);
+  assert.equal(score(records,delays).rankingEligible,true);
+  assert.equal(score(records,delays).failures,0);
+  assert.equal(score(records.slice(0,29),delays).insufficient,true);
+  assert.equal(score(records.slice(0,120),delays).rankingEligible,false);
+});
+
+test('resource pressure, shared probe leases and independent entries',async t=>{
+  const {ProbeCoordinator,resourcePlan}=await import('../probe-coordinator.mjs');
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=mkdtempSync(join(tmpdir(),'leases-')),file=join(dir,'test.sqlite');
+  const a=new ProbeCoordinator('ordinary',file),b=new ProbeCoordinator('chain',file);
+  t.after(()=>{a.close();b.close();rmSync(dir,{recursive:true,force:true});});
+  const idle={cpu:.1,free:4e9,freeRatio:.5,kernelMs:10,total:100,errors:0,timeouts:0};
+  for(const load of [{cpu:.95},{freeRatio:.01},{kernelMs:5000},{timeouts:50},{errors:40}]){
+    assert.ok(resourcePlan({...idle,...load}).slots<resourcePlan(idle).slots);
+  }
+  const release=await a.acquire('shared');
+  const order=[];
+  const blocked=b.run('shared',()=>order.push('second'));
+  await b.run('independent',()=>order.push('first'));
+  release();await blocked;
+  assert.deepEqual(order,['first','second']);
 });

@@ -11,7 +11,7 @@ import {safeError} from './core.mjs';
 // One active job per front prevents avoidable collisions. Input order rotates
 // each round so neither partners nor tail entries permanently get first turn.
 export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{},priority=new Set()}={}){
-  if(!Number.isInteger(limit)||limit<1||limit>MAX_CHAIN_CONCURRENCY||items.length>MAX_CHAIN_TARGETS)throw Error('CHAIN_CAPACITY');
+  if(!Number.isInteger(limit)||limit<1||limit>MAX_CHAIN_CONCURRENCY||items.length>MAX_CHAIN_TARGETS||new Set(items.map(t=>t.key??t)).size!==items.length)throw Error('CHAIN_CAPACITY');
   const pending=items.map((v,i)=>({v,index:i}));if(pending.length)pending.push(...pending.splice(0,offset%pending.length));
   const remaining=new Map(),load=new Map();
   for(const t of items)remaining.set(t.frontKey,(remaining.get(t.frontKey)??0)+1);
@@ -44,7 +44,7 @@ export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{
   if(failure)throw failure;return results;
 }
 export class ChainPool{
-  constructor({store,campaign,transport,regions=null,clock=Date.now,onProgress=()=>{},beforeRecheckCommit=async()=>{}}){Object.assign(this,{store,campaign,transport,regions,clock,onProgress,beforeRecheckCommit});this.running=false;}
+  constructor({store,campaign,transport,coordinator,regions=null,clock=Date.now,onProgress=()=>{},beforeRecheckCommit=async()=>{}}){Object.assign(this,{store,campaign,transport,coordinator,regions,clock,onProgress,beforeRecheckCommit});this.running=false;}
   latestExit(target){const row=this.store.db.prepare('SELECT body FROM chain_exits WHERE node_key=? AND version=? ORDER BY at DESC,rowid DESC LIMIT 1').get(target.key,target.configVersion);return row?JSON.parse(row.body):null;}
   exitPlan(targets,s,now,batchStart){
     const exits=new Map(),checks=new Set(),due=[],deferred=new Set();
@@ -86,15 +86,19 @@ export class ChainPool{
       // carrying its old paths and avoid reporting a previous engine as active.
       if(!targets.length)await this.transport.close?.();
       else{
-        await this.transport.ensure(targets);this.onProgress();
+        // Keep listener/port use bounded even when the roster spans thousands of paths.
+        const block=this.transport.blockSize??targets.length;
+        await this.transport.ensure(targets.slice(0,block));this.onProgress();
         if(last?.kernel!==(this.transport.core?.kernel??null)||last?.probeInterface!==(this.transport.probeInterface?.name??null))
           plan=chainPlan(s.settings,batch,null,this.store.session,started);
         const {exits,checks,deferred}=this.exitPlan(targets,s,this.clock(),batch.startedAt);
         exitDeferred=deferred.size;
         // A repair may have no admitted fronts yet.
         plan.limit=Math.min(plan.tier,new Set(targets.map(t=>t.frontKey)).size);
+        this.coordinator?.plan(plan,last,Math.round(performance.now()-wall));
+        const entries=new Map(s.fronts.map(n=>[n.key,n.ordinaryKey??n.key]));
         const pendingExits=[];
-        results=await fairMapLimit(targets,async t=>{
+        const sample=async t=>{
           const taskPurpose=growing?(t.backKey?'sample':'recheck'):purpose;
           const detection=this.store.begin({...t,id:'isolated'},'chain-'+taskPurpose,id,this.clock());
           this.store.db.prepare('INSERT INTO chain_observations VALUES (?,?,?)').run(detection,batch.id,taskPurpose);
@@ -124,12 +128,23 @@ export class ChainPool{
           // They never manufacture connection failures or bandwidth samples.
           this.store.complete(detection,result);this.onProgress();
           return {...t,...result,kind:classify(result),exitVerified:Boolean(currentPath)};
-        },{limit:plan.limit,priority:checks,offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
-        await this.transport.confirmInterface?.();
+        };
+        const worker=t=>this.coordinator?this.coordinator.run(entries.get(t.frontKey)??t.frontKey,()=>sample(t)):sample(t);
+        const route=this.transport.probeInterface?.key;
+        for(let i=0;i<targets.length;i+=block){
+          const chunk=targets.slice(i,i+block);
+          if(i){
+            await this.transport.ensure(chunk);
+            if(this.transport.probeInterface?.key!==route)throw Error('PROBE_INTERFACE_CHANGED');
+          }
+          const rows=await fairMapLimit(chunk,worker,{limit:plan.limit,priority:checks,offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
+          results.push(...rows);
+          await this.transport.confirmInterface?.();
+        }
         this.store.transaction(()=>{
           const insert=this.store.db.prepare('INSERT INTO chain_exits VALUES (?,?,?,?,?)');
           for(const row of pendingExits)insert.run(...row);
-          this.store.confirm(id);
+          this.store.confirm(id,[],purpose==='recheck'?undefined:started,this.clock());
         });
       }
     }catch(e){error=safeError(e);results=[];this.store.abandon(id);}
@@ -166,6 +181,6 @@ export async function runPool(pool,{period=()=>pool.campaign.state().settings.pe
   do{
     const started=performance.now();const result=await pool.runRound();onRound(result);
     if(once||signal?.aborted)break;
-    await wait(Math.max(0,period()-(performance.now()-started)),undefined,{signal}).catch(e=>{if(!signal?.aborted)throw e;});
+    await wait(Math.max(result?.concurrency?.load?.restMs??0,period()-(performance.now()-started)),undefined,{signal}).catch(e=>{if(!signal?.aborted)throw e;});
   }while(!signal?.aborted);
 }

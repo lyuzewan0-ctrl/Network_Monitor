@@ -102,7 +102,7 @@ function qualityForecast(root,pool){
    if(!q){body.textContent=msg('workspace.noMonitoredNodesYet');return;}
    const mode={auto:msg('workspace.automaticRotation'),preview:msg('workspace.simulationOnly'),off:msg('workspace.off')}[q.mode];
    body.textContent=mode+msg('workspace.every')+q.settings.interval+msg('workspace.daysLookBack')+q.settings.window+msg('workspace.daysMinimum')+q.settings.samples+msg('workspace.validSpeedTests')+
-    msg('workspace.capacity')+q.capacity+' × '+q.settings.percent+msg('workspace.thisRound')+q.count+msg('workspace.slots')+
+    msg('pool.free')+' '+q.capacity+' × '+q.settings.percent+msg('workspace.thisRound')+q.count+msg('workspace.slots')+
     (q.next?msg('workspace.nextEvaluation')+(q.due?msg('presentation.due'):date(q.next))+msg('punctuation.stop'):'')+(reportLabel(q.error??q.hold??q.note)??'');
    if(q.mode==='off')return;
    if(!q.rows.length){body.append(E('p',msg('workspace.noReplacementsAvailable')));return;}
@@ -146,9 +146,9 @@ function badge(text,status){
  ['verified','success','eligible','ranked','available'].includes(status)?'good':'';
  e.className='badge '+tone;return e;
 }
-let treeUI,manageTree;
+let treeUI;
 function setup(){
- manageTree=null;
+
  $('subscription-comparison').hidden=true;
  $('tree-help').hidden=$('quality-runs').hidden=true;
  if(state.view==='subscriptions')$('stop').hidden=true;
@@ -158,7 +158,7 @@ function setup(){
  for(const a of document.querySelectorAll('nav a')){a.removeAttribute('aria-current');if(a.dataset.view===state.view)a.setAttribute('aria-current','page');}
  $('settings').textContent=msg('workspace.monitorSettings');$('window').disabled=false;$('chain-rank-label').hidden=true;$('chain-window-note').hidden=true;$('more-history').hidden=true;
  $('title').textContent=labels[state.view];const ordinary=state.view==='ordinary',chain=state.view==='chain',history=state.view==='history';
- $('pool-manage').hidden=!ordinary&&!chain;$('focus-settings').hidden=!chain;$('back-filter').hidden=true;
+ $('pool-manage').hidden=!ordinary&&!chain;$('back-filter').hidden=true;
  $('risk-help').hidden=!ordinary&&!chain;
  $('search').placeholder=history?msg('workspace.eventOrBatch'):state.view==='subscriptions'?msg('presentation.sourceName'):msg('workspace.nodeExitIpOrRegion');
  $('ordinary-command').hidden=!ordinary;$('window-label').hidden=!ordinary&&!chain;$('score-label').hidden=!ordinary;$('settings').hidden=!ordinary&&!chain;
@@ -195,14 +195,14 @@ function build(){
   options('region',[['all',msg('workspace.allRegions')],...[...new Set([...r.active,...r.queue].map(n=>n.effectiveRegion))].sort().map(v=>[v,v])]);
   state.columns=[c('name',msg('workspace.nodeName')),c('admission',msg('workspace.monitoringAdmission'),r=>r.admission,badge),c('source',msg('node_filter.source')),c('position',msg('workspace.queueOrder')),c('preparation',msg('presentation.automaticVerification'),n=>n.preparation?preparationText(n):r.geolocation.enabled?msg('presentation.verifyInTheBackgroundAfterAdmission'):msg('presentation.verificationDisabled'),badge),c('ip',msg('presentation.verifiedExitIp'),ordinaryExitIP),c('exitRegion',msg('presentation.verifiedExitRegion'),ordinaryRegion),c('effectiveRegion',msg('presentation.quotaRegion'),r=>regionLabel(r.effectiveRegion)),c('basis',msg('presentation.regionSource')),c('verification',msg('presentation.verificationStatus'),r=>r.lookup?.error?msg('workspace.lastFailure')+(r.verified?msg('workspace.validHistory'):msg('presentation.pendingVerification')):r.verified?msg('node_filter.verified'):r.lookup?.queued?msg('workspace.queuedForVerification'):msg('presentation.pendingVerification'),badge),c('rank',msg('workspace.eligibilityBadges'),r=>r.role==='queue'?msg('workspace.historyInDetails'):r.rankingEligible?msg('node_filter.ranked'):msg('workspace.observation'),badge),c('riskScore',msg('node_filter.riskScore'),r=>r.role==='queue'?null:r.riskScore,num),c('failureRate',msg('node_filter.failureRate'),'failureRate',pct),c('timeoutRate',msg('node_filter.timeoutRate'),'timeoutRate',pct),c('manualExcluded',msg('presentation.manuallyExcludedSamples')),c('exclusionActive',msg('workspace.ongoingExclusion'),r=>r.exclusionActive?msg('workspace.excluded'):'—'),c('samples',msg('presentation.validSamples')),c('coverage',msg('workspace.windowCoverage'),r=>r.coverage?.ratio,pct),c('currentState',msg('presentation.lastCheck'),r=>r.role==='queue'?'—':statusNames[r.currentState]??msg('workspace.noChecksYet'),badge),c('p95',msg('workspace.p95OnSuccessMs'),'p95',num),c('verifiedAt',msg('presentation.verifiedAt'),r=>r.lookup?.verifiedAt,date),c('enteredAt',msg('workspace.currentAdmission'),'enteredAt',date)];
   const order=scope==='queue'?['name','admission','position','preparation','ip','exitRegion','effectiveRegion','basis','verification']:['name','rank','riskScore','failureRate','p95','samples','coverage','ip','exitRegion','verification','effectiveRegion','basis'];state.columns.sort((a,b)=>(order.indexOf(a.key)<0?99:order.indexOf(a.key))-(order.indexOf(b.key)<0?99:order.indexOf(b.key)));
-  $('summary').textContent=msg('workspace.monitoringCandidates', {v0: r.active.length, v1: r.capacity, v2: r.queue.length, v3: r.poolMode==='manual'?msg('pool.manual'):r.enabled?msg('workspace.nextRotation1013')+date(r.nextDue):msg('presentation.rotationPaused')});
+  $('summary').textContent=msg('workspace.monitoringCandidates', {v0: r.active.length, v2: r.queue.length, v3: r.poolMode==='manual'?msg('pool.manual'):r.enabled?msg('workspace.nextRotation1013')+date(r.nextDue):msg('presentation.rotationPaused')});
   if(a.collection?.ok===false)notice(msg('workspace.collectionErrorCheckDiagnostics'));
   $('note').textContent=preparationProgress(r)+msg('workspace.vacanciesFilledByAdvertisedRegionAndFifo')+(Object.entries(r.regionRules).filter(([,v])=>v.enabled).map(([k,v])=>k+' '+v.limit).join(' / ')||msg('workspace.unset'));
  }else if(state.view==='chain'&&ch?.batch){
   if(scope==='tree'&&!treeUI){$('scope').value='combinations';return build();}
   showBackChoices(ch,scope);
   if(ch.poolMode==='manual')notice(msg('pool.manualHint'));
-  const targets=ch.batch.targets,ev=ch.ranking??ch.evaluation;
+  const targets=ch.batch.targets,byTarget=new Map(targets.map(t=>[t.key,t])),ev=ch.ranking??ch.evaluation;
   $('chain-rank-label').hidden=!['tree','combinations','fronts','backs'].includes(scope);$('window').disabled=['plan','fifo'].includes(scope);
   if(scope==='plan'){
    state.rows=['fronts','backs'].flatMap(axis=>['incoming','outgoing','retained','candidates'].flatMap(side=>(ch.preview?.[axis]?.[side]??[]).map(n=>({...n,axis:axis==='fronts'?msg('presentation.entry'):msg('presentation.exit'),plan:chainMemberPlan(ch.preview,axis,n.key)}))));
@@ -211,7 +211,7 @@ function build(){
    state.rows=(ch.frontQueue??[]).map(n=>({...n,plan:chainMemberPlan(ch.preview,'fronts',n.key),status:statusNames[n.skipReason]??msg('workspace.waitingForRecheckInSequence')}));
    state.columns=[c('name',msg('workspace.entryNode')),c('position',msg('workspace.queueOrder')),c('plan',msg('workspace.rotationOutlook'),n=>n.plan?.planLabel??msg('workspace.nextCandidates'),badge),c('status',msg('workspace.selectionStatus'),'status',badge),c('verification',msg('workspace.admissionRecheck'),n=>n.plan?.verification),c('enteredAt',msg('workspace.currentSingleHopAdmission'),'enteredAt',date)];
   }else if(scope==='combinations'||scope==='tree'){
-   state.rows=ev.targets.filter(n=>scope==='tree'||!$('back-choice').value||n.backKey===$('back-choice').value).map(n=>{const t=targets.find(t=>t.key===n.key),exit=exitFor(t);return {...n,exit,version:t.configVersion,exitStatus:exit?.current?msg('workspace.pathVerified'):exit?.verified?msg('presentation.verificationExpired'):exit?msg('presentation.pathVerificationFailed'):msg('workspace.pathPending')};});
+   state.rows=ev.targets.filter(n=>scope==='tree'||!$('back-choice').value||n.backKey===$('back-choice').value).map(n=>{const t=byTarget.get(n.key),exit=exitFor(t);return {...n,exit,version:t.configVersion,exitStatus:exit?.current?msg('workspace.pathVerified'):exit?.verified?msg('presentation.verificationExpired'):exit?msg('presentation.pathVerificationFailed'):msg('workspace.pathPending')};});
    state.columns=[c('name',msg('workspace.pairPath')),c('rank',msg('workspace.scoringEligibility'),r=>r.rankingEligible?msg('node_filter.ranked'):msg('workspace.observation'),badge),c('riskScore',msg('node_filter.riskScore'),'riskScore',num),c('failureRate',msg('node_filter.failureRate'),'failureRate',pct),c('manualExcluded',msg('presentation.manuallyExcludedSamples')),c('exclusionActive',msg('workspace.ongoingExclusion'),r=>r.exclusionActive?msg('workspace.excluded'):'—'),c('samples',msg('presentation.validSamples')),c('coverage',msg('workspace.coverage'),r=>r.coverage?.ratio,pct),c('exitIP',msg('workspace.finalExitIp998'),r=>r.exit?.ip),c('exitRegion',msg('workspace.finalExitRegion'),r=>finalRegion(r.exit)),c('regionStatus',msg('presentation.regionVerification'),r=>finalRegionStatus(r.exit),badge),c('regionQueriedAt',msg('presentation.regionLookupTime'),r=>r.exit?.regionQueriedAt,date),c('exitStatus',msg('workspace.pathStatus'),'exitStatus',badge),c('exitAt',msg('workspace.pathVerifiedAt'),r=>r.exit?.at,date),c('p95',msg('workspace.p95OnSuccessMs'),'p95',num)];
   }else{
    const axis=scope==='fronts'?'frontKey':'backKey';state.rows=ev[scope].map(n=>{
@@ -293,7 +293,9 @@ function filterSummary(){
  $('quality-filter').querySelector('summary').textContent=count?msg('workspace.filters953')+count+')':msg('workspace.filters');
  if(count>1)tags.append(action(msg('workspace.clearAll'),reset));
 }
+let pageStart=0,pageQuery='';
 function render(){
+ $('roster-pages')?.remove();
  poolFilters(state);
  const terms=$('search').value.toLowerCase().split(/\s+/).filter(Boolean),ordinary=state.view==='ordinary';
  state.filtered=state.rows.filter(r=>qualityMatch(r)&&terms.every(t=>[r.name,...(r.ruleTags??[]),r.source,r.ip,r.effectiveRegion,r.lookup?.region,r.lookup?.subdivision,r.lookup?.city,r.exit?.ip,r.exit?.region,r.exit?.subdivision,r.exit?.city,r.regionSummary?.label,r.phase,r.batchId,r.id,r.reason].join(' ').toLowerCase().includes(t))&&(!ordinary||($('scope').value!=='queue'||($('source').value==='all'||r.sourceId===$('source').value)&&($('region').value==='all'||r.effectiveRegion===$('region').value))&&(state.verification==='all'||state.verification==='verified'&&r.verified||state.verification==='pending'&&!r.verified||state.verification==='failed'&&r.lookup?.error)));
@@ -302,7 +304,7 @@ function render(){
  const useTree=state.view==='chain'&&$('scope').value==='tree'&&!!state.chain?.tree&&!!treeUI;
  $('help-title').textContent=labels[state.view]+' · '+($('scope').selectedOptions?.[0]?.textContent??msg('workspace.currentView'));
  $('tree-help').hidden=!useTree;
- manageTree=null;
+
  $('tree-board').hidden=!useTree;$('table-wrap').hidden=useTree;$('columns').hidden=false;
  if(useTree){
   $('clear-selection').hidden=true;
@@ -312,7 +314,7 @@ function render(){
   const options=[c('subdivision',msg('workspace.exitStateProvince')),c('city',msg('workspace.exitCity'))];
   if(state.reputation?.enabled)options.push(c('ipRisk',msg('workspace.exitIpRisk')));
   const display=new Set(chooseColumns('chain','tree',options).map(col=>col.key));
-  manageTree=treeUI.renderTree({state,display,report:state.chain,advanced:()=>preferencePanel(),names:backLabels(state.chain),details,write,json,
+  treeUI.renderTree({state,display,report:state.chain,manage:managePool,names:backLabels(state.chain),details,write,json,
     rebuild:()=>{if(state.view==='chain'&&state.chain?.batch)build();},exitFor,filtering});
   return;
  }
@@ -332,7 +334,19 @@ function render(){
  for(const col of columns){const th=E('th',col.title+(['speed','medianSpeed'].includes(col.key)?' · '+$('days').selectedOptions[0].textContent:'')+(sort?.key===col.key?(sort.dir===1?' ↑':' ↓'):''));th.tabIndex=0;th.setAttribute('aria-sort',sort?.key===col.key?(sort.dir===1?'ascending':'descending'):'none');const act=()=>{state.sort={key:col.key,dir:state.sort?.key===col.key?-state.sort.dir:['speed','medianSpeed','downloadScore','peak','lastSpeed','lastAt'].includes(col.key)?-1:1};render();};th.onclick=act;th.onkeydown=e=>{if(e.key==='Enter')act();};tr.append(th);}
  if(state.view==='subscriptions')tr.append(E('th',msg('presentation.action590')));
  $('grid').tHead.replaceChildren(tr);
- const body=document.createDocumentFragment();for(const row of state.filtered){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label',msg('workspace.select')+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);
+ // Page only the DOM. Selection, filtering and CSV still use the full result.
+ const pageSize=150,query=JSON.stringify([state.view,$('scope').value,terms,sort,state.filtered.length]);
+ if(pageQuery!==query){pageStart=0;pageQuery=query;}
+ if(state.filtered.length>pageSize){
+  const pager=E('span');pager.id='roster-pages';
+  const turn=offset=>{pageStart+=offset;render();$('table-wrap').scrollTop=0;};
+  const prev=action('‹',()=>turn(-pageSize)),next=action('›',()=>turn(pageSize));
+  prev.disabled=!pageStart;next.disabled=pageStart+pageSize>=state.filtered.length;
+  prev.setAttribute('aria-label',msg('pool.prevPage'));next.setAttribute('aria-label',msg('pool.nextPage'));
+  pager.append(prev,' '+(pageStart+1)+'–'+Math.min(pageStart+pageSize,state.filtered.length)+' ',next);
+  $('selection').after(pager);
+ }
+ const body=document.createDocumentFragment();for(const row of state.filtered.slice(pageStart,pageStart+pageSize)){const tr=E('tr'),box=E('input');box.type='checkbox';box.checked=state.selected.has(row.key);box.setAttribute('aria-label',msg('workspace.select')+row.name);box.onchange=()=>{box.checked?state.selected.add(row.key):state.selected.delete(row.key);render();};if(box.checked)tr.className='selected';const td=E('td');td.append(box);tr.append(td);
   for(const col of columns){const td=E('td');if(col.key==='name'){const b=E('button',row.name);b.className='name-button';b.title=row.name;b.onclick=()=>details(row);td.append(b);for(const tag of row.ruleTags??[])td.append(badge(tag));if(ordinary&&row.role==='active'&&(inlineRank||!row.rankingEligible))td.append(badge(row.rankingEligible?msg('node_filter.ranked'):msg('node_filter.underObservation'),row.rankingEligible?'ranked':'observing'));if(row.exclusionActive){const tag=badge(msg('workspace.excluded'));tag.classList.add('excluded');td.append(tag);}}else{const value=col.format(col.value(row));td.append(value instanceof Node?value:document.createTextNode(value));}qualityCell(td,col.key,row);tr.append(td);}
   if(state.view==='subscriptions'){
    const actions=E('td');
@@ -376,8 +390,7 @@ function details(n){
  const ordinary=state.view==='ordinary';
  if(state.view==='chain'&&$('scope').value==='backs'){
   const paths=state.chain.ranking.targets.filter(t=>t.backKey===n.key);
-  const saved=state.chain.settings.preferences?.items.some(i=>i.key===n.key);
-  root.append(state.chain.settings.preferences?.groups?action(msg('workspace.managePinsInTheGroupTable'),()=>{closePanel();$('scope').value='tree';build();}):action(saved?msg('workspace.editExitPreferences'):msg('workspace.addToPreferredExits'),()=>preferencePanel(n.key)),
+  root.append(action(msg('pool.manage'),()=>managePool([n.key])),
    action(msg('workspace.showOnlyPairsWithThisExit'),()=>{closePanel();$('scope').value='combinations';$('back-choice').value=n.key;state.selected.clear();state.sort=null;build();}));
   compactTable(root,paths.map(t=>({[msg('workspace.pair')]:t.name,[msg('node_filter.riskScore')]:num(t.riskScore),'P95 ms':t.p95,[msg('workspace.samples')]:t.samples,[msg('presentation.status')]:t.rankingEligible?msg('node_filter.ranked'):msg('node_filter.underObservation'),[msg('workspace.verification')]:exitFor(t)?.current?msg('presentation.valid'):msg('presentation.pendingVerification')})));
  }
@@ -549,14 +562,13 @@ function backLabels(r){
 function showBackChoices(r,scope){
  const picker=$('back-choice'),key=picker.value,pref=r.settings.preferences;
  $('back-filter').hidden=scope!=='combinations';
- $('focus-settings').textContent=r.tree&&scope==='tree'?msg('workspace.manageGroups'):r.tree?msg('workspace.advancedAllocation'):pref?.enabled?msg('workspace.preferredExits838'):msg('workspace.preferredExits837');
  const plan=r.focus?.plan??[],names=backLabels(r);
  const keys=[...new Set([...plan.map(n=>n.key),...r.batch.backs])];
  picker.replaceChildren(new Option(msg('workspace.allExits'),''));
  for(const k of keys){
   const quota=plan.find(n=>n.key===k),count=r.batch.targets.filter(t=>t.backKey===k).length;
   const label=(quota&&quota.kind!=='explore'?'★ ':'')+(names.get(k)??k);
-  picker.add(new Option(label+' · '+count+(quota?' / '+quota.count:''),k));
+  picker.add(new Option(label+' · '+count,k));
  }
  if(keys.includes(key))picker.value=key;
 }
@@ -573,130 +585,13 @@ if(['ordinary','chain'].includes(state.view)&&new URLSearchParams(location.searc
  history.replaceState(history.state,'',location.pathname);
  managePool([]);
 }
-$('focus-settings').onclick=()=>manageTree?manageTree():preferencePanel();
-function preferencePanel(addKey){
- const r=state.chain;
- if(!r?.batch)return;
- const root=panel(msg('workspace.advancedAllocation'));
- const p=r.settings.preferences??{enabled:false,budget:r.matrixPlan.combinations,explore:0,client:'manual',items:[]};
- if(!r.backOptions){root.append(E('p',msg('workspace.restartTheWebAndChainCollectorServices')));return;}
- if(p.groups){
-  root.append(E('p',msg('workspace.independentExplorationIsActiveSwitchingToBalanced')));
-  const ack=field(root,msg('workspace.confirmAllocationChangeAndClearTheseRules'),checkbox(false));
-  ack.id='switch-allocation';
- }
- const choices=r.backOptions,plan=r.focus?.plan??[];
- const names=backLabels(r);
- const selected=new Map(p.items.map(n=>[n.key,{...n}]));
- if(addKey&&!selected.has(addKey))selected.set(addKey,{key:addKey,min:2,weight:3});
- const form=E('form');form.className='preference-form';form.onsubmit=e=>e.preventDefault();root.append(form);
- const mode=field(form,msg('workspace.monitoringMode'),E('select'));
- mode.add(new Option(msg('workspace.independentExplorationDefault'),'independent'));mode.add(new Option(msg('workspace.balancedExploration'),'balanced'));mode.add(new Option(msg('workspace.weightedAllocation'),'focus'));
- mode.value=p.groups?'independent':p.enabled||addKey?'focus':'balanced';
- const client=field(form,msg('workspace.alsoFollow'),E('select'));
- for(const [key,label] of [['manual',msg('workspace.manualOnly')],['verge','Clash Verge'],['flclash','FlClash']])client.add(new Option(label,key));
- client.value=p.client;
- const follow=field(form,msg('workspace.followPolicyGroup'),E('select'));
- function refreshFollow(){
-  const current=client.value===p.client;
-  follow.replaceChildren(new Option(msg('workspace.detectAutomatically'),''));
-  if(current)for(const name of new Set([p.followGroup,...(r.focus?.options??[])]))if(name)follow.add(new Option(name,name));
-  follow.value=current?p.followGroup??'':'';
- }
- client.onchange=refreshFollow;refreshFollow();
- const budget=field(form,msg('workspace.pairBudgetPerRound2120'),input(p.budget,'number'));
- const explore=field(form,msg('workspace.reserveForOtherExits'),input(p.explore,'number'));
- budget.min=2;budget.max=120;explore.min=0;explore.max=119;
- const hint=E('p'),summary=E('p'),list=E('div'),search=input('','search');list.className='preference-list';
- search.placeholder=msg('workspace.searchExitNodes');search.setAttribute('aria-label',msg('workspace.searchExitNodes'));
- const status={observing:msg('workspace.selectedForUnder15Minutes'),active:msg('workspace.following'),offline:msg('workspace.clientUnavailablePreviousPreferencesRetained'),unmatched:msg('workspace.noUniqueExitGroupFoundPreviousPreferences')};
- if(r.focus?.status)fields(root,{[msg('workspace.trackingStatus')]:status[r.focus.status],[msg('workspace.lastStableSelection')]:names.get(r.focus.lastActive),[msg('workspace.readAt')]:date(r.focus.at)});
- const weights=E('div');
- root.append(hint,weights);
- weights.append(E('h3',msg('workspace.preferredExits')),E('p',msg('workspace.selectExitsToRetainEachGetsIts')),search,list,summary);
- const rows=[...new Set([...selected.keys(),...choices.map(n=>n.key)])];
- function refreshTotals(){
-  const min=[...selected.values()].reduce((n,item)=>n+item.min,0);
-  summary.textContent=msg('workspace.selected')+selected.size+msg('workspace.exitsMinimum')+min+msg('workspace.pathsExploration')+explore.value+msg('workspace.pathsRemaining')+(Number(budget.value)-min-Number(explore.value))+msg('workspace.paths808');
-  weights.hidden=mode.value!=='focus';
-  for(const el of [budget,explore,client])el.parentElement.hidden=weights.hidden;
-  follow.parentElement.hidden=weights.hidden||client.value==='manual';
-  if(p.groups)$('switch-allocation').parentElement.hidden=mode.value==='independent';
-  hint.textContent=mode.value==='independent'?(p.groups?msg('workspace.adjustQuotasPinsAndClientTrackingIn'):msg('workspace.switchingRetainsCurrentGroupsAndQuotasEach')):mode.value==='balanced'?msg('workspace.balancedModeRetainsTheOriginalMatrixCapacity'):
-   client.value==='manual'?msg('workspace.onlyEntriesPairedWithTheSameExit'):
-   msg('workspace.readsTheLocalGroupSelectionOnlyAfter')+(client.value==='flclash'?msg('workspace.setUpTheLocalFlclashControlApi'):msg('workspace.anExistingVergePipeBindingIsRequired'));
- }
- function draw(){
-  list.replaceChildren();
-  compactTable(list,rows.filter(k=>(names.get(k)??msg('workspace.unavailable800')).toLowerCase().includes(search.value.trim().toLowerCase())).map(k=>{
-   const item=selected.get(k)??{key:k,min:2,weight:3},check=checkbox(selected.has(k));
-   const caption=E('label');caption.append(check,document.createTextNode(names.get(k)??msg('workspace.unavailable')+k.slice(-6)));
-   const weight=E('select'),min=input(item.min,'number');
-   for(let i=1;i<=5;i++)weight.add(new Option(String(i),String(i)));
-   weight.value=String(item.weight);min.min=1;min.max=120;
-   weight.setAttribute('aria-label',caption.textContent+msg('workspace.weight798'));min.setAttribute('aria-label',caption.textContent+msg('workspace.minimumSlots797'));
-   weight.disabled=min.disabled=!check.checked;
-   check.onchange=()=>{if(check.checked){selected.set(k,item);mode.value='focus';}else selected.delete(k);weight.disabled=min.disabled=!check.checked;refreshTotals();};
-   weight.onchange=()=>{item.weight=Number(weight.value);};min.oninput=()=>{item.min=Number(min.value);refreshTotals();};
-   const q=plan.find(n=>n.key===k);
-   return {[msg('presentation.exit')]:caption,[msg('workspace.weight')]:weight,[msg('workspace.minimumSlots')]:min,[msg('workspace.activeTarget')]:r.batch.targets.filter(t=>t.backKey===k).length+' / '+(q?.count??'—')};
-  }));
- }
- search.oninput=draw;form.oninput=refreshTotals;draw();refreshTotals();
- const feedback=E('p');feedback.setAttribute('role','status');
- const save=action(msg('workspace.saveMonitoringPreferences'),async()=>{
-  if(mode.value==='independent'&&p.groups){feedback.textContent=msg('workspace.independentExplorationIsActive');return;}
-  if(p.groups&&!$('switch-allocation').checked){feedback.textContent=msg('workspace.confirmTheAllocationChangeFirst');return;}
-  const value={basis:r.tree?.basis,enabled:mode.value==='focus',budget:Number(budget.value),explore:Number(explore.value),client:client.value,followGroup:follow.value,items:[...selected.values()]};
-  if(value.enabled&&!value.items.length&&value.client==='manual'){feedback.textContent=msg('workspace.selectAtLeastOneExitOrA');return;}
-  save.disabled=true;
-  try{
-   if(mode.value==='independent'){
-    const {startingPlan}=await import('./tree-plan.mjs');
-    const next=startingPlan(r);
-    await write('/api/chain/settings',{preferences:next.groups.length?next:{mode:'independent',basis:r.tree.basis}});
-   }else await write('/api/chain/settings',{preferences:value});
-   feedback.textContent=msg('workspace.savedChangesTakeEffectNextScheduledRound');
-  }catch(e){feedback.textContent=e.message==='INVALID_CHAIN_SETTINGS'?msg('workspace.checkThePairBudgetMinimumSlotsAnd'):e.message;}
-  finally{save.disabled=false;}
- });
- save.className='primary';
- const link=E('a',msg('workspace.goToPublishing'));link.href='/chain-export';
- root.append(save,document.createTextNode('　'),link,feedback);
-}
-function capacitySettings(root,chain,r){
- const plan=r.capacityPlan,target=chain?r.matrixPlan.fronts:r.capacity;
- root.append(E('h3',msg('workspace.poolCapacity')));
- const current=chain?r.batch.fronts.length:r.active.length;
- root.append(E('p',chain?msg('workspace.current5Target5', {v0: current, v1: target}):msg('workspace.currentTarget', {v0: current, v1: target})));
- if(plan?.excess)root.append(E('p',msg('workspace.scheduledReductionOfEarliestCompletionIs', {v0: plan.excess, v1: chain?msg('presentation.entry'):msg('presentation.node'), v2: date(plan.notBefore), v3: reportLabel(plan.note)})));
- if(plan?.excess)root.append(E('p',reportLabel(plan.waitingReason)));
- const count=field(root,chain?msg('workspace.entries2')+(r.maxFronts??9)+msg('workspace.with5Exits'):msg('workspace.nodeLimit5')+(r.maxCapacity??45)+msg('punctuation.close'),input(target,'number'));
- count.id=chain?'chain-capacity':'ordinary-capacity';count.min=chain?2:5;count.max=chain?(r.maxFronts??9):(r.maxCapacity??45);count.step=1;
- const preview=E('div');root.append(action(msg('workspace.previewCapacityChange'),async()=>{
-   const value=Number(count.value);
-   if(!Number.isInteger(value)||value<Number(count.min)||value>Number(count.max))throw Error(msg('workspace.enterAWholeNumberInRange'));
-   const body=chain?{frontCount:value}:{capacity:value},base=chain?'/api/chain':'/api/rotation';
-   const p=await json(base+'/capacity-preview',body);preview.replaceChildren();
-   preview.append(E('p',chain?msg('workspace.targetOf5Pairs', {v0: p.target, v1: p.combinations}):msg('workspace.targetOfNodes', {v0: p.target})),E('p',reportLabel(p.note)));
-   if(p.excess)preview.append(E('p',reportLabel(p.waitingReason)));
-   if(p.excess){preview.append(E('p',msg('workspace.observationEndsNoEarlierThanValidCoverage', {v0: date(p.notBefore)})));
-     preview.append(E('h4',msg('workspace.proposedRemovalsRecheckedAtExecution')));
-     for(const n of p.outgoing)preview.append(E('p',msg('workspace.risk', {v0: n.name, v1: num(n.riskScore)})));
-     if(p.waiting)preview.append(E('p',msg('workspace.anotherSlotsArePendingObservationAndCoverage', {v0: p.waiting})));
-   }
-   if(p.blocked||p.pending){preview.append(E('p',msg('workspace.aSwitchOrBackfillIsInProgress')));return;}
-   preview.append(action(msg('workspace.saveTargetCapacity'),async()=>{await write(base+'/settings',body);settings();}));
- }),preview);
-}
 function chainConcurrencySettings(root,r){
  const c=r.concurrency,last=r.round;
  if(!c)return;
  root.append(E('h3',msg('workspace.chainProbeConcurrency')));
- const adaptive=field(root,msg('workspace.enableAdaptiveChainConcurrency'),checkbox(r.settings.adaptiveConcurrency??false));
+ const adaptive=field(root,msg('workspace.enableAdaptiveChainConcurrency'),checkbox(r.settings.adaptiveConcurrency??true));
  adaptive.id='chain-adaptive-concurrency';
- root.append(E('p',msg('workspace.use6ProbesForUpTo45')),
-  E('p',msg('workspace.adaptiveModeUses6812Or')),
+ root.append(
   E('p',msg('workspace.plannedConcurrency765')+c.limit+(last?msg('workspace.lastPeak')+last.peakConcurrency+msg('workspace.duration')+(last.durationMs/1000).toFixed(1)+msg('workspace.sValid')+last.valid+'/'+last.targets:'')),
   E('p',msg('workspace.checkUpTo')+c.exitBatch+msg('workspace.pairExitsPerRoundExcludingEntryRechecks')+(last?.exitDeferred??0)+msg('workspace.paths')),
   action(msg('workspace.saveChainConcurrency'),async()=>{await write('/api/chain/settings',{adaptiveConcurrency:adaptive.checked});settings();}),
@@ -709,8 +604,7 @@ function concurrencySettings(root,r){
  root.append(E('h3',msg('workspace.singleHopProbeConcurrency')));
  const adaptive=field(root,msg('workspace.enableAdaptiveConcurrency'),checkbox(r.adaptiveConcurrency));
  adaptive.id='ordinary-adaptive-concurrency';
- root.append(E('p',msg('workspace.theDefaultIs8ConcurrentProbesAcross')),
-  E('p',msg('settings.up',{rounds:t.slowRounds,seconds:t.slowMs/1000,fast:t.fastRounds,limit:t.fastMs/1000})),
+ root.append(
   E('p',(last?msg('workspace.lastRound')+(last.durationMs/1000).toFixed(1)+msg('workspace.sPeak')+last.peak+' / '+last.limit+' · ':'')+msg('workspace.plannedConcurrency')+c.nextLimit),
   action(msg('workspace.saveConcurrencySettings'),async()=>{await write('/api/rotation/settings',{adaptiveConcurrency:adaptive.checked});settings();}));
 }
@@ -779,7 +673,7 @@ function settings(){
  probeSettings(root);
  if(state.view==='chain'&&!state.chain?.batch){root.append(E('p',msg('workspace.chainMonitoringHasYetToStart')));return;}
  const r=state.view==='chain'?state.chain:state.rotation;
- const hint=state.view==='chain'?r.batch.targets.length+msg('workspace.pairs'):r.active.length+'/'+r.capacity+msg('workspace.nodes706')+(r.enabled?({'6h':msg('presentation.6Hours'),'24h':msg('presentation.24Hours'),'1week':msg('presentation.1Week')}[r.period]??r.period):msg('presentation.paused'));
+ const hint=state.view==='chain'?r.batch.targets.length+msg('workspace.pairs'):r.active.length+msg('workspace.nodes706')+(r.enabled?({'6h':msg('presentation.6Hours'),'24h':msg('presentation.24Hours'),'1week':msg('presentation.1Week')}[r.period]??r.period):msg('presentation.paused'));
  const rotationGroup=section(root,msg('workspace.rotationAndCapacity')+hint);
  if(r.ruleNotice)rotationGroup.append(E('p',r.ruleNotice+msg('workspace.changesHerePreserveIndividualRules')));
  rotationSettings(rotationGroup);
@@ -791,12 +685,10 @@ function rotationSettings(root){
   if(q?.groups){
    root.append(E('p',msg('workspace.rotateOfEachExitGroupRoundedTo', {v0: q.percent})));
    compactTable(section(root,msg('workspace.routineRotationSlotsByExitGroup')),q.groups.map(g=>({
-    [msg('presentation.exit')]:g.name,[msg('workspace.groupCapacity')]:g.capacity,[msg('workspace.slotsPerInterval')]:g.quota,[msg('workspace.used')]:g.used,[msg('presentation.remaining')]:g.remaining,
+    [msg('presentation.exit')]:g.name,[msg('pool.free')]:g.capacity,[msg('workspace.slotsPerInterval')]:g.quota,[msg('workspace.used')]:g.used,[msg('presentation.remaining')]:g.remaining,
     [msg('workspace.nextInterval')]:g.next>r.now?date(g.next):msg('workspace.waitingForRotationCriteria')
    })));
   }
-  root.append(action(msg('workspace.advancedAllocation'),()=>preferencePanel()));
-  if(!r.settings.preferences?.enabled&&!r.batch.focus)capacitySettings(root,true,r);
   chainConcurrencySettings(section(root,msg('workspace.advancedConcurrency')),r);
   if(r.settings.preferences?.groups){
    const protectionBox=section(root,msg('workspace.exitRotationAndProtection'));
@@ -810,14 +702,14 @@ function rotationSettings(root){
   }
   if(r.settings.preferences?.enabled||r.batch.focus)root.append(E('p',matrixProgressText(r)));
   else fields(root,{[msg('presentation.routineRotation')]:msg('workspace.rotate3OfEntriesAndExitsRounded'),[msg('workspace.currentMatrix')]:msg('workspace.entriesExits', {v0: r.batch.fronts.length, v1: r.batch.backs.length}),[msg('workspace.targetMatrix')]:msg('workspace.entries5ExitsPairs', {v0: r.matrixPlan.fronts, v1: r.matrixPlan.combinations}),[msg('workspace.switchConditions')]:r.matrixPlan?.condition,[msg('workspace.earliestCompletion')]:date(r.matrixPlan?.after)});chainPlanning(section(root,msg('workspace.previewRotations')),r);if(r.backSelection)evidence(root,msg('presentation.exitSelectionCriteria'),r.backSelection);root.append(E('p',msg('workspace.theNewIntervalStartsWithTheNext')));const h=field(root,r.settings.preferences?.groups?msg('workspace.routineEntryRotationHours'):msg('workspace.intervalHours'),input(r.settings.rotationMs/3600000,'number'));h.min=1;h.max=168;root.append(action(msg('workspace.saveNextBatchInterval'),()=>write('/api/chain/settings',{rotationHours:Number(h.value)})));return;}
- const r=state.rotation;capacitySettings(root,false,r);root.append(E('p',msg('workspace.pinsFullObservationPeriodsAndGradualReductions')));
+ const r=state.rotation;
  concurrencySettings(section(root,msg('workspace.advancedConcurrency')),r);
  root.append(E('h3',msg('workspace.singleHopRotation')),E('p',msg('workspace.routineRotationRemovesTheHighestRiskBy', {v0: r.normalPercent, v1: r.batch})));
  if(r.poolMode==='manual'){root.append(E('p',msg('pool.manualHint')));return;}
  const f=E('form'),enabled=field(f,msg('workspace.enableRotation'),checkbox(r.enabled)),period=E('select');period.append(...[['6h',msg('presentation.6Hours')],['24h',msg('presentation.24Hours')],['1week',msg('presentation.1Week')]].map(([v,l])=>new Option(l,v)));period.value=r.period;field(f,msg('workspace.rotationIntervalEvaluationWindow'),period);f.append(action(msg('workspace.saveRotationSettings'),()=>write('/api/rotation/settings',{enabled:enabled.checked,period:period.value})));root.append(f);
 }
 function regionSettings(root,r){
- const rules=structuredClone(r.regionRules),grid=E('div');grid.className='rules';const refs={};function drawRules(){grid.replaceChildren(...[msg('node_filter.region'),msg('presentation.enable'),msg('presentation.limit'),msg('workspace.mode'),msg('workspace.explore')].map(t=>E('b',t)));for(const [code,v]of Object.entries(rules)){const on=checkbox(v.enabled),limit=input(v.limit,'number'),mode=E('select'),slots=input(v.slots,'number');limit.min=0;limit.max=r.maxCapacity??45;slots.min=1;slots.max=5;mode.append(new Option(msg('presentation.limitOnly'),'limit'),new Option(msg('workspace.limitExplore'),'explore'));mode.value=v.mode;refs[code]={on,limit,mode,slots};grid.append(E('span',code),on,limit,mode,slots);}}drawRules();root.append(E('h3',msg('workspace.regionalLimitsKeepManualSettings')),grid);const add=field(root,msg('workspace.addRegion'),input(''));root.append(action(msg('workspace.addRule'),()=>{const code=add.value.trim().toUpperCase();if(!/^(?:[A-Z]{2}|OTHER)$/.test(code))throw Error(msg('workspace.enterATwoLetterRegionCodeOr'));for(const [k,v]of Object.entries(refs))rules[k]={enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)};rules[code]??={enabled:true,limit:5,mode:'limit',slots:1};drawRules();}),action(msg('workspace.saveRegionRules'),()=>write('/api/rotation/settings',{regionRules:Object.fromEntries(Object.entries(refs).map(([k,v])=>[k,{enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)}]))})));
+ const rules=structuredClone(r.regionRules),grid=E('div');grid.className='rules';const refs={};function drawRules(){grid.replaceChildren(...[msg('node_filter.region'),msg('presentation.enable'),msg('presentation.limit'),msg('workspace.mode'),msg('workspace.explore')].map(t=>E('b',t)));for(const [code,v]of Object.entries(rules)){const on=checkbox(v.enabled),limit=input(v.limit,'number'),mode=E('select'),slots=input(v.slots,'number');limit.min=0;slots.min=1;slots.max=5;mode.append(new Option(msg('presentation.limitOnly'),'limit'),new Option(msg('workspace.limitExplore'),'explore'));mode.value=v.mode;refs[code]={on,limit,mode,slots};grid.append(E('span',code),on,limit,mode,slots);}}drawRules();root.append(E('h3',msg('workspace.regionalLimitsKeepManualSettings')),grid);const add=field(root,msg('workspace.addRegion'),input(''));root.append(action(msg('workspace.addRule'),()=>{const code=add.value.trim().toUpperCase();if(!/^(?:[A-Z]{2}|OTHER)$/.test(code))throw Error(msg('workspace.enterATwoLetterRegionCodeOr'));for(const [k,v]of Object.entries(refs))rules[k]={enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)};rules[code]??={enabled:true,limit:5,mode:'limit',slots:1};drawRules();}),action(msg('workspace.saveRegionRules'),()=>write('/api/rotation/settings',{regionRules:Object.fromEntries(Object.entries(refs).map(([k,v])=>[k,{enabled:v.on.checked,limit:Number(v.limit.value),mode:v.mode.value,slots:Number(v.slots.value)}]))})));
  const geo=E('form'),ge=field(geo,msg('workspace.enableExitVerification'),checkbox(r.geolocation.enabled)),gl=field(geo,msg('workspace.preferValidRegionLookupsForQuotas'),checkbox(r.geolocation.useLookup));geo.append(E('p',r.geolocation.tokenConfigured?msg('workspace.ipinfoLiteCanLookUpTheCountry'):msg('workspace.ipinfoLiteIsAnOptionalFallback')),E('p',msg('workspace.theTargetNodeContactsIpifyToFind')),action(msg('workspace.saveVerificationSettings'),()=>write('/api/geolocation/settings',{enabled:ge.checked,useLookup:gl.checked})));root.append(geo);planning(section(root,msg('workspace.viewRotationListAndRegionQuotas')),r);
 }
 async function previewRegion(mode,regionValue=''){try{const keys=[...state.selected],calibration=mode==='calibration',payload={keys,...(calibration?{}:{region:mode==='clear'?null:regionValue.trim().toUpperCase()})};const v=await json(calibration?'/api/geolocation/calibration/preview':'/api/geolocation/preview',payload),root=panel(calibration?msg('workspace.previewVerifiedRegionCorrections'):msg('workspace.previewRegionAssignments'));root.append(E('p',reportLabel(v.note)));fields(root,{[msg('workspace.readyToApply')]:v.applied??v.rows.length,[msg('presentation.skip')]:v.skipped??0});showData(root,msg('workspace.changesByRegion'),v.regions);const list=E('div');for(const n of v.rows)list.append(E('p',`${n.name}${msg('punctuation.colon')}${n.before} → ${n.after}${n.reason?msg('workspace.skipReason')+textValue('reason',n.reason):''}`));root.append(list,action(msg('workspace.applyPreview'),async()=>{await write(calibration?'/api/geolocation/calibration/apply':'/api/geolocation/settings',calibration?{...payload,token:v.token}:{overrides:{...payload,token:v.token}});$('detail').hidden=true;}));if(v.pendingKeys?.length)root.append(E('p',msg('workspace.pendingChecksRetainTheirQueuePositionsProposed')));}catch(e){fail(e);}}

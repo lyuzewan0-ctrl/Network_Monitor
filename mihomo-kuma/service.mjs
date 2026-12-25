@@ -1,3 +1,4 @@
+import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {roundHealth,collectionHealth} from './collection-health.mjs';
 import {acquireServiceLock} from '../platform/lock.mjs';
 import {fileURLToPath} from 'node:url';
@@ -25,7 +26,7 @@ let stopping = false;
 const wake = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; wake.abort(); });
 
-export async function round({ get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
+export async function round({ coordinator,get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
   const started = Date.now();
   const roundId = randomUUID();
   const settings=rotation?.beginRound(started);
@@ -50,6 +51,7 @@ export async function round({ get, binding, previous, discoverLive = () => disco
     const sameSource=previous.service==='up' && previous.profile===live.profile &&
       previous.kernel===(live.kernel??PROBE_KERNEL) && previous.probeInterface===(live.probeInterface??null);
     const plan=concurrencyPlan(settings,sameSource?previous.collection:null,recorder?.session,started);
+    coordinator?.plan(plan,previous.collection,Date.now()-started);
     onProgress();
     // A profile UID is persisted shortly before the kernel applies it. Require
     // two successive stable inventories after a UID change; do not mistake
@@ -71,13 +73,14 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       selected=rotation.selected(live);
     } else selected=selectNodes(live.nodes,previous.profile===live.profile?(previous.selected??[]).map(n=>n.key):[]).slice(0,DEFAULT_CAPACITY);
     recorder?.syncNodes(live.profile,selected);
+    const previousNodes=new Map(previous.selected?.map(n=>[n.key,n]));
     for (const p of selected) {
-      const oldNode = previous.selected?.find(n => n.key === p.key);
+      const oldNode = previousNodes.get(p.key);
       if (oldNode && (p.configVersion?oldNode.configVersion&&oldNode.configVersion!==p.configVersion:oldNode.id!==p.id)) recorder?.event('config_change', Date.now(), p.key);
       await progress(0, selected.length);
     }
     let completed = 0, active = 0, peakConcurrency = 0;
-    const results = await mapLimit(selected, plan.limit, async p => {
+    const sample=async p=>{
       const detectionId = recorder?.begin(p, live.profile, roundId);
       peakConcurrency=Math.max(peakConcurrency,++active);
       let result;
@@ -86,29 +89,31 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       if (recorder) { recorder.complete(detectionId, result); result.detectionId = detectionId; }
       await progress(++completed, selected.length);
       return result;
-    });
+    };
+    const results=await mapLimit(selected,plan.limit,p=>coordinator?coordinator.run(p.key,()=>sample(p)):sample(p));
     const after = await discoverLive();
-    const stillPresent = new Set(after.nodes.map(p => p.key));
+    const stillPresent = new Map(after.nodes.map(p => [p.key,p]));
     if (after.profile !== live.profile) {
       recorder?.syncNodes(after.profile, []);
       throw fail('PROFILE_CHANGED');
     }
-    recorder?.confirm(roundId, results.filter(r => !after.nodes.some(n => n.key === r.key && n.id === r.id)).map(r => r.key));
+    recorder?.confirm(roundId, results.filter(r => stillPresent.get(r.key)?.id!==r.id).map(r => r.key),started);
     recorder?.syncNodes(after.profile, rotation ? rotation.selected(after) : selected.filter(n => stillPresent.has(n.key)));
     await mapLimit(results, plan.limit, async result => {
-      const current = after.nodes.find(p => p.key === result.key);
+      const current = stillPresent.get(result.key);
       if (!current) { result.code = 'NODE_REMOVED'; result.up = false; return; }
       if (current.id !== result.id) { result.up = false; result.ping = null; result.code = 'NODE_CHANGED'; }
       await progress(completed, selected.length);
     });
     const policy=selected.length?null:rotation?.state?.()?.pool;
-    const idle=!selected.length&&(policy?.mode==='manual'||Object.keys(policy?.holds??{}).length>0);
+    const idle=!selected.length&&(policy?.mode==='manual'||Object.keys(policy?.holds??{}).length>0||rotation?.state?.()?.capacity===0);
     if(!selected.length&&!idle)throw fail('NO_ELIGIBLE_NODES');
     const collection={...roundHealth(results,{session:recorder?.session,roundId}),probeInterface:live.probeInterface??null};
     if(idle)collection.idle=true;
+    collection.timeouts=results.filter(r=>classify(r)==='timeout').length;
     const healthy=recorder?collectionHealth(recorder,Date.now(),collection).ok:collection.total>0&&collection.errors===0;
     const durationMs=collection.completedAt-started;
-    collection.concurrency=finishConcurrency(plan,durationMs,peakConcurrency,healthy);
+    collection.concurrency=finishConcurrency(plan,durationMs,peakConcurrency,healthy&&!(plan.load?.restMs));
     recorder?.meta('collectionRound',collection);
     if(!healthy)rotation?.collectionError();
     const status = { collection, kernel:live.kernel??PROBE_KERNEL, probeInterface:live.probeInterface??null, profile: live.profile, version: live.version, pid: process.pid, startedAt:started,
@@ -124,7 +129,7 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       await rotation.finishRound({onProgress,roundId,verifyQuality:async candidate=>{
         const node=after.nodes.find(n=>n.key===candidate.key&&n.configVersion===candidate.configVersion);
         if(!healthy||!node?.id)return false;
-        const result=await probeNode(node);
+        const result=await (coordinator?coordinator.run(node.key,()=>probeNode(node)):probeNode(node));
         const inventory=await discoverLive();
         return classify(result)==='success'&&inventory.profile===after.profile&&
           inventory.nodes.some(n=>n.key===node.key&&n.configVersion===node.configVersion&&n.id===node.id);
@@ -154,10 +159,11 @@ async function main() {
   let recorder;
   let rotation;
   let heartbeat;
-  let catalog,exitCheck,database;
+  let catalog,exitCheck,database,coordinator;
   let lastPrune = Date.now();
   const stopRecorder = () => { if (recorder) { try { recorder.stop(); recorder.close(); } catch {} recorder = null; } };
   try {
+    coordinator=new ProbeCoordinator('ordinary');
     recorder = new StabilityStore();
     recorder.start();
     rotation=new Rotation(recorder);
@@ -171,7 +177,7 @@ async function main() {
     // The desktop client's optional named pipe is only for legacy discovery.
     catalog=await new SourceCatalog({root:ROOT,store:recorder}).init();
     let previous = await loadStatus();
-    log({ event: 'started', pid: process.pid, periodSeconds: 60, concurrency: FIXED_CONCURRENCY, adaptiveConcurrency:rotation.state().adaptiveConcurrency??false, timeoutMs: 8000 });
+    log({ event: 'started', pid: process.pid, periodSeconds: 60, concurrency: FIXED_CONCURRENCY, adaptiveConcurrency:rotation.state().adaptiveConcurrency??true, timeoutMs: 8000 });
     // Installing the recorder/restarting PM2 must not inject an extra probe round.
     const previousEnd = Date.parse(previous.completedAt);
     if (Number.isFinite(previousEnd) && Number.isFinite(previous.durationMs)) {
@@ -189,7 +195,7 @@ async function main() {
       onProgress();
       try {
         let live, route;
-        previous = await round({ previous, onProgress, recorder, rotation,
+        previous = await round({ previous, onProgress, recorder, rotation, coordinator,
           // Freeze the inventory for a whole round. Changes are applied only
           // at its boundary; the source version accompanies every observation.
           discoverLive:async()=>{
@@ -214,9 +220,9 @@ async function main() {
       catch (e) { recorder.event('collection_error'); rotation.collectionError(); log({ event: 'connection_error', code: safeError(e) }); if (process.argv.includes('--once')) process.exitCode = 1; }
       finally { clearTimeout(watchdog); }
       if (process.argv.includes('--once') || stopping) break;
-      await sleep(Math.max(0, PERIOD - (performance.now() - started)), undefined, { signal: wake.signal }).catch(() => {});
+      await sleep(Math.max(previous?.collection?.concurrency?.load?.restMs??0, PERIOD - (performance.now() - started)), undefined, { signal: wake.signal }).catch(() => {});
     } while (!stopping);
-  } finally { await exitCheck; await database?.close(); clearInterval(heartbeat); await catalog?.close(); stopRecorder(); lock.close(); }
+  } finally { await exitCheck; await database?.close(); clearInterval(heartbeat); await catalog?.close(); stopRecorder(); coordinator?.close(); lock.close(); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

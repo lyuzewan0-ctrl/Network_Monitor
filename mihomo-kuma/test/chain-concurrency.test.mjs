@@ -45,9 +45,9 @@ test('fixed budget follows admitted count, enforces single-flight fronts and bal
  }
 });
 
-test('adaptive chain settings are opt-in, persist separately and reset after interrupted rounds',t=>{
+test('adaptive chain settings default on, persist separately and reset after interrupted rounds',t=>{
  const {campaign,batch,store}=fixture(t);
- assert.equal(campaign.report().concurrency.adaptive,false);
+ assert.equal(campaign.report().concurrency.adaptive,true);
  assert.throws(()=>campaign.configure({adaptiveConcurrency:1}),/INVALID_CHAIN_SETTINGS/);
  campaign.configure({adaptiveConcurrency:true});
  const settings=new ChainCampaign(store).state().settings;

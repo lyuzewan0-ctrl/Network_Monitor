@@ -57,6 +57,7 @@ export function syncFrontFifo(p) {
  const active=Object.keys(p.active).filter(k=>p.active[k].enteredAt!=null);
  const keys=new Set(active);
  const prior=[...new Set(p.frontFifo??[])].filter(k=>keys.has(k));
- const added=active.filter(k=>!prior.includes(k)).sort((a,b)=>p.active[a].enteredAt-p.active[b].enteredAt||a.localeCompare(b));
+ const retained=new Set(prior);
+ const added=active.filter(k=>!retained.has(k)).sort((a,b)=>p.active[a].enteredAt-p.active[b].enteredAt||a.localeCompare(b));
  p.frontFifo=[...prior,...added];return p.frontFifo;
 }

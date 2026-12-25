@@ -18,7 +18,7 @@ export const RANKING_POLICY = Object.freeze({version:'full-window-90-v2',minSamp
 export const evaluationStart = (entry, now, duration) => entry && !entry.preserveHistory
   ? Math.max(now-duration,entry.enteredAt??now) : now-duration;
 
-export function analyzeNode(node, records, events, { now, duration, producer, exclusions=[] }) {
+export function analyzeNode(node, records, events, { now, duration, producer, delays, exclusions=[] }) {
   const start = now - duration;
   const applicable=exclusions.filter(r=>!r.revokedAt&&matches(r,node));
   const manualExcluded=records.filter(r=>r.detected_at>start&&r.detected_at<=now&&excludedAt(applicable,node,r.detected_at)).length;
@@ -39,7 +39,7 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
     else if (run >= 3) { threePlusFailureSegments++; threePlusFailureExtra += run - 1; }
   };
   const resetRun = () => { countRun(); run = 0; };
-  let onlineSince=null;
+  let onlineSince=null,scheduleDelayMs=0;
   let lastValid = null, lastDetection = null, missingMs = 0, lastObservation = null;
   const latencies = [], validTimes = [];
   const timeline = Array.from({length: 60}, (_, i) => ({ at: start + duration * i / 60, success: 0, failure: 0, excluded: 0, boundary: 0 }));
@@ -54,8 +54,11 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
       if (row.kind !== 'acceptance' && row.kind !== 'in_progress' && (row.kind === 'collection_error' || row.exclusion)) { onlineSince=null; resetRun(); lastObservation = { ...row, kind: 'collection_error' }; }
       continue;
     }
-    if (lastValid && row.at - lastValid.at > GAP_MS) missingMs += row.at - lastValid.at - 60000;
-    if(row.kind!=='success'||!lastValid||row.at-lastValid.at>GAP_MS)onlineSince=null;
+    const delay=delays?.get(row.round_id)??0;
+    scheduleDelayMs+=delay;
+    const gap=GAP_MS+Math.max(delay,delays?.get(lastValid?.round_id)??0);
+    if (lastValid && row.at - lastValid.at > gap) missingMs += row.at - lastValid.at - 60000;
+    if(row.kind!=='success'||!lastValid||row.at-lastValid.at>gap)onlineSince=null;
     if(row.kind==='success')onlineSince??=row.at;
     lastValid = row; lastObservation = row; samples++; validTimes.push(row.at);
     if (row.kind === 'success') { resetRun(); bucket.success++; if (Number.isFinite(row.latency)) latencies.push(row.latency); }
@@ -64,7 +67,7 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
   countRun(); // Include an ongoing run without resetting its current streak.
   latencies.sort((a,b) => a-b);
   const stopped = !producer || producer.state !== 'running' || now - producer.heartbeat > 70000;
-  const stale = !lastValid || now - lastValid.at > GAP_MS;
+  const stale = !lastValid || now - lastValid.at > GAP_MS+(delays?.get(lastValid.round_id)??0);
   const currentState = !node.active ? 'paused' : stopped ? 'service_stop' : stale ? 'missing' : lastObservation?.kind ?? 'missing';
   const failureRate = samples ? failures / samples : null;
   const consecutiveIntensity = samples ? consecutivePenalty / samples : null;
@@ -77,13 +80,14 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
   const spanRatio = observedMs / duration;
   // Include trailing missing time: an old dense burst must not look complete.
   // Only confirmed production samples count; failures are valid observations too.
-  const observationExpected = validTimes.length ? Math.floor((now-validTimes[0])/60000)+1 : 0;
+  const expectedMs=Math.max(60000,duration-scheduleDelayMs);
+  const observationExpected = validTimes.length ? Math.max(1,Math.floor((now-validTimes[0]-scheduleDelayMs)/60000)+1) : 0;
   const collectionRatio = observationExpected ? Math.min(1,samples/observationExpected) : 0;
   const rankingReasons = [];
   if(excludedAt(applicable,node,now))rankingReasons.push('manual_exclusion');
   if(samples<RANKING_POLICY.minSamples)rankingReasons.push('samples');
   if(spanRatio<RANKING_POLICY.minSpanRatio)rankingReasons.push('history_span');
-  if(samples/(duration/60000)<RANKING_POLICY.minWindowCoverageRatio)rankingReasons.push('window_coverage');
+  if(samples/(expectedMs/60000)<RANKING_POLICY.minWindowCoverageRatio)rankingReasons.push('window_coverage');
   const avgLatency=latencies.length?latencies.reduce((sum,x)=>sum+x,0)/latencies.length:null;
   const latencySD=latencies.length>1?Math.sqrt(latencies.reduce((sum,x)=>sum+(x-avgLatency)**2,0)/latencies.length):null;
   return { ...node, avgLatency,latencySD,availability:failureRate==null?null:1-failureRate,
@@ -104,7 +108,7 @@ export function analyzeNode(node, records, events, { now, duration, producer, ex
       admitted: Boolean(lastDetection.admitted), id: lastDetection.id } : null,
     currentState, currentFailureStreak: node.active && !stopped ? run : 0,
     lastKnownFailureStreak: run, continuityUnknown: stale || missingMs > 0,
-    coverage: { expected: Math.floor(duration / 60000), ratio: samples / (duration / 60000),
+    coverage: { scheduleDelayMs, expected: Math.floor(expectedMs / 60000), ratio: samples / (expectedMs / 60000),
       historyInsufficient: node.first_seen > start,
       observedMs, spanRatio, observationExpected, collectionRatio, missingMs }, timeline };
 }
@@ -126,7 +130,7 @@ export const evictionOrder = nodes => nodes.filter(n=>!n.insufficient).sort((a,b
 // The node/time index bounds the scan. Look up each version only once and
 // keep unversioned rows for legacy profiles without a version filter.
 export function observationReader(db) {
-  const select = 'SELECT r.id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version FROM records r ';
+  const select = 'SELECT r.id,r.round_id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version FROM records r ';
   const range = ' ON v.id=r.id WHERE r.node_key=? AND r.detected_at>? AND r.detected_at<=? ';
   const order = ' ORDER BY r.detected_at,r.id';
   const all = db.prepare(select+'LEFT JOIN record_versions v'+range+order);
@@ -142,7 +146,7 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
   try {
     const producer = store.meta('producer');
     const events = store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-duration,now);
-    const read = observationReader(store.db), exclusions=activeRules(store);
+    const read = observationReader(store.db), exclusions=activeRules(store),delays=store.scheduleDelays(now-duration,now);
     const rotation=store.meta('rotation'),geo=geoState(store);
     const sourceState=store.meta('sources'),sources=sourceState?.nodes??{};
     const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,protocol:sources[n.key].type,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
@@ -153,10 +157,10 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
         const since=evaluationStart(n.active?entry:null,now,duration);
         const version=sourceState?.version===2?n.configVersion??null:null;
         const filter=sourceState?.version===2?versionFilter(n):null,records=read(n.key,since,now,filter);
-        const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions}),records,n,now);
+        const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions,delays}),records,n,now);
         if(table){delete score.timeline;delete score.failureSegments;delete score.manualExclusions;}
         return {...score,
-          ...currentState(store,n,producer,now,version),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null,pinned:entry?.pinned,observeUntil:entry?.observeUntil};
+          ...currentState(store,n,producer,now,version,delays),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null,pinned:entry?.pinned,observeUntil:entry?.observeUntil};
       });
     const rules=currentRules(store);
     decorate(store,'ordinary',nodes.filter(n=>n.active),now,rules);
@@ -176,11 +180,11 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
 
 // Current status deliberately reads outside the selected historical window.
 // A disappearing sample at the window edge cannot become evidence of recovery.
-function currentState(store, node, producer, now, version=null) {
-  const latest = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
+function currentState(store, node, producer, now, version=null,delays) {
+  const latest = store.db.prepare(`SELECT id,round_id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
     WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
     AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
-  const last = store.db.prepare(`SELECT id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
+  const last = store.db.prepare(`SELECT id,round_id,detected_at,kind,raw_code,latency,admitted,exclusion FROM records
     WHERE node_key=? AND detected_at<=? AND kind NOT IN ('acceptance','in_progress')
     AND (admitted=1 OR exclusion IS NOT NULL) AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?)) ORDER BY detected_at DESC,id DESC LIMIT 1`).get(node.key,now,version,version);
   const event = store.db.prepare(`SELECT at,kind FROM events WHERE (node_key IS NULL OR node_key=?) AND at<=? ORDER BY at DESC,id DESC LIMIT 1`).get(node.key,now);
@@ -191,7 +195,7 @@ function currentState(store, node, producer, now, version=null) {
   const streak = store.db.prepare(`SELECT count(*) n FROM records WHERE node_key=? AND detected_at>? AND detected_at<=?
     AND admitted=1 AND kind IN ('timeout','connection_failure','http_status') AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?))`).get(node.key,since,now,version,version).n;
   const stopped = !producer || producer.state !== 'running' || now-producer.heartbeat>70000;
-  const stale = !last || now-last.detected_at>GAP_MS;
+  const stale = !last || now-last.detected_at>GAP_MS+(delays.get(last.round_id)??0);
   const status = !node.active ? 'paused' : stopped ? 'service_stop' : event && event.at >= (last?.detected_at??0) ? event.kind :
     stale ? 'missing' : last?.admitted ? last.kind : 'collection_error';
   return { currentState:status, currentFailureStreak:!node.active||stopped?0:streak, lastKnownFailureStreak:streak,

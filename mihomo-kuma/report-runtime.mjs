@@ -31,7 +31,12 @@ export function createReportService(store,{stabilityFile=DB_FILE,chainFile=CHAIN
     daily={key,result};
     try{return await result;}catch(e){if(daily?.result===result)daily=null;throw e;}
   };
+  // Keep the 48-hour incident scan outside the dashboard's memory limit.
+  // Cache by policy revision just like eventReport, never across a policy edit.
+  const incidents=new ReportService({files:service.files,isolate:true,ttl:60000,
+    revision:()=>String(readPolicy(store).revision),workerURL:new URL('./exclusion-worker.mjs',import.meta.url)});
+  service.exclusionEvents=()=>incidents.get('events');
   const close=service.close.bind(service);
-  service.close=async()=>{await Promise.all([close(),worker?.close()]);chain?.close();chain=null;};
+  service.close=async()=>{await Promise.all([close(),worker?.close(),incidents.close()]);chain?.close();chain=null;};
   return service;
 }

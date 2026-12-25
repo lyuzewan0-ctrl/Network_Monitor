@@ -75,11 +75,11 @@ textarea {font:14px/1.6 Consolas,monospace;resize:vertical}
  #decisions tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--border)}
  #decisions td,#decisions :is(th,td):is(:first-child,:last-child) {max-width:none;min-width:0;text-align:left}
  #decisions td:first-child,#decisions td:last-child {grid-column:1/-1}
- #decisions td:nth-child(2)::before {content:'次数 / 天数　'}
- #decisions td:nth-child(3)::before {content:'均速 Mbps　'}
- #decisions td:nth-child(4)::before {content:'波动　'}
- #decisions td:nth-child(5)::before {content:'低速 / 排名　'}
- #decisions td:nth-child(6)::before {content:'风险分　'}
+ #decisions td:nth-child(2)::before {content:var(--rules-testsDays)}
+ #decisions td:nth-child(3)::before {content:var(--rules-meanMbps)}
+ #decisions td:nth-child(4)::before {content:var(--rules-variation)}
+ #decisions td:nth-child(5)::before {content:var(--rules-lowSpeedRank)}
+ #decisions td:nth-child(6)::before {content:var(--rules-risk)}
  .layout {display:flex;flex-direction:column;gap:0}
  .editor,.library {width:100%;min-width:0}
  .library {display:contents}

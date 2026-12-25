@@ -56,7 +56,7 @@ export function monitoredPins(chain){
   ...(!p.groups?p.items??[]:[]).map(n=>n.key)])];
 }
 export function selectExport(data,evidence={},input={},now=Date.now(),reviewedIds){
- const recipe=settings(input),s=structuredClone(recipe),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
+ const recipe=settings(input),s=structuredClone(recipe),pinIssues=new Map(),errors=[],warnings=[],all=Object.values(data.sources??{}).flatMap(src=>(src.nodes??[]).map(n=>({...n,kind:src.kind,enabled:src.enabled,sourceName:src.name}))),fronts=all.filter(n=>n.kind==='front'),backs=all.filter(n=>n.kind==='back');
  const ordinary=new Map((evidence.ordinary??[]).map(n=>[n.key,n])),chain=evidence.chain??{},targets=chain.batch?.targets??[],rank=new Map((chain.ranking?.targets??[]).map(n=>[n.key,n])),exits=new Map((chain.exits??[]).map(n=>[n.key+'@'+n.version,n]));
  if(s.tree&&(!s.guided||s.routingMode!=='per-back'))throw Error('EXPORT_INVALID_SETTINGS');
  const filter=selectionFilter(s,false,evidence,now);
@@ -98,7 +98,10 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
  const available=n=>n.enabled&&n.present!==false&&!n.migrationOnly;
  const axes=new Set(targets.flatMap(t=>[t.frontKey,t.backKey]));
  const members=all.map(n=>({key:n.key,name:n.name,kind:n.kind,source:n.sourceName,available:available(n),status:!n.enabled?'来源已停用':n.present===false?'成员已失效':n.migrationOnly?'旧迁移定义已失效':'可用',ordinaryMonitored:!!ordinary.get(n.key)?.active,chainMonitored:axes.has(n.chainKey??n.key)}));
- for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n))errors.push('固定成员缺失、失效或停用：'+(n?.name??k));}
+ for(const [list,kind]of [[s.pinFronts,'front'],[s.pinBacks,'back']])for(const k of list){const n=all.find(n=>n.key===k&&n.kind===kind);if(!n||!available(n)){
+  const message='固定成员缺失、失效或停用：'+(n?.name??k);
+  pinIssues.set(message,{code:'PIN_UNAVAILABLE',id:k});errors.push(message);
+ }}
  if(!s.tree&&fronts.length*backs.length>250000)throw Error('EXPORT_CANDIDATES_TOO_LARGE');
  const policyRules=evidence.rulePlan&&compilePlan(evidence.rulePlan);
  const candidates=[],poolEvidence=new Map();const excluded={disabled:0,manual:0,scope:0,verification:0,...(independent?{evidence:0}:{})};
@@ -170,7 +173,10 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
    candidates.push(candidate);
   }
  }
- for(const id of missing)errors.push('固定组合成员已缺失：'+id);
+ for(const id of missing){
+  const message='固定组合成员已缺失：'+id;
+  pinIssues.set(message,{code:'PAIR_MISSING',id});errors.push(message);
+ }
  filter.quotas(candidates);
  if(s.tree){
   s.treeLimits=filter.limits;
@@ -188,6 +194,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
   if(!allocation.errors.length)break;
  }
  errors.push(...allocation.errors);
+ for(const [message,issue] of allocation.pinIssues)pinIssues.set(message,issue);
  const {chosen,fs,bs}=allocation;
  filter.verify(chosen,errors);
  if(s.tree&&grouped&&s.groupScope==='custom'&&s.selectedBacks.some(k=>!bs.has(k)))errors.push('指定后置没有合格组合，请检查筛选。');
@@ -219,7 +226,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
   const empty=[...scopeKeys].filter(key=>!bs.has(key));
   if(empty.length)warnings.push('未选入 '+empty.length+' 个后置，暂无符合条件的组合。');
  }
- return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:recipe,scopeKeys:scopeKeys?[...scopeKeys].sort():null,selected:chosen,members,excluded,trimmed,limits:derived?null:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
+ return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:recipe,scopeKeys:scopeKeys?[...scopeKeys].sort():null,selected:chosen,members,excluded,trimmed,limits:derived?null:{fronts:applied.frontLimit,backs:applied.backLimit,pairs:pairLimit},shortfall,pinIssues:[...new Set(errors)].map(message=>pinIssues.get(message)??null),errors:[...new Set(errors)],warnings,counts:{fronts:fs.size,backs:bs.size,pairs:chosen.length,nodeDefinitions:fs.size+(s.routingMode==='free'?bs.size:chosen.length)},availablePairs:eligible.length};
 }
 
 const groupLimit=(s,key)=>s.treeLimits?s.treeLimits.get(key)??0:Object.hasOwn(s.pathRules,key)?(s.pathRules[key].limit??s.perBackLimit):s.perBackLimit;
@@ -230,7 +237,7 @@ export function comparePath(a,b,s){
 }
 
 function allocate(candidates,s,all){
- const errors=[];
+ const errors=[],pinIssues=new Map();
  const chosen=[],fs=new Set(),bs=new Set(),ips=new Set();
  const perBack=s.routingMode==='per-back';
  const independent=perBack&&s.independent,counts=new Map();
@@ -248,7 +255,10 @@ function allocate(candidates,s,all){
  function match(f,seen=new Set()){for(const n of candidates.filter(n=>n.frontKey===f&&missingBacks.has(n.backKey)).sort(cmp)){if(seen.has(n.backKey))continue;seen.add(n.backKey);const prior=matching.get(n.backKey);if(!prior||match(prior.frontKey,seen)){matching.set(n.backKey,n);return true;}}return false;}
  for(const f of missingFronts)match(f);
  for(const n of matching.values())if(!add(n))errors.push('固定成员所需组合超过额度');
- for(const [keys,axis,set] of [[s.pinFronts,'frontKey',fs],[s.pinBacks,'backKey',bs]])for(const key of keys)if(!set.has(key)){const n=candidates.filter(n=>n[axis]===key&&fits(n)).sort(cmp)[0];if(n)add(n);else errors.push('固定成员无法在当前额度、排除或核验条件下组成路径：'+(all.find(n=>n.key===key)?.name??key));}
+ for(const [keys,axis,set] of [[s.pinFronts,'frontKey',fs],[s.pinBacks,'backKey',bs]])for(const key of keys)if(!set.has(key)){const n=candidates.filter(n=>n[axis]===key&&fits(n)).sort(cmp)[0];if(n)add(n);else{
+  const message='固定成员无法在当前额度、排除或核验条件下组成路径：'+(all.find(n=>n.key===key)?.name??key);
+  pinIssues.set(message,{code:'PIN_UNALLOCATED',id:key});errors.push(message);
+ }}
  if(s.mode==='follow'&&s.guided&&s.routingMode==='free'){
   // Every enabled cross must pass the filters. Expand a complete rectangle
   // without synthesizing any missing or excluded edge.
@@ -312,5 +322,5 @@ function allocate(candidates,s,all){
    add(best.rows[best.index++]);best.count++;
   }
  }else if(s.mode==='follow')while(chosen.length<s.pairLimit){const n=candidates.filter(n=>!used.has(n)&&fits(n)).sort(cmp)[0];if(!n)break;add(n);}
- return {chosen,fs,bs,errors};
+ return {chosen,fs,bs,errors,pinIssues};
 }

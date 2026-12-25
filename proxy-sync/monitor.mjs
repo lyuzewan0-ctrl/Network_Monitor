@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {checkHttp} from './http-check.mjs';
 import {proxyFor} from './system-proxy.mjs';
-import {canNotify} from './monitor-notifications.mjs';
+import {canNotify,alertText} from './monitor-notifications.mjs';
 
 export function normalizeConfig(raw={}) {
   const targets=raw.targets??[{id:1,name:'Google',url:'https://www.google.com',intervalMs:60000,retryIntervalMs:60000,timeoutMs:48000,maxRetries:0,maxRedirects:10,acceptedStatus:['200-299']}];
@@ -50,8 +50,7 @@ export class ConnectivityMonitor {
         this.store.record(target.id,state,{...result,route:state.route,status:state.status});
         // Persist before dispatch; no duplicate alert on a service restart. Initial state is a baseline.
         if(previous?.stable&&stable&&previous.stable!==stable&&canNotify(this.config.notifications,target.id)){
-          try{await this.notify({monitorID:target.id,title:stable==='up'?'监控站点恢复':'监控站点宕机',
-            message:`${target.name} ${stable==='up'?'已恢复正常。':'连接失败。'}`,priority:stable==='up'?3:4,id:`monitor-${target.id}-${checkedAt}-${stable}`});}catch{/* notification failure never changes detection evidence */}
+          try{await this.notify({monitorID:target.id,...alertText(this.config.notifications,target.name,stable==='up'),priority:stable==='up'?3:4,id:`monitor-${target.id}-${checkedAt}-${stable}`});}catch{/* notification failure never changes detection evidence */}
         }
       }
     }finally{this.busy=false;}

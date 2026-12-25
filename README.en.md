@@ -1,0 +1,27 @@
+# Network Monitor
+
+[简体中文](README.md) · [Install and upgrade](docs/INSTALL.en.md) · [User guide](docs/USAGE.en.md) · [Translate Network Monitor](docs/I18N.en.md)
+
+Compare proxy reliability, latency and download speeds on your Windows PC. Open a node to inspect its history, exit IP and speed trends. Compare a single hop with an entry–exit pair before publishing a client profile.
+
+## Get started
+
+Install Node.js 24 or later and the pinned Windows x64 core as described in the [installation guide](docs/INSTALL.en.md). In the project root run the following commands.
+
+```powershell
+npm ci --ignore-scripts
+npm run doctor -- --require=subscriptions,collectors
+```
+
+Start `npm run subscriptions`, `npm run ordinary` and `npm run web` in separate terminals. Add an HTTPS source under [Subscriptions](http://127.0.0.1:3012/subscriptions), enable it and wait for verification. Use the language menu in the upper right to override the browser preference. Language resources work without an Internet connection.
+
+## Understand the results
+
+- Use [Single-hop monitoring](http://127.0.0.1:3012/) to compare failure rates and P95 latency over 6 hours, 24 hours or 7 days. Lower risk scores indicate more reliable nodes. New nodes need enough evidence to qualify for ranking.
+- [Chain monitoring](http://127.0.0.1:3012/chain) groups paths by exit. Start the chain collector after configuring both entry and exit sources. [History](http://127.0.0.1:3012/history) includes earlier configurations.
+- Scheduled speed tests are enabled on new installations. The default shared budget is 1,152 MiB per rolling 24 hours, with up to three tests every 15 minutes and 4 MiB per test. Speed tests and quality-based rotation have separate switches.
+- Default routine rotation replaces the bottom 3% of each pool or exit group. Quality rotation reviews the previous seven days every four days and replaces the bottom 5% of eligible members. At least five valid speed tests are required. [Simulate a rule set](http://127.0.0.1:3012/rules) before activating it.
+- [Publish a subscription](http://127.0.0.1:3012/chain-export) for your client. New subscriptions default to hourly updates. Check the [compatibility matrix](docs/multi-client-export.md) and verify experimental paths on an isolated device.
+- Exit verification uses ipify and local [DB-IP](https://db-ip.com/) Lite data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Locations are estimates. Optional IP reputation lookups are disabled by default and do not affect ranking.
+
+Treat subscription links, QR codes, screenshots, runtime databases and local configuration as private. See [third-party notices](THIRD_PARTY_NOTICES.md).

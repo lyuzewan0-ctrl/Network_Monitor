@@ -60,7 +60,15 @@ function requestURL(value){
  try{const u=checkedURL(value);u.hash='';return u.href;}
  catch{return null;} // A malformed legacy value can still be replaced.
 }
-export const publicSources=data=>({version:2,revision:data.revision,exportAt:data.exportAt??null,sources:Object.values(data.sources??{}).map(s=>({id:s.id,slug:s.slug,name:s.name,kind:s.kind,enabled:s.enabled,intervalMinutes:s.intervalMs/60000,configured:!!s.url,pendingURL:!!s.pendingURL,urlMasked:usesWebshareAPI(s)?'Webshare API · 默认套餐':s.url?'已保存 · ••••••••':'待配置',status:s.status??(s.url?'待刷新':'待配置'),lastAttemptAt:s.lastAttemptAt??null,lastSuccessAt:s.lastSuccessAt??null,nextAt:s.enabled&&s.url?s.nextAt:null,count:s.nodes?.length??0,stats:s.stats??null,error:s.error??null,refreshing:!!s.refreshing,snapshotAt:s.snapshotAt??null,templateError:s.templateError??null}))});
+function sourceStatus(s){
+ if(s.refreshing)return 'refreshing';
+ if(s.error==='SUBSCRIPTION_FILE_WRITE_FAILED')return 'write_failed';
+ if(s.error)return s.nodes?.length?'snapshot_retained':'update_failed';
+ if(!s.url)return 'unconfigured';
+ if(s.pendingURL||!s.lastSuccessAt)return 'pending';
+ return 'verified';
+}
+export const publicSources=data=>({version:2,revision:data.revision,exportAt:data.exportAt??null,sources:Object.values(data.sources??{}).map(s=>({id:s.id,slug:s.slug,name:s.name,kind:s.kind,enabled:s.enabled,intervalMinutes:s.intervalMs/60000,configured:!!s.url,pendingURL:!!s.pendingURL,statusCode:sourceStatus(s),urlKind:usesWebshareAPI(s)?'webshare':s.url?'saved':'unconfigured',urlMasked:usesWebshareAPI(s)?'Webshare API · 默认套餐':s.url?'已保存 · ••••••••':'待配置',status:s.status??(s.url?'待刷新':'待配置'),lastAttemptAt:s.lastAttemptAt??null,lastSuccessAt:s.lastSuccessAt??null,nextAt:s.enabled&&s.url?s.nextAt:null,count:s.nodes?.length??0,stats:s.stats??null,error:s.error??null,refreshing:!!s.refreshing,snapshotAt:s.snapshotAt??null,templateError:s.templateError??null}))});
 export class SubscriptionManager{
  constructor(root,{vault=libraryVault(root),fetch,validate,clock=Date.now,retryDelay=1000,allowProxyFallback=false,onTemplate=null,
   start=startInstance,direct=downloadIndependent,readKernel=()=>readProbeKernel(root)}={}){

@@ -34,7 +34,7 @@ async function check(){
     result.snapshotConsistent=configHash(state.last.config)===state.last.configHash;
     const saved=await manager.prepare(state.last.settings,null,{remember:false});
     result.savedSettingsErrors=saved.public.errors.length;
-    result.missingPinnedMembers=saved.public.errors.filter(e=>e.startsWith('固定成员缺失、失效或停用')).length;
+    result.missingPinnedMembers=saved.public.pinIssues.filter(issue=>issue?.code==='PIN_UNAVAILABLE').length;
    }
    const p=await manager.prepare({routingMode:'per-back',target,policy:{type:target==='mihomo'?'fallback':'smart'}});
    const paths=p.public.policies.flatMap(g=>g.members);

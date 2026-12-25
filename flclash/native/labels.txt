@@ -1,0 +1,138 @@
+Monitor|线路监控|Monitor|回線監視|Suivi|Monitor|回선 모니터|Монитор
+Ordinary|普通|Single-hop|通常|Nœuds|Nodos|일반|Узлы
+Chain|链式|Chains|チェーン|Chaînes|Cadenas|체인|Цепочки
+System|系统网络|Network|ネットワーク|Réseau|Red|네트워크|Сеть
+History|历史|History|履歴|Historique|Historial|기록|История
+Optimize|智能优选|Smart selection|自動選択|Sélection intelligente|Selección inteligente|스마트 선택|Умный выбор
+Settings|监控设置|Monitor settings|監視設定|Réglages du suivi|Ajustes de monitoreo|모니터 설정|Настройки мониторинга
+Unavailable|无法读取本机监控服务，请检查服务状态后刷新。|Local monitor unavailable. Check the service and refresh.
+Empty|暂无监控数据|No monitoring data
+Loading|正在读取监控数据…|Loading measurements…
+ReadOnly|只读预览|Read-only preview
+Risk|风险分|Risk
+Rate|在线率|Uptime
+Speed|下载均速|Avg. speed
+Latency|延迟|Latency
+Verified|已核验|Verified
+Exit|出口 IP|Exit IP
+Reputation|IP 信誉分|IP reputation
+Sample|样本|Samples
+Coverage|覆盖率|Coverage
+Monitoring|监控中|Monitored
+Eligible|可排名|Ranked
+Observing|观察中|Observing
+Queue|排队中|Queued
+Time|统计窗口|Time window
+Trend|近期延迟|Recent latency
+Current|当前组所选线路|Selected route
+NoMatch|未匹配到唯一的监控线路|No unique route match
+Stale|数据已过期|Stale data
+Reachable|正常|Reachable
+Unreachable|不可达|Unreachable
+Retrying|等待重试|Retry pending
+Waiting|等待首次检测|Awaiting first check
+Unknown|检测不可用|Check unavailable
+Preview|预览变更|Review changes
+Apply|应用配置|Apply profile
+Activate|将写入专用配置并切换当前配置，现有连接可能中断。|Save and activate this profile. Existing connections may be interrupted.
+Saved|已保存优选草稿|Selection draft saved
+Failed|操作未完成，请刷新核对状态。|Action incomplete. Refresh to check the current state.
+Published|已发布，客户端尚未确认应用。可重新同步已发布版本。|Published. Client activation unconfirmed. Sync the published version to retry.
+Applied|已应用并核对当前配置|Profile applied and verified
+Retry|同步已发布版本|Sync published version
+Restore|回滚并应用|Restore and activate
+Rollback|恢复上一个发布版本并暂停自动优化，随后切换配置。|Restore the previous publication, pause optimization and switch profiles.
+PublishedAt|上次发布|Last published
+Previous|上一版本|Previous version
+Next|下次运行|Next run
+Automation|自动优化|Automatic optimization
+AutomationInfo|后台按上次发布的策略生成新版本。客户端按配置更新周期拉取。|The service reuses the last published policy. FlClash pulls updates on the profile schedule.
+Interval|周期（分钟）|Interval (minutes)
+Snapshot|允许使用已核验快照|Allow verified snapshots
+SaveSchedule|保存自动优化设置|Save schedule
+Result|最近运行|Last run
+Save|保存草稿|Save draft
+Draft|已保存的草稿|Saved draft
+Mode|选择范围|Selection
+Region|按地区|By region
+Global|全局|Global
+Manual|手动选择|Manual
+Basis|优选依据|Rank by
+Quota|入选名额|Limit
+PerBack|每个后置的路径数|Paths per exit
+PathMode|链式分组|Chain routing
+Independent|每个后置独立优选|Optimize per exit
+Fixed|固定路径|Fixed paths
+Free|自由组合|Free pairing
+Policy|代理策略|Policy
+Select|手动切换|Manual switch
+Fallback|故障转移|Fallback
+Balance|负载均衡|Load balancing
+Only|仅选择已核验路径|Verified paths only
+Confirm|新增及变更需再次确认|Review additions and changes
+Pin|固定|Pin
+Exclude|排除|Exclude
+Members|固定与排除|Pins and exclusions
+Auto|自动|Automatic
+Template|规则模板|Rules template
+Default|默认|Default
+Advanced|高级选项|Advanced
+Min|最小权重|Minimum weight
+Max|最大权重|Maximum weight
+Step|权重步长|Weight step
+Added|新增|Added
+Removed|移除|Removed
+Changed|调整|Changed
+Selected|入选|Selected
+Issues|需处理|Issues
+Notes|提示|Notes
+Sources|监控来源|Monitoring sources
+Front|普通 / 前置|Single-hop / entry
+Back|后置|Exit
+Bind|使用 FlClash 订阅|Use a FlClash subscription
+BindInfo|将所选订阅地址保存到本机监控服务并启用此空槽，原配置保持不变。|Save the subscription in the local service and enable this empty slot. The original profile stays unchanged.
+NoSlot|没有空闲来源槽位，现有订阅将保留。|No empty slots. Existing subscriptions are preserved.
+Upgrade|更新本机订阅服务后可绑定空槽。|Update the local subscription service to enable slot binding.
+NoSource|没有可用的 HTTPS 订阅|No eligible HTTPS subscription
+Refresh|立即更新|Refresh now
+Invalid|数值超出范围|Value outside allowed range
+Done|请求已完成|Request completed
+Inspect|查看详情|Details
+Pick|切换线路|Switch route
+All|全部|All
+Filter|筛选节点|Filter nodes
+Service|本机服务|Local service
+Count|节点数|Nodes
+Enabled|启用|Enabled
+Disable|停用|Disable
+SourceImpact|此设置会影响共享监控池与后续自动优选。|This affects the shared monitor pool and future automatic selection.
+Last|最近更新|Last update
+Groups|后置范围|Exit scope
+Custom|指定后置|Selected exits
+Choose|选择|Select
+PolicyWarning|保存并核验当前草稿，已有发布版本保持不变。|Save and validate the draft. The current publication stays in place.
+Unsaved|切换将丢弃未保存的修改。|Switching discards unsaved changes.
+GroupRegion|生成地区组|Create region groups
+GroupGlobal|生成全局组|Create global group
+Changes|配置变更|Profile changes
+LimitInfo|名额与排序按后置分别生效。|Each exit has its own limit and ranking.
+ReviewAgain|草稿或发布版本已变化，请重新预览。|The draft or publication changed. Review it again.
+Unconfigured|待配置|Not configured
+Pending|待刷新|Update pending
+Updating|更新中|Updating
+FailedUpdate|更新失败|Update failed
+Retained|更新失败 · 保留快照|Update failed · Snapshot retained
+WriteFailed|已验证 · 全量文件写入失败|Verified · Could not write full file
+Rotation|常规轮换|Routine rotation
+EarlyRotation|提前轮换|Early rotation
+QualityRotation|下载质量轮换|Download quality rotation
+Initialize|首次入场|Initial admission
+Completed|已完成|Completed
+Running|运行中|Running
+Deferred|已暂缓|Deferred
+AppliedState|已应用|Applied
+Stopped|已停止|Stopped
+Error|失败|Failed
+Screen|前置初筛|Entry screening
+ExitScreen|后置观察|Exit observation
+Steady|常态矩阵|Steady-state matrix

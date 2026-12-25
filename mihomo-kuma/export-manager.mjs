@@ -90,6 +90,17 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
  downloadEvidence(fileQuality,chain?.ranking?.targets??[],'chain',days,chainNow,exclusions,policy.quality.chain);
  return {...ruleContext,ordinary,exclusions,reputation,chain,healthy,treeHealthy:!issue,issue};
 }
+// Old encrypted publications have only the original acknowledgement text.
+function hasProtocolConsent(record){
+ if(!Array.isArray(record.accepted))return false;
+ if(record.consent===undefined)return record.accepted.some(s=>typeof s==='string'&&s.startsWith('实验性协议 · '));
+ return Array.isArray(record.consent)&&record.consent.length>0&&record.consent.every(entry=>
+   entry?.code==='EXPERIMENTAL_PROTOCOL'&&Number.isSafeInteger(entry.index)&&entry.index>=0&&
+   typeof entry.role==='string'&&entry.role.length>0&&record.accepted[entry.index]===protocolWarning(entry.role,record.settings.format));
+}
+function protocolWarning(role,format){
+ return '实验性协议 · '+role+' · '+format+'，请核对客户端版本、认证、传输及刷新，尚未验证设备。';
+}
 function publicSettings(s){
  const result=structuredClone(s);delete result.local.secret;
  result.local.secretConfigured=!!s.local.secret;
@@ -357,7 +368,11 @@ export class ExportManager{
     ['loon','loon-conf'].includes(client.validator)&&n.type==='trojan'&&['ws','grpc'].includes(n.network)||
     ['xray','sing-box','stash'].includes(client.validator)&&(n.network==='grpc'||n.flow||n['client-fingerprint']||n['ws-headers']||n['ws-path']||n.type==='vless'&&(n.alterId!==undefined||n.encryption!==undefined)));
   const roles=[...new Set(extensions.map(n=>n.type+' '+(this.ordinary?'普通':n['dialer-proxy']?'后置':'前置')))].sort();
-  for(const role of roles)risks.push('实验性协议 · '+role+' · '+s.format+'，请核对客户端版本、认证、传输及刷新，尚未验证设备。');
+  const consent=[];
+  for(const role of roles){
+   consent.push({code:'EXPERIMENTAL_PROTOCOL',role,index:risks.length});
+   risks.push(protocolWarning(role,s.format));
+  }
   // Include both ends. Even a credential change on a non-extended landing
   // changes the approved path. The digest stays in the encrypted record.
   const extensionHash=extensions.length?configHash(plan.definitions.map(({name,...node})=>node)):null;
@@ -375,8 +390,8 @@ export class ExportManager{
   if(client.nodes){built.policies=[];built.notes=[];}
   selection.counts.nodeDefinitions=plan.definitions.length;
   if(isFixed(s)&&current.some(n=>!n.verified))risks.push('固定后置含未核验路径，无法确认当前出口 IP。');
-  if(template?.raw&&built.notes.some(n=>n.status==='未采用'&&n.field==='rules'))risks.push('关闭规则继承会改变流量去向，请核对兜底规则。');
-  if(template&&built.notes.some(n=>n.detail.includes('无有效匹配'))&&template.raw)risks.push('地区没有匹配成员，请核对改用的出口或拒绝策略。');
+  if(template?.raw&&built.notes.some(n=>n.code==='INHERITANCE_DISABLED'&&n.field==='rules'))risks.push('关闭规则继承会改变流量去向，请核对兜底规则。');
+  if(template&&built.notes.some(n=>n.code==='REGION_FALLBACK')&&template.raw)risks.push('地区没有匹配成员，请核对改用的出口或拒绝策略。');
   if(template?.raw&&built.dependencies.length)risks.push('模板将使用外部依赖，请核对来源和用途。');
   if(!automatic&&last&&isFixed(s)&&current.some(n=>last.exitPins?.[n.backKey]&&last.exitPins[n.backKey]!==n.exitIP))
    risks.push('已记录的固定出口 IP 已变化或缺少有效核验，请先核实后置和出口。');
@@ -444,7 +459,7 @@ export class ExportManager{
    return [{id:frontKey+'::'+t.backKey,frontKey,backKey:t.backKey,eligible,qualified,awaitingRotation,
     riskScore:r?.riskScore??null,p95:r?.p95??null,failureRate:r?.failureRate??null}];
   });
-  return {guard,extensionHash,config,selection,reviewIds,viable,healthy,aliases:built.aliases,public:{...selection,
+  return {guard,extensionHash,consent,config,selection,reviewIds,viable,healthy,aliases:built.aliases,public:{...selection,
    risks,skipped,routes,routing,conversion:template?.changes??[],scene:s.scene,dnsMode:plan.dns?s.dnsMode:'default',
    client:{id:s.target,label:client.label,version:client.version,level:client.level,format:s.format},
    inventoryDays:days,ipEnabled:!!evidence.reputation?.enabled,monitoredPaths,monitorPins:monitoredPins(evidence.chain??{}),
@@ -521,7 +536,7 @@ export class ExportManager{
  });}
  checkRecord(record){
   const c=clientFor(this.target,this.ordinary,record.settings.format);
-  if(record.extensionHash&&!record.accepted?.some(r=>r.startsWith('实验性协议 · ')))throw Error('EXPORT_INVALID_RECORD');
+  if(record.extensionHash&&!hasProtocolConsent(record))throw Error('EXPORT_INVALID_RECORD');
   if(!needsConsent(c,record.settings))return;
   clientSettings(this.target,this.ordinary,record.settings);
   if(!record.accepted?.includes(experimentalWarning(c))||record.settings.format!==(record.config.format??'clash')||
@@ -582,7 +597,7 @@ export class ExportManager{
    for(const n of selection.selected)if(n.exitIP||prior[n.backKey])exitPins[n.backKey]=n.exitIP??prior[n.backKey];
   }
   if(automatic&&s.templateId&&changed&&s.templateHash){
-   const fallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
+   const fallbacks=prepared.public.notes.filter(n=>n.code==='REGION_FALLBACK').map(n=>n.field);
    if(fallbacks.some(name=>!old.regionFallbacks?.includes(name)))throw Error('EXPORT_PREVIEW_BLOCKED');
   }
   if(automatic&&s.templateId&&!s.templateHash&&changed){
@@ -621,8 +636,8 @@ export class ExportManager{
   if(schedule)next.automation=schedule;
   if(old&&changed)next.previous=old;
   const confirmed=s.templateId?{...s,templateHash:prepared.public.template.hash}:s;
-  const regionFallbacks=prepared.public.notes.filter(n=>n.detail.includes('无有效匹配')).map(n=>n.field);
-  next.last={extensionHash:prepared.extensionHash,at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
+  const regionFallbacks=prepared.public.notes.filter(n=>n.code==='REGION_FALLBACK').map(n=>n.field);
+  next.last={extensionHash:prepared.extensionHash,consent:prepared.consent,at:changed?at:old.at,settings:confirmed,regionFallbacks,accepted:prepared.public.risks,selected:selection.selected,aliases,exitPins,configHash:hash,config,output};
   this.checkRecord(next.last);
   if(!automatic){delete next.recommendOnPublish;delete next.draft;delete next.draftAt;}
   await this.commit(next,changed);

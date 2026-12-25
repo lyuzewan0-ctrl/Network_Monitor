@@ -97,29 +97,37 @@ export function detectBackEvents(rows,{now=Date.now(),sources={},policy=EVENT_PO
   return detectBuckets(groups,{now,sources,policy,type:'back_source_failure',reason:'同一后置来源多个独立后置节点的跨前置路径持续集中失败；可能涉及后置、共享前置或测试目标，原因需人工确认'});
 }
 
-function backEventRows(chain,start,now){
-  if(!chain)return [];
-  const state=chain.meta('chain');if(!state)return [];
-  const backs=new Map(state.backs.map(n=>[n.key,n])),rows=[];
-  // Use the existing (node_key, detected_at) index instead of scanning the
-  // unbounded chain history. Observation ownership keeps batch changes exact.
-  const query=chain.db.prepare(`SELECT r.node_key,r.detected_at,r.kind,r.admitted,r.provenance FROM records r JOIN chain_observations o ON o.id=r.id WHERE r.node_key=? AND r.detected_at>=? AND r.detected_at<=? AND r.admitted=1 AND r.provenance='production' AND o.batch_id=? AND o.purpose='sample' ORDER BY r.detected_at`);
-  for(const row of chain.db.prepare('SELECT id,body FROM chain_batches WHERE started_at<=? AND (ended_at IS NULL OR ended_at>=?)').all(now,start)){
+function* backEventRows(chain,start,now){
+  if(!chain)return;
+  const state=chain.meta('chain');if(!state)return;
+  const backs=new Map(state.backs.map(n=>[n.key,n])),owners=new Map();
+  // Read each path's time range once. A path may belong to several batches.
+  // Only its observation's original batch determines ownership and coverage.
+  for(const row of chain.db.prepare('SELECT id,body FROM chain_batches WHERE started_at<=? AND (ended_at IS NULL OR ended_at>=?)').iterate(now,start)){
     const batch=JSON.parse(row.body),counts=new Map();
     for(const key of batch.backs){const source=backs.get(key)?.sourceId;if(source)counts.set(source,(counts.get(source)??0)+1);}
-    for(const t of batch.targets.filter(t=>t.backKey&&backs.has(t.backKey))){
-      const sourceId=backs.get(t.backKey).sourceId;
-      for(const r of query.all(t.key,start,now,row.id))rows.push({...r,frontKey:t.frontKey,backKey:t.backKey,sourceId,expectedFronts:batch.fronts.length,expectedBacks:counts.get(sourceId)});
+    for(const {key,frontKey,backKey} of batch.targets){
+      if(!backKey||!backs.has(backKey))continue;
+      const sourceId=backs.get(backKey).sourceId;
+      if(!owners.has(key))owners.set(key,new Map());
+      owners.get(key).set(row.id,{frontKey,backKey,sourceId,expectedFronts:batch.fronts.length,expectedBacks:counts.get(sourceId)});
     }
   }
-  return rows;
+  const query=chain.db.prepare(`SELECT r.detected_at,r.kind,r.admitted,r.provenance,o.batch_id
+    FROM records r JOIN chain_observations o ON o.id=r.id
+    WHERE r.node_key=? AND r.detected_at>=? AND r.detected_at<=?
+      AND r.admitted=1 AND r.provenance='production' AND o.purpose='sample'`);
+  for(const [key,batches] of owners)for(const r of query.iterate(key,start,now)){
+    const owner=batches.get(r.batch_id);
+    if(owner)yield Object.assign(r,owner);
+  }
 }
 const cache=new WeakMap();
 export function eventReport(store,{now=Date.now(),lookbackMs=EVENT_POLICY.lookbackMs,chain=null,chainKey=chain,sources={}}={}){
   const revision=readPolicy(store).revision,cached=cache.get(store),prior=cached?.report;
   if(prior&&cached.chainKey===chainKey&&prior.revision===revision&&prior.lookbackMs===lookbackMs&&now-prior.now<60000&&now>=prior.now)return prior;
   const sourceState=store.meta('sources')??{},nodes=sourceState.nodes??{};
-  const rows=store.db.prepare(`SELECT r.node_key,r.detected_at,r.kind,r.admitted,r.provenance,v.source_id FROM records r LEFT JOIN record_versions v ON r.id=v.id WHERE r.detected_at>=? AND r.detected_at<=? AND r.admitted=1 AND r.provenance='production' ORDER BY r.detected_at`).all(now-lookbackMs,now).map(r=>({...r,sourceId:r.source_id??nodes[r.node_key]?.sourceId}));
+  const rows=store.db.prepare(`SELECT r.node_key,r.detected_at,r.kind,r.admitted,r.provenance,v.source_id FROM records r LEFT JOIN record_versions v ON r.id=v.id WHERE r.detected_at>=? AND r.detected_at<=? AND r.admitted=1 AND r.provenance='production' `).iterate(now-lookbackMs,now).map(r=>{r.sourceId=r.source_id??nodes[r.node_key]?.sourceId;return r;});
   const rules=readPolicy(store).items,events=[...detectEvents(rows,{now,sources:sourceState.sources??{}}),...detectBackEvents(backEventRows(chain,now-lookbackMs,now),{now,sources})].map(e=>({...e,alreadyExcluded:rules.some(r=>!r.revokedAt&&r.startAt<=e.startAt&&(r.endAt===null||e.endAt!==null&&r.endAt>=e.endAt)&&(r.scope==='global'||e.scope==='source'&&e.targets.every(k=>r.scope==='source'&&r.targets.includes(k))))})).sort((a,b)=>b.startAt-a.startAt||a.id.localeCompare(b.id));
   const report={now,revision,lookbackMs,policy:EVENT_POLICY,collection:collectionHealth(store,now),events,note:'扫描普通节点及后置链路，只提供候选，不自动排除。至少3个独立节点、80%节点集中失败持续两个5分钟窗口，并有此前正常样本；后置按节点去重，需至少2个前置搭档及80%路径覆盖。起止时间为建议值。'};
   cache.set(store,{report,chainKey});return report;

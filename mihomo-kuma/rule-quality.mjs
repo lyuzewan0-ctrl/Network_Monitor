@@ -144,7 +144,7 @@ export function qualityPlan(store,pool,rows,rules,now,state={},hold=null,run,cap
     }
     const chosen=checks.filter(n=>!n.reason).sort((a,b)=>b.exchange.priority-a.exchange.priority||
       a.exchange.order-b.exchange.order||a.exchange.rank-b.exchange.rank);
-    return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,mode:preview?'preview':'auto',settings:c,
+    return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,planId:rules.plan.id,mode:preview?'preview':'auto',settings:c,
       jobs:ids,hours,remaining:null,checks,selected:chosen.map(n=>n.key),error};
   }
   const count=rotationCount(capacity,c.percent);
@@ -164,7 +164,7 @@ export function qualityPlan(store,pool,rows,rules,now,state={},hold=null,run,cap
   }
   const next=c.mode==='off'?null:Math.max(state.retryAt??0,
     state.at?state.at+c.interval*DAY:now);
-  return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,mode:c.mode,settings:c,capacity,count,checks,
+  return {at:now,pool,basis,revision:rules.revision,plan:rules.plan.name,planId:rules.plan.id,mode:c.mode,settings:c,capacity,count,checks,
     due:due(state,c,now),next,selected,error,hold:blocked?'评价窗口含排除时段':hold};
 }
 export function archiveReview(store,state,review){

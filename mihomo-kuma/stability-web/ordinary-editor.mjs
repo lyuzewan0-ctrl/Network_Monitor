@@ -1,11 +1,12 @@
-const labels=new Intl.DisplayNames('zh-CN',{type:'region'});
-const regionName=code=>code==='OTHER'?'其他地区':labels.of(code)+' · '+code;
+import {msg,locale} from './i18n.mjs';
+const labels=new Intl.DisplayNames(locale,{type:'region'});
+const regionName=code=>code==='OTHER'?msg('ordinary_editor.otherRegions'):labels.of(code)+' · '+code;
 const cards=[
- ['chooseGrouped','region','按地区优选','每个地区独立挑选'],
- ['chooseFree','global','全局优选','所有地区一起排名'],
- ['choosePairs','manual','指定节点','只保留勾选的节点']
+ ['chooseGrouped','region',msg('ordinary_editor.optimizeByRegion'),msg('ordinary_editor.chooseIndependentlyPerRegion')],
+ ['chooseFree','global',msg('export.optimizeGlobally'),msg('ordinary_editor.rankAllRegionsTogether')],
+ ['choosePairs','manual',msg('ordinary_editor.chooseNodes'),msg('ordinary_editor.keepCheckedNodesOnly')]
 ];
-const order={risk:'稳定优先',latency:'低延迟优先',speed:'最近成功 · 旧版',avg:'所选均速',effectiveAvg:'有效均速',successAvg:'成功均速',successRate:'测速成功率',cv:'低波动优先'};
+const order={risk:msg('export.stabilityFirst'),latency:msg('export.lowLatencyFirst'),speed:msg('export.latestSuccessLegacy'),avg:msg('export.selectedAverage'),effectiveAvg:msg('node_filter.effectiveAverage'),successAvg:msg('node_filter.averageOnSuccess'),successRate:msg('node_filter.speedTestSuccessRate'),cv:msg('export.lowVariationFirst')};
 export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraft,changed,showPolicy}){
  const expanded=new Set(),seen=new Set();
  let last,valid=false;
@@ -25,7 +26,7 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    };
   }
   $('ordinaryLimitField').hidden=$('ordinaryConfirmLabel').hidden=manual;
-  $('ordinaryLimitTitle').textContent=regional?'每个地区最多选取':'最多选取节点';
+  $('ordinaryLimitTitle').textContent=regional?msg('ordinary_editor.maximumPerRegion'):msg('ordinary_editor.maximumNodes');
   const field=regional?'regionLimit':'totalLimit';
   $('ordinaryLimit').value=s[field];
   $('ordinaryLimit').oninput=()=>{s[field]=Number($('ordinaryLimit').value);changed();};
@@ -38,8 +39,8 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    $(key).onchange=()=>{s[field]=$(key).checked;showPolicy();changed();};
   }
   $('ordinarySearch').oninput=()=>render(last,valid);
-  $('recipeHint').textContent=manual?'展开地区勾选订阅中的可用节点。名单不会随监控轮换。':
-    '自动优选使用当前在监且成绩达标的节点。手动固定占用名额，缺少测速时按稳定性排序。';
+  $('recipeHint').textContent=manual?msg('ordinary_editor.expandRegionsToChooseAvailableSubscriptionNodes'):
+    msg('ordinary_editor.automaticSelectionUsesQualifiedActiveNodesPins');
  }
  function toggle(s,field,key,on){
   s[field]=s[field].filter(k=>k!==key);
@@ -49,9 +50,9 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
   last=p;valid=updated;
   const root=$('exitEditor'),s=getDraft(),manual=s.selectionMode==='manual',regional=s.selectionMode==='region';
   root.replaceChildren();
-  $('recipeCount').textContent=updated&&p?'预计导出 '+p.counts.regions+' 个地区 · '+p.counts.nodes+' 个节点':
-   manual?'已指定 '+s.manualNodes.length+' 个节点':'待重新预览';
-  if(!p){root.textContent='正在读取普通监控…';return;}
+  $('recipeCount').textContent=updated&&p?msg('export.estimatedExport')+p.counts.regions+msg('ordinary_editor.regions')+p.counts.nodes+msg('export.nodes'):
+   manual?msg('export.specified2254')+s.manualNodes.length+msg('export.nodes'):msg('export.previewNeeded');
+  if(!p){root.textContent=msg('ordinary_editor.loadingSingleHopMonitoring');return;}
   const selected=new Map(p.selected.map((n,i)=>[n.id,i]));
   const wanted=new Set(manual?s.manualNodes:s.pinFronts),excluded=new Set(s.excludeFronts);
   const missing=new Set([...wanted,...excluded]),groups=new Map();
@@ -61,15 +62,15 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    if(!groups.has(n.region))groups.set(n.region,[]);
    groups.get(n.region).push(n);
   }
-  for(const id of missing)root.append(button('移除缺失节点 '+String(id).slice(0,8),()=>{
+  for(const id of missing)root.append(button(msg('ordinary_editor.removeMissingNode')+String(id).slice(0,8),()=>{
    for(const k of ['pinFronts','excludeFronts','manualNodes'])toggle(s,k,id,false);
    changed();
   }));
-  if(!groups.size){root.append(E('p',manual?'请先在订阅管理中添加普通节点来源。':'暂无在监节点。也可以切换到指定节点。'));return;}
+  if(!groups.size){root.append(E('p',manual?msg('ordinary_editor.addASingleHopSourceUnderSubscriptions'):msg('ordinary_editor.noActiveNodesYouCanSelectNodes')));return;}
   const query=$('ordinarySearch').value.trim().toLowerCase();
   const rowClass='recipe-row'+(regional?'':' exact');
   const header=E('div');header.className=rowClass+' recipe-head';
-  for(const text of regional?['导出','地区','在监 / 可选','导出上限','优选依据','地区组策略','入选']:['地区',manual?'可选':'在监',manual?'已指定':'入选'])header.append(E('span',text));
+  for(const text of regional?[msg('export.export2252'),msg('node_filter.region'),msg('export.activeEligible'),msg('export.exportLimit'),msg('export.rankBy'),msg('ordinary_editor.regionGroupPolicy'),msg('export.selected2081')]:[msg('node_filter.region'),manual?msg('ordinary_editor.available'):msg('export.active'),manual?msg('export.specified'):msg('export.selected2081')])header.append(E('span',text));
   root.append(header);
   let shown=0;
   for(const code of [...groups.keys()].sort()){
@@ -88,19 +89,19 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
     if(body.hidden||body.childElementCount)return;
     const top=n=>manual&&wanted.has(n.id)?-1:selected.get(n.id)??Infinity;
     const ordered=rows.sort((a,b)=>top(a)-top(b)||(a.riskScore??Infinity)-(b.riskScore??Infinity));
-    table(body,['节点 / 来源','状态','风险分','P95','失败率','下载 Mbps',manual?'指定':'操作'],ordered.map(n=>{
+    table(body,[msg('geo_picker.nodeSource'),msg('presentation.status'),msg('node_filter.riskScore'),'P95',msg('node_filter.failureRate'),msg('export.downloadMbps'),manual?msg('ordinary_editor.specified'):msg('presentation.action590')],ordered.map(n=>{
      const name=E('span',n.name);name.append(E('small',n.source));
      const waiting=!manual&&n.awaitingRotation&&!$('allowNewAdmissions').checked;
-     const state=!n.available?'不可用':excluded.has(n.id)?'已排除':updated&&selected.has(n.id)?(n.awaitingRotation?'入选 · 新入监':'入选'):!n.active?'未在监':waiting?'待轮换':(n.qualified??n.eligible)?'达标':'观察中';
+     const state=!n.available?msg('workspace.unavailable907'):excluded.has(n.id)?msg('ordinary_editor.excluded'):updated&&selected.has(n.id)?(n.awaitingRotation?msg('export.selectedNewAdmission'):msg('export.selected2081')):!n.active?msg('export.outsidePool'):waiting?msg('export.awaitingRotation'):(n.qualified??n.eligible)?msg('export.qualified'):msg('node_filter.underObservation');
      const actions=E('div');actions.className='recipe-actions';
      if(manual){
       const check=E('input');check.type='checkbox';check.checked=wanted.has(n.id);
-      check.disabled=!check.checked&&!n.available;check.setAttribute('aria-label','指定 '+n.name);
+      check.disabled=!check.checked&&!n.available;check.setAttribute('aria-label',msg('export.specify')+n.name);
       check.onchange=()=>{toggle(s,'manualNodes',n.id,check.checked);if(check.checked)toggle(s,'excludeFronts',n.id,false);changed();};
       actions.append(check);
      }else{
-      for(const [field,other,title,pressed] of [['pinFronts','excludeFronts','固定',wanted.has(n.id)],['excludeFronts','pinFronts','排除',excluded.has(n.id)]]){
-       const action=button((pressed?'取消':'')+title,()=>{
+      for(const [field,other,title,pressed] of [['pinFronts','excludeFronts',msg('presentation.pinned'),wanted.has(n.id)],['excludeFronts','pinFronts',msg('export.exclude'),excluded.has(n.id)]]){
+       const action=button((pressed?msg('workspace.cancel'):'')+title,()=>{
         toggle(s,field,n.id,!pressed);toggle(s,other,n.id,false);changed();
        });
        action.disabled=field==='pinFronts'&&!pressed&&(!n.available||regional&&!enabled);
@@ -109,8 +110,8 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
      }
      const d=n.download,legacy=(regional?rule.by??s.by:s.by)==='speed';
      const speed=E('span',(legacy?n.mbps:d?.avg)?.toFixed(1)??'—');
-     if(d)speed.title='有效均速 '+(d.effectiveAvg?.toFixed(2)??'—')+' · 成功均速 '+(d.successAvg?.toFixed(2)??'—')+
-       ' · 成功率 '+(d.successRate==null?'—':(100*d.successRate).toFixed(1)+'%')+' · 波动 '+(d.cv==null?'—':(100*d.cv).toFixed(1)+'%')+' · 有效 '+d.tests;
+     if(d)speed.title=msg('ordinary_editor.effectiveAverage')+(d.effectiveAvg?.toFixed(2)??'—')+msg('ordinary_editor.averageOnSuccess')+(d.successAvg?.toFixed(2)??'—')+
+       msg('ordinary_editor.successRate')+(d.successRate==null?'—':(100*d.successRate).toFixed(1)+'%')+msg('ordinary_editor.variation')+(d.cv==null?'—':(100*d.cv).toFixed(1)+'%')+msg('ordinary_editor.valid')+d.tests;
      return [name,state,n.riskScore?.toFixed(2),n.p95==null?'—':n.p95+' ms',n.failureRate==null?'—':(100*n.failureRate).toFixed(1)+'%',speed,actions];
     }));
    };
@@ -125,22 +126,22 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
    if(regional){
     const update=change=>{s.regionRules[code]={...rule,...change};changed();};
     const check=E('input');check.type='checkbox';check.checked=enabled;
-    check.setAttribute('aria-label','导出 '+label);check.onchange=()=>update({enabled:check.checked});
+    check.setAttribute('aria-label',msg('export.export')+label);check.onchange=()=>update({enabled:check.checked});
     const step=E('div');step.className='recipe-step';
     const limit=rule.limit??s.regionLimit;
     for(const delta of [-1,1]){
      const btn=button(delta<0?'−':'＋',()=>update({limit:limit+delta}));
      btn.disabled=!enabled||limit+delta<1||limit+delta>1000;
-     btn.setAttribute('aria-label',label+(delta<0?' 减少':' 增加')+'名额');
+     btn.setAttribute('aria-label',label+(delta<0?msg('export.decrease'):msg('export.increase'))+msg('ordinary_editor.quota'));
      if(delta>0)step.append(E('strong',limit));step.append(btn);
     }
-    const select=E('select');select.add(new Option('默认排序',''));
+    const select=E('select');select.add(new Option(msg('ordinary_editor.defaultRanking'),''));
     for(const [key,name] of Object.entries(order))select.add(new Option(name,key));
-    select.value=rule.by??'';select.disabled=!enabled;select.setAttribute('aria-label',label+' 排序');
+    select.value=rule.by??'';select.disabled=!enabled;select.setAttribute('aria-label',label+msg('ordinary_editor.ranking'));
     select.onchange=()=>update({by:select.value||undefined});
-    const policy=E('select');policy.add(new Option(s.regionGroups?'跟随默认':'地区组已关闭',''));addPolicyOptions(policy);
+    const policy=E('select');policy.add(new Option(s.regionGroups?msg('export.useDefault'):msg('ordinary_editor.regionGroupsOff'),''));addPolicyOptions(policy);
     policy.value=s.regionGroups?s.policy.overrides[code]??'':'';
-    policy.disabled=!enabled||!s.regionGroups;policy.setAttribute('aria-label',label+' 策略');
+    policy.disabled=!enabled||!s.regionGroups;policy.setAttribute('aria-label',label+msg('ordinary_editor.policy'));
     policy.onchange=()=>{
      if(policy.value)s.policy.overrides[code]=policy.value;else delete s.policy.overrides[code];
      showPolicy();changed();
@@ -149,13 +150,13 @@ export function ordinaryEditor({$,E,Option,button,table,addPolicyOptions,getDraf
     line.append(check,title,E('span',active+' / '+all.filter(n=>(n.qualified??n.eligible)&&(!n.awaitingRotation||$('allowNewAdmissions').checked)).length),step,select,policy,E('b',count));
     if(rule.limit!==undefined){
      const reset=button('↺',()=>update({limit:undefined}));
-     reset.title='恢复默认名额';reset.setAttribute('aria-label',label+' 恢复默认名额');
+     reset.title=msg('ordinary_editor.resetQuota2509');reset.setAttribute('aria-label',label+msg('ordinary_editor.resetQuota'));
      reset.className='reset-region';step.append(reset);
     }
    }else line.append(title,E('span',manual?all.filter(n=>n.available).length:active),E('b',count));
    root.append(line,body);display();
   }
-  if(!shown)root.append(E('p','没有匹配的节点。'));
+  if(!shown)root.append(E('p',msg('ordinary_editor.noMatchingNodes')));
  }
  return {controls,render};
 }

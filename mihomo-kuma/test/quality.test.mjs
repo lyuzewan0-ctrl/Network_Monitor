@@ -230,9 +230,9 @@ test('Web API uses same-origin controls and read-only views never dispatch probe
     const script=await (await fetch(base+path)).text();
     assert.doesNotMatch(script,/立即测速|综合分|综合评分|权重覆盖|qualityScore|qualityCoverage|minScore|['"]measure['"]/);
     if(path==='/quality.js'){
-      assert.match(script,/监控池定时自动测速/);
-      assert.match(script,/自定义检测任务/);
-      assert.match(script,/下载趋势/);
+      assert.match(script,/msg\('quality\.scheduledPoolSpeedTests'\)/);
+      assert.match(script,/msg\('quality\.customTestTasks'\)/);
+      assert.match(script,/msg\('quality\.downloadTrends'\)/);
     }
   }
   const invalid=await post({action:'measure',revision:0,scope:'ordinary',targets:[]});

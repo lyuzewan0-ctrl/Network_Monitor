@@ -31,7 +31,7 @@ test('tree selection, filtered views, saved snapshots, publish and unattended ro
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
  t.after(()=>browser.close());
- const page=await browser.newPage({viewport:{width:1366,height:980}}),errors=[];
+ const page=await browser.newPage({locale:'zh-CN',viewport:{width:1366,height:980}}),errors=[];
  page.setDefaultTimeout(18000);
  const origin='http://127.0.0.1:'+f.ports.web;
  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());

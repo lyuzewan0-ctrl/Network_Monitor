@@ -31,6 +31,9 @@ import {ReputationService,reputationRequest} from './reputation.mjs';
 import {clients,filenameFor} from './export-clients.mjs';
 export const PORT = config.ports.web;
 const assets = new Map([['/', ['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
+for(const file of ['i18n','en','zh-CN','legacy-filter','report-labels'])
+ assets.set('/'+file+'.mjs',[file+'.mjs','text/javascript; charset=utf-8']);
+assets.set('/i18n.css',['i18n.css','text/css; charset=utf-8']);
 assets.set('/connectivity',['connectivity.html','text/html; charset=utf-8']);
 assets.set('/connectivity.js',['connectivity.js','text/javascript; charset=utf-8']);
 assets.set('/geo-picker.js',['geo-picker.js','text/javascript; charset=utf-8']);
@@ -93,6 +96,9 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>131072)return send(413,'TOO_LARGE');}
         let input;try{input=JSON.parse(body);}catch{return send(400,JSON.stringify({error:'INVALID_EXCLUSION'}),{'Content-Type':'application/json'});}
         if(!input||!['preview','create','end','revoke','events'].includes(input.action))throw Error('INVALID_EXCLUSION');
+        if(input.action==='events'&&reports?.exclusionEvents){
+          return send(200,JSON.stringify(await reports.exclusionEvents()),{'Content-Type':'application/json; charset=utf-8'});
+        }
         const result=exclusionRequest(store,input);invalidate();return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
       }
       const ordinary=url.pathname.startsWith('/api/subscriptions/ordinary/');
@@ -183,6 +189,8 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
         const report=reports?await readReport('rotation',options):rotation.report(Date.now(),options);report.geolocation.tokenConfigured=tokenConfigured();
         return send(200,JSON.stringify(report),{'Content-Type':'application/json; charset=utf-8'});
       }
+      if(url.pathname==='/node_modules/i18next/dist/esm/i18next.js')
+        return send(200,readFileSync(new URL('../node_modules/i18next/dist/esm/i18next.js',import.meta.url)),{'Content-Type':'text/javascript; charset=utf-8','Cache-Control':'private, no-cache'});
       if(url.pathname==='/export-qr.js')return send(200,readFileSync(new URL('../node_modules/qrcode-generator/qrcode.js',import.meta.url)),{'Content-Type':'text/javascript; charset=utf-8'});
       if (assets.has(url.pathname)) {
         const [name,type] = assets.get(url.pathname);

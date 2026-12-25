@@ -1,72 +1,72 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>节点稳定性 · Mihomo</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/geo-picker.js" defer></script></head>
-<body><main><p><a href="/subscriptions">订阅管理 → 链接、更新状态与链式发布订阅</a></p>
-  <p><a href="/chain">独立链式监测 → 阶段、覆盖、组合榜与冻结前置榜</a></p>
-  <header><div><p class="eyebrow">MIHOMO / LOCAL OBSERVATORY</p><h1>节点稳定性<span class="local">仅本机</span></h1><p class="subtitle">从每一次真实检测，观察长期表现与眼下的连接状态。</p></div><div class="live"><i id="dot"></i><span id="refresh-state">正在连接</span><small id="updated">—</small></div></header>
-  <section class="rotation" aria-label="配置来源">
-    <div class="section-title"><h2>配置来源</h2><label>来源筛选 <select id="source-filter"><option value="all">全部来源</option></select></label></div>
-    <p class="method">所有来源共用普通监控池名额，空位按 FIFO 和标注地区名额一次补齐，日常轮换每轮最多换入 5 个。新旧候选按数量比例在整个队列中均匀穿插，旧节点不享有优先次序。Network Monitor 独立更新订阅，更新失败保留上次有效库存。</p>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>[[index.nodeStabilityMihomo]]</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js" defer></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head>
+<body><main><p><a href="/subscriptions">[[index.subscriptionsUrlsUpdatesAndChainPublishing]]</a></p>
+  <p><a href="/chain">[[index.chainMonitoringPhasesCoveragePairsAndFrozen]]</a></p>
+  <header><div><p class="eyebrow">MIHOMO / [[workspace.localNetworkOverview]]</p><h1>[[index.nodeStability]]<span class="local">[[index.localOnly]]</span></h1><p class="subtitle">[[index.trackLongTermTrendsAndCurrentConnectivity]]</p></div><div class="live"><i id="dot"></i><span id="refresh-state">[[index.connecting]]</span><small id="updated">—</small></div></header>
+  <section class="rotation" aria-label="[[index.configurationSources]]">
+    <div class="section-title"><h2>[[index.configurationSources]]</h2><label>[[index.filterSources]] <select id="source-filter"><option value="all">[[workspace.allSources]]</option></select></label></div>
+    <p class="method">[[index.sourcesSharePoolSlotsVacanciesAreFilled]]</p>
     <p id="source-status" class="method" role="status"></p><div id="source-list" class="table-wrap"></div><p id="source-acceptance" class="method"></p>
   </section>
-  <section class="rotation" aria-label="定时轮换">
-    <div class="section-title"><h2>定时轮换 <span id="rotation-state">连接中</span></h2><button id="rotation-toggle" disabled>加载中</button></div>
-    <p class="method">最多 120 个监控名额，每轮探索至多 5 个候选。使用下方同一套加权稳定性评分，默认看最近 24 小时；从符合淘汰资格的节点中按风险从高到低轮出。严格筛选、页面排序与地区筛选不影响轮换。轮出不代表故障。</p>
+  <section class="rotation" aria-label="[[app.scheduledRotation]]">
+    <div class="section-title"><h2>[[app.scheduledRotation]] <span id="rotation-state">[[index.connecting2427]]</span></h2><button id="rotation-toggle" disabled>[[index.loading]]</button></div>
+    <p class="method">[[index.upTo120MonitoringSlotsAnd5]]</p>
     <form id="rotation-settings" class="toolbar">
-      <label>轮换周期<select id="rotation-period"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label>
-      <label>淘汰评价窗口<select id="rotation-window" disabled><option value="follow">固定与周期一致</option></select></label>
-      <button type="submit">保存设置</button><span id="rotation-schedule" class="method">等待采集轮次</span>
+      <label>[[presentation.rotationInterval]]<select id="rotation-period"><option value="6h">[[presentation.6Hours]]</option><option value="24h" selected>[[presentation.24Hours]]</option><option value="1week">[[presentation.1Week]]</option></select></label>
+      <label>[[index.removalWindow]]<select id="rotation-window" disabled><option value="follow">[[index.matchInterval]]</option></select></label>
+      <button type="submit">[[index.saveSettings]]</button><span id="rotation-schedule" class="method">[[index.waitingForCollection]]</span>
     </form>
     <p id="rotation-message" role="status" class="method"></p>
-    <details open><summary>地区规则与名额</summary>
-      <p class="method">固定监控计入地区数量。达到上限的定期探索地区本轮只出不进；每轮共用按容量计算的名额，优先最久未获机会的地区。调低上限或修改地区归属后，已有超额节点仍遵守固定监控、观察期及采集保护，等待合格轮次逐步收敛。</p>
+    <details open><summary>[[index.regionRulesAndQuotas]]</summary>
+      <p class="method">[[index.pinsCountTowardRegionalLimitsFullRegions]]</p>
       <div id="region-summary" class="table-wrap"></div>
       <form id="region-settings"><div id="region-rules" class="table-wrap"></div>
-        <div class="toolbar"><label>添加地区代码<input id="region-add-code" placeholder="例如 US / OTHER" maxlength="5"></label><button type="button" id="region-add">添加地区</button><button type="submit">保存地区规则</button><span id="region-message" class="method" role="status"></span></div>
+        <div class="toolbar"><label>[[index.addRegionCode]]<input id="region-add-code" placeholder="[[index.exampleUsOther]]" maxlength="5"></label><button type="button" id="region-add">[[workspace.addRegion]]</button><button type="submit">[[workspace.saveRegionRules]]</button><span id="region-message" class="method" role="status"></span></div>
       </form><p id="region-exclusions" class="method"></p>
     </details>
-    <details><summary>出口 IP 地区核验 · 可选</summary>
-      <p class="method">默认关闭。启用后入池再核验，每轮最多 1 个节点，有效缓存复用 7 天，独立于稳定性检测；页面刷新不触发查询。候选仅展示上次结果与历史时间。API 地区仅作地理归属参考，不是节点质量结论。</p>
-      <p class="method">使用按需启动的独立 Mihomo 指定目标节点，并核对实际连接链。主 TUN 开启、配置变化或不兼容时明确标记未核实。独立实例不测速、不刷新订阅；默认使用 ipify 和本地 DB-IP 地区库，无需 Token。</p>
-      <form id="geo-settings" class="toolbar"><label class="check"><input id="geo-enabled" type="checkbox">启用核验</label><label class="check"><input id="geo-use-lookup" type="checkbox">约束优先使用有效查询地区（未核实或过期回退标注）</label><button type="submit">保存核验设置</button><span id="geo-status" class="method"></span></form>
-      <div class="toolbar" aria-label="核验及覆盖节点筛选">
-        <label>任意名称关键词<input id="geo-search" type="search" placeholder="例如 pro、直连、01；多个词用空格分隔"></label>
-        <label>节点范围<select id="geo-role"><option value="all">监控及候选</option><option value="monitor">当前监控</option><option value="candidate">候选</option></select></label>
-        <label>核验状态<select id="geo-filter"><option value="all">全部</option><option value="never">从未成功核验</option><option value="expired">历史过期</option><option value="failed">最近失败</option><option value="verified">有效成功历史</option></select></label>
-        <label>地区依据<select id="geo-region-basis"><option value="effectiveRegion">约束地区</option><option value="labeledRegion">标注地区</option><option value="lookup">查询地区</option><option value="override">手动覆盖</option></select></label>
-        <label>地区<select id="geo-region"><option value="all">全部地区</option></select></label>
+    <details><summary>[[index.optionalExitIpVerification]]</summary>
+      <p class="method">[[index.offByDefaultOnceEnabledOneNode]]</p>
+      <p class="method">[[index.anOnDemandMihomoInstanceSelectsThe]]</p>
+      <form id="geo-settings" class="toolbar"><label class="check"><input id="geo-enabled" type="checkbox">[[index.enableVerification]]</label><label class="check"><input id="geo-use-lookup" type="checkbox">[[index.preferVerifiedRegionForQuotasUseAdvertised]]</label><button type="submit">[[workspace.saveVerificationSettings]]</button><span id="geo-status" class="method"></span></form>
+      <div class="toolbar" aria-label="[[index.verificationAndOverrideFilters]]">
+        <label>[[index.nameKeywords]]<input id="geo-search" type="search" placeholder="[[index.exampleProDirect01SeparateTermsWith]]"></label>
+        <label>[[export.nodeScope]]<select id="geo-role"><option value="all">[[index.monitoredAndCandidateNodes]]</option><option value="monitor">[[workspace.currentlyMonitored]]</option><option value="candidate">[[presentation.candidates]]</option></select></label>
+        <label>[[presentation.verificationStatus]]<select id="geo-filter"><option value="all">[[workspace.all]]</option><option value="never">[[app.neverVerified]]</option><option value="expired">[[app.historyExpired]]</option><option value="failed">[[presentation.lastFailure]]</option><option value="verified">[[index.validSuccessfulHistory]]</option></select></label>
+        <label>[[presentation.regionSource]]<select id="geo-region-basis"><option value="effectiveRegion">[[presentation.quotaRegion500]]</option><option value="labeledRegion">[[presentation.advertisedRegion]]</option><option value="lookup">[[index.lookupRegion]]</option><option value="override">[[app.manualOverride]]</option></select></label>
+        <label>[[node_filter.region]]<select id="geo-region"><option value="all">[[workspace.allRegions]]</option></select></label>
       </div>
-      <div id="geo-campaign" hidden><h3>固定样本验收</h3><p id="geo-campaign-note" class="method"></p><div id="geo-campaign-summary" class="table-wrap"></div></div>
-      <div class="toolbar"><button id="geo-select-all">全选筛选结果</button><button id="geo-clear-selection">清空选择</button><span id="geo-selection" role="status"></span></div>
-      <div id="geo-nodes" class="table-wrap geo-nodes" aria-label="核验和地区覆盖共用节点列表"></div>
-      <h3>按出口核验地区批量校准</h3>
-      <p class="method">按名称搜索并勾选节点，每个节点使用各自有效的出口核验地区。名称只用于搜索，无需填写统一目标地区；不修改日常 Clash 配置。</p>
-      <div class="toolbar"><button id="geo-preview-calibrate">预览按出口核验地区批量校准</button><button id="geo-verify">核验所选节点</button></div>
-      <h3>统一手动指定地区</h3>
-      <div class="toolbar"><label>统一目标地区代码<input id="geo-override" placeholder="例如 JP / OTHER" maxlength="5"></label><button id="geo-preview-set">预览统一手动指定地区</button><button id="geo-preview-clear">预览取消覆盖 / 校准</button></div>
-      <div id="geo-impact" hidden><h3>逐节点地区变更预览</h3><p id="geo-impact-note" class="method"></p><div id="geo-impact-regions" class="table-wrap"></div><div id="geo-impact-nodes" class="table-wrap"></div><div class="toolbar"><button id="geo-apply">应用此批次</button><button id="geo-verify-pending" hidden>批量核验待核验节点</button></div></div>
-      <p id="geo-message" class="method" role="status">正在加载节点列表…</p><p class="method">地区数据来源：<a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a>（<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>），可选 <a href="https://ipinfo.io" target="_blank" rel="noreferrer">IPinfo Lite</a>。无结果、过期或身份 / 配置版本不匹配时跳过；失败保留历史。</p>
+      <div id="geo-campaign" hidden><h3>[[index.fixedSampleAcceptance]]</h3><p id="geo-campaign-note" class="method"></p><div id="geo-campaign-summary" class="table-wrap"></div></div>
+      <div class="toolbar"><button id="geo-select-all">[[workspace.selectAllMatches]]</button><button id="geo-clear-selection">[[workspace.clearSelection]]</button><span id="geo-selection" role="status"></span></div>
+      <div id="geo-nodes" class="table-wrap geo-nodes" aria-label="[[index.verificationAndOverridesShareTheNodeList]]"></div>
+      <h3>[[app.applyVerifiedExitRegionsInBulk]]</h3>
+      <p class="method">[[index.findAndSelectNodesByNameEach]]</p>
+      <div class="toolbar"><button id="geo-preview-calibrate">[[index.previewVerifiedRegionAssignments]]</button><button id="geo-verify">[[index.verifySelectedNodes]]</button></div>
+      <h3>[[index.assignACommonRegion]]</h3>
+      <div class="toolbar"><label>[[index.targetRegionCode]]<input id="geo-override" placeholder="[[index.exampleJpOther]]" maxlength="5"></label><button id="geo-preview-set">[[index.previewCommonRegionAssignment]]</button><button id="geo-preview-clear">[[index.previewRemovalOfOverridesAndCorrections]]</button></div>
+      <div id="geo-impact" hidden><h3>[[index.previewChangesByNode]]</h3><p id="geo-impact-note" class="method"></p><div id="geo-impact-regions" class="table-wrap"></div><div id="geo-impact-nodes" class="table-wrap"></div><div class="toolbar"><button id="geo-apply">[[index.applyBatch]]</button><button id="geo-verify-pending" hidden>[[index.verifyPendingNodes]]</button></div></div>
+      <p id="geo-message" class="method" role="status">[[index.loadingNodes]]</p><p class="method">[[index.regionDataSource]]<a href="https://db-ip.com/" rel="noreferrer">IP Geolocation by DB-IP</a>（<a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer">CC BY 4.0</a>[[index.optional]] <a href="https://ipinfo.io" target="_blank" rel="noreferrer">IPinfo Lite</a>[[index.missingExpiredAndMismatchedResultsAreSkipped]]</p>
     </details>
-    <div class="rotation-preview"><div><h3>预计轮出</h3><ol id="rotation-out"></ol></div><div><h3>预计轮入 · FIFO</h3><ol id="rotation-in"></ol></div></div>
+    <div class="rotation-preview"><div><h3>[[presentation.expectedToLeave]]</h3><ol id="rotation-out"></ol></div><div><h3>[[index.expectedAdmissionsFifo]]</h3><ol id="rotation-in"></ol></div></div>
     <p id="rotation-explanation" class="method"></p>
-    <details><summary>监控名单与固定监控 <span id="rotation-count"></span></summary><p class="method">最多固定 5 个，占用监控名额且免于轮换。普通轮出须观察完整周期，且最近一个周期内观测跨度与有效采集覆盖均达到 90%，恢复后须有至少 30 次新有效检测；未达标会延期或减少名额。提前轮出按独立异常规则执行。</p><div id="rotation-active" class="table-wrap"></div></details>
-    <details><summary>候选队列 <span id="rotation-queue-count"></span></summary><p class="method">候选暂停检测；历史分数仅供参考，检测时间单独显示。再次入场重新累计观察与评分。</p><div id="rotation-queue" class="table-wrap"></div></details>
-    <details><summary>轮换日志与历史摘要</summary><div id="rotation-logs"></div><button id="rotation-more" hidden>查看更早日志</button></details>
+    <details><summary>[[index.membersAndPins]] <span id="rotation-count"></span></summary><p class="method">[[index.pinUpTo5NodesPinsOccupy]]</p><div id="rotation-active" class="table-wrap"></div></details>
+    <details><summary>[[workspace.candidateQueue]] <span id="rotation-queue-count"></span></summary><p class="method">[[index.candidateChecksArePausedPastScoresAre]]</p><div id="rotation-queue" class="table-wrap"></div></details>
+    <details><summary>[[index.rotationLogsAndHistory]]</summary><div id="rotation-logs"></div><button id="rotation-more" hidden>[[index.earlierLogs]]</button></details>
   </section>
-  <section class="toolbar" aria-label="分析筛选">
-    <label>滚动窗口<select id="window"><option value="6h">最近 6 小时</option><option value="24h">最近 24 小时</option><option value="1week">最近 1 周</option></select></label>
-    <label>升序排名<select id="mode"><option value="weighted">加权稳定性</option><option value="timeout">超时率</option><option value="failure">总失败率</option></select></label>
-    <label>地区<select id="region"><option value="all">全部地区</option><option value="JP">日本 · JP</option><option value="SG">新加坡 · SG</option><option value="US">美国 · US</option></select></label>
-    <label class="check"><input type="checkbox" id="strict">连续失败 ≥ 2 单列</label>
-    <label class="check"><input type="checkbox" id="realtime" checked>实时分析</label>
-    <button id="refresh">立即分析</button><button id="pause">暂停刷新</button><a class="button" id="export" href="/export.csv">导出 CSV ↗</a>
+  <section class="toolbar" aria-label="[[index.analysisFilters]]">
+    <label>[[index.rollingWindow]]<select id="window"><option value="6h">[[index.last6Hours]]</option><option value="24h">[[index.last24Hours]]</option><option value="1week">[[index.lastWeek]]</option></select></label>
+    <label>[[index.ascendingRank]]<select id="mode"><option value="weighted">[[index.weightedStability]]</option><option value="timeout">[[node_filter.timeoutRate]]</option><option value="failure">[[app.overallFailureRate]]</option></select></label>
+    <label>[[node_filter.region]]<select id="region"><option value="all">[[workspace.allRegions]]</option><option value="JP">[[index.japanJp]]</option><option value="SG">[[index.singaporeSg]]</option><option value="US">[[index.unitedStatesUs]]</option></select></label>
+    <label class="check"><input type="checkbox" id="strict">[[index.separateStreaksOf2Failures]]</label>
+    <label class="check"><input type="checkbox" id="realtime" checked>[[index.liveAnalysis]]</label>
+    <button id="refresh">[[index.analyzeNow]]</button><button id="pause">[[workspace.pauseUpdates]]</button><a class="button" id="export" href="/export.csv">[[index.exportCsv]]</a>
   </section>
   <div id="error" role="alert" hidden></div>
-  <section class="summary" aria-label="窗口概览"><article><span>观察节点</span><strong id="total">—</strong><small>保留独立配置身份</small></article><article><span>有效检测</span><strong id="samples">—</strong><small>不含缺测、采集异常或验收</small></article><article><span>连续失败 ≥ 2</span><strong id="unstable">—</strong><small>窗口内严格规则命中</small></article><article><span>采集服务</span><strong id="producer">—</strong><small id="history-start">等待首条记录</small></article></section>
-  <aside class="notice"><strong id="coverage-title">正在读取历史覆盖情况</strong><p id="coverage-note"></p></aside>
-  <div class="section-title"><h2>窗口内历史评价</h2><span>越低越好 · 样本等权 · 无时间衰减</span></div>
-  <p class="method">风险分 = 100 ×（40% × 总失败率 + 60% × 连续失败强度）。连续失败强度 = Σ[L × (L − 1) / 2] ÷ 有效检测数，L 为窗口内每段连续失败的长度。连续 2、3、4 次的段惩罚分别为 1、3、6，连败越长，新增惩罚越大。两连败和三次及以上仍分别展示。风险分<b>可超过 100，不是百分比或故障概率</b>。正式榜要求至少 30 个有效样本、观测跨度达到窗口的 90%、完整窗口有效样本覆盖达到 90%；未达标者进入观察榜，原始分数仅供观察。</p>
-  <div class="legend"><span class="success">● 成功</span><span class="failure">● 失败</span><span class="unknown">● 排除 / 边界</span><span>浅灰 = 无记录；时间线左旧右新，60 个等长时间桶。</span></div>
+  <section class="summary" aria-label="[[index.windowOverview]]"><article><span>[[index.nodesObserved]]</span><strong id="total">—</strong><small>[[index.keepConfigurationIdentitiesSeparate]]</small></article><article><span>[[index.validChecks]]</span><strong id="samples">—</strong><small>[[index.excludesGapsCollectionErrorsAndAcceptanceChecks]]</small></article><article><span>[[index.2ConsecutiveFailures]]</span><strong id="unstable">—</strong><small>[[index.strictMatchesInWindow]]</small></article><article><span>[[presentation.collector]]</span><strong id="producer">—</strong><small id="history-start">[[index.waitingForFirstRecord]]</small></article></section>
+  <aside class="notice"><strong id="coverage-title">[[index.readingHistoricalCoverage]]</strong><p id="coverage-note"></p></aside>
+  <div class="section-title"><h2>[[index.historicalWindowEvaluation]]</h2><span>[[index.lowerIsBetterEqualSampleWeightsNo]]</span></div>
+  <p class="method">[[index.risk10040FailureRate60Streak]]<b>[[index.canExceed100AndDoesNotRepresent]]</b>[[index.rankingRequiresAtLeast30Samples90]]</p>
+  <div class="legend"><span class="success">[[index.success]]</span><span class="failure">[[index.failure]]</span><span class="unknown">[[index.excludedBoundary]]</span><span>[[index.lightGrayIndicatesMissingDataTheTimeline]]</span></div>
   <div id="groups"></div>
-  <footer>仅复用现有探测 · 独立 SQLite 保留 15 天 · 不发送通知<br>成功、停服、暂停、采集异常与配置切换中断连续段；缺测不视为恢复。覆盖率按每分钟 1 次的目标计算，长轮次会降低覆盖，不等于可用率。当前连段跨窗口计算，缺测时保留最近已知失败并标注未知。</footer>
-  <dialog id="geo-detail"><h3>出口 IP 查询详情</h3><div id="geo-detail-body"></div><form method="dialog"><button>关闭</button></form></dialog>
+  <footer>[[index.existingProbesOnlyLocalSqlite15Days]]<br>[[index.successesStopsPausesCollectorErrorsAndConfiguration]]</footer>
+  <dialog id="geo-detail"><h3>[[index.exitIpLookupDetails]]</h3><div id="geo-detail-body"></div><form method="dialog"><button>[[export.close]]</button></form></dialog>
 </main></body></html>

@@ -79,7 +79,7 @@ function fixture(t,{purpose='sample',ongoing=false}={}){
     chain.complete(id,{code:r.kind==='success'?'HTTP_204_VERIFIED':'API_HTTP_503',phase:r.kind==='success'?'evidence':'delay',detectedAt:r.detected_at,completedAt:r.detected_at,ping:50});chain.confirm(round);
     chain.db.prepare('INSERT INTO chain_observations VALUES (?,?,?)').run(id,batch.id,purpose);
   }
-  return {s,chain,chainFile,campaign,request:(input,time=now)=>exclusionRequest(s,input,{chainFile,now:time})};
+  return {s,chain,ordinaryFile,chainFile,campaign,request:(input,time=now)=>exclusionRequest(s,input,{chainFile,now:time})};
 }
 
 test('API reads historical batches, offers selectable back source and leaves production rows/policy untouched',t=>{
@@ -117,4 +117,18 @@ test('ongoing back exclusion uses the same end action and blocks admission only 
 
 test('recheck observations never become back-source incidents',t=>{
   const f=fixture(t,{purpose:'recheck'});assert.equal(f.request({action:'events'}).events.length,0);
+});
+
+test('isolated incident reader preserves all historical batch decisions and never mutates policy',async t=>{
+  const f=fixture(t);
+  const {ReportService}=await import('../report-service.mjs');
+  const reader=new ReportService({files:{stability:f.ordinaryFile,chain:f.chainFile},
+    workerURL:new URL('../exclusion-worker.mjs',import.meta.url),isolate:true});
+  t.after(()=>reader.close());
+  const expected=f.request({action:'events'});
+  const [a,b]=await Promise.all([reader.get('events',{now}),reader.get('events',{now})]);
+  assert.deepEqual(a,expected);
+  assert.equal(a,b);
+  assert.equal(readPolicy(f.s).revision,0);
+  assert.equal(reader.worker,null);
 });

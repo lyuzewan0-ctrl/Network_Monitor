@@ -1,6 +1,6 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>订阅管理 · Network Monitor</title><link rel="stylesheet" href="/style.css"><script src="/subscriptions.js" defer></script></head><body><main>
-<p><a href="/">普通节点榜</a> · <a href="/chain">链式监测池</a></p><header><div><p class="eyebrow">NETWORK MONITOR / SUBSCRIPTIONS</p><h1>订阅管理</h1><p>独立下载、校验及加密保存。完整更新在监测轮次边界生效，更新失败保留最近有效快照。</p></div></header>
-<p class="method">前置来源供应普通池与链式前置，后置来源用于链式组合。静态组合配置不作为订阅来源。默认每小时更新。</p>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>[[subscriptions.subscriptionsNetworkMonitor]]</title><link rel="stylesheet" href="/style.css"><script type="module" src="/subscriptions.js" defer></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head><body><main>
+<p><a href="/">[[subscriptions.singleHopRanking]]</a> · <a href="/chain">[[subscriptions.chainPool]]</a></p><header><div><p class="eyebrow">NETWORK MONITOR / SUBSCRIPTIONS</p><h1>[[workspace.subscriptions]]</h1><p>[[subscriptions.eachSourceIsDownloadedValidatedAndEncrypted]]</p></div></header>
+<p class="method">[[subscriptions.entrySourcesSupplySingleHopNodesAnd]]</p>
 <p id="error" role="alert"></p><p id="notice" role="status"></p><div id="sources"></div>
-<section class="rotation"><h2>动态链式配置</h2><p>固定组合引用具体前置节点。此配置文件包含连接凭据，请妥善保存；导出不会覆盖 Clash 配置或改变系统代理、TUN 和策略选择。</p><button id="export">下载链式 YAML</button><p id="export-at"></p></section>
+<section class="rotation"><h2>[[subscriptions.dynamicChainConfiguration]]</h2><p>[[subscriptions.fixedPairsReferenceSpecificEntriesStoreThis]]</p><button id="export">[[subscriptions.downloadChainYaml]]</button><p id="export-at"></p></section>
 </main></body></html>

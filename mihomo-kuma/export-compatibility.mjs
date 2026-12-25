@@ -1,10 +1,10 @@
 import {clientFor} from './export-clients.mjs';
 import {checkNode,safeField,uri} from './export-nodes.mjs';
 
-const reject=message=>{throw Error(message);};
+const reject=(reason,code,category)=>{throw Object.assign(Error(reason),{code,category});};
 export function checkConversion(p,c,landing=false,chain=false){
- if(landing&&c.frontOnly?.includes(p.type))reject('此协议的后置拨号待验证');
- if(chain&&c.validator==='loon-conf'&&p.network==='grpc')reject('Loon 仅支持普通 gRPC');
+ if(landing&&c.frontOnly?.includes(p.type))reject('此协议的后置拨号待验证',undefined,'version');
+ if(chain&&c.validator==='loon-conf'&&p.network==='grpc')reject('Loon 仅支持普通 gRPC',undefined,'client');
  if(chain&&p.udp===false&&c.validator!=='stash'&&p.type!=='mieru'&&
     !(['surge','loon-conf','shadowrocket'].includes(c.validator)&&['vmess','vless'].includes(p.type))){
   p={...p};delete p.udp;
@@ -14,13 +14,13 @@ export function checkConversion(p,c,landing=false,chain=false){
  const v=c.validator;
  if(!['surge','loon','qx','shadowrocket','loon-conf','qx-conf'].includes(v))return;
  if(p.network==='ws'&&!['vmess','vless'].includes(p.type)){
-  if(p.type!=='trojan'||!['loon','loon-conf'].includes(v))reject('当前格式尚未实现此 WS 传输');
+  if(p.type!=='trojan'||!['loon','loon-conf'].includes(v))reject('当前格式尚未实现此 WS 传输',undefined,'exporter');
   const ws=p['ws-opts'];
   if(!/^\/[a-zA-Z0-9_./%~-]*$/.test(ws?.path??'/')||ws?.headers&&!/^[a-zA-Z0-9._-]+$/.test(ws.headers.Host))
    reject('WS 路径或主机无法安全写入');
  }
  if(p.alpn&&(!['shadowrocket','surge'].includes(v)||!['tuic','hysteria2'].includes(p.type)||p.alpn.length!==1))
-  reject('当前格式尚未实现此 ALPN 组合');
+  reject('当前格式尚未实现此 ALPN 组合',undefined,'exporter');
  for(const field of [p.password,p.username,p.psk])if(field!==undefined)safeField(field);
 }
 
@@ -60,11 +60,11 @@ export function selectCompatible(selection,data,s,ordinary){
     if(!landing)unsupportedFront=e.code==='PROTOCOL_UNSUPPORTED'||
      c.validator==='shadowrocket'&&p?.type==='vless'&&e.code==='FINGERPRINT_UNSUPPORTED';
     const reason=/^[\u4e00-\u9fff A-Za-z0-9]+$/.test(e.message)?e.message:'参数无法转换';
-    const category=/待验证|版本/.test(reason)?'版本待核实':/仅支持|长度限制/.test(reason)?'客户端限制':
-      /尚未实现|不支持的连接参数|格式不支持/.test(reason)?'导出器缺口':'参数异常';
-    const advice=category==='参数异常'?'核对来源认证与传输，修正后重新预览':category==='版本待核实'?'核实客户端版本和原生样例':'改用可保真格式或调整选线';
+    const categoryCode=e.category??'parameters';
+    const category=({version:'版本待核实',client:'客户端限制',exporter:'导出器缺口',parameters:'参数异常'})[categoryCode];
+    const advice=categoryCode==='parameters'?'核对来源认证与传输，修正后重新预览':categoryCode==='version'?'核实客户端版本和原生样例':'改用可保真格式或调整选线';
     errors.push({front:'前置'+alias.get(key),back:ordinary?'—':backs.get(row.backKey).back,
-     protocol:protocol(p),role:landing?'后置':'前置',format:s.format,category,reason,advice});
+     protocol:protocol(p),role:landing?'后置':'前置',format:s.format,categoryCode,category,reason,advice});
    }
   }
   if(!errors.length)return true;

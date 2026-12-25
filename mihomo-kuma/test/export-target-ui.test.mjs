@@ -1,3 +1,5 @@
+import {reportLabel,importName,profileTitle} from '../stability-web/report-labels.mjs';
+import {msg,locale,translateMarkup} from '../stability-web/i18n.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -7,7 +9,7 @@ import {ExportManager} from '../export-manager.mjs';
 import {fixture,now} from './export-fixture.mjs';
 
 const read=name=>fs.readFile(new URL('../stability-web/'+name,import.meta.url),'utf8');
-const html=await read('export.html'),script=await read('export.js');
+const html=translateMarkup(await read('export.html')),script=await read('export.js');
 
 // Exercise the page's event handlers and real manager without a browser profile,
 // OS clipboard, listener, disk vault or a connection to a running service.
@@ -94,7 +96,7 @@ async function openPage(target,{legacy=false,missingPins=false,fresh=false,ordin
   }
   return {ok:true,json:async()=>result,blob:async()=>new Blob()};
  };
- const context={document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
+ const context={msg,locale,reportLabel,importName,profileTitle,document,Node:Element,Option:class{constructor(text,value){Object.assign(this,{text,value});}},
   ordinaryEditor,URLSearchParams,URL:{createObjectURL:()=>'blob:fixture',revokeObjectURL(){}},structuredClone,
   setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},confirm:()=>true,
   window:{addEventListener:(event,fn)=>listeners[event]=fn},location:{search:'?target='+target+(ordinary?'&kind=ordinary':'')+(profile?'&profile='+profile:''),assign:url=>links.push(url),replace:()=>{}},

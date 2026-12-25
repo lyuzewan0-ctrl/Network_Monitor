@@ -1,3 +1,5 @@
+import {profileTitle,reportLabel} from './report-labels.mjs';
+import {msg,locale} from './i18n.mjs';
 import {initializeAppearance} from './presentation.mjs';
 initializeAppearance();
 const $=id=>document.getElementById(id);
@@ -7,9 +9,9 @@ function el(tag,text,cls){
  if(cls)node.className=cls;
  return node;
 }
-const stamp=at=>at?new Date(at).toLocaleString('zh-CN',{hour12:false}):'尚未发布';
-const kind=p=>p.ordinary?'普通代理':'链式代理';
-const summary=p=>kind(p)+' · '+p.count+(p.ordinary?' 个节点':' 个出口');
+const stamp=at=>at?new Date(at).toLocaleString(locale,{hour12:false}):msg('publish.unpublished');
+const kind=p=>p.ordinary?msg('export.singleHopProxy'):msg('export.chainProxy');
+const summary=p=>kind(p)+' · '+p.count+(p.ordinary?msg('export.nodes'):msg('export.exits'));
 const page=(p,view='edit')=>'/chain-export?target='+p.target+'&kind='+(p.ordinary?'ordinary':'chain')+
  (p.id?'&profile='+p.id:'')+'&'+view+'=1';
 const params=new URLSearchParams(location.search);
@@ -27,9 +29,9 @@ async function request(p,route,body){
  const response=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json','X-Rotation-Control':'1'},
   body:JSON.stringify({...body,target:p.target})}:{});
  const data=await response.json().catch(()=>({}));
- if(!response.ok)throw Error(({EXPORT_PROFILE_DUPLICATE:'名称已使用，请换一个订阅名称。',
-  EXPORT_PROFILE_INVALID:'请填写 1 到 60 个字符的订阅名称。',EXPORT_PROFILE_MISSING:'找不到订阅，请刷新页面。',
-  EXPORT_PREVIEW_CHANGED:'订阅已变更，请刷新后再操作。'})[data.error]??'操作失败，请检查订阅服务并刷新重试。');
+ if(!response.ok)throw Error(({EXPORT_PROFILE_DUPLICATE:msg('publish.nameAlreadyUsedChooseAnother'),
+  EXPORT_PROFILE_INVALID:msg('publish.enterASubscriptionNameOf160'),EXPORT_PROFILE_MISSING:msg('publish.subscriptionMissingRefreshThePage'),
+  EXPORT_PREVIEW_CHANGED:msg('publish.subscriptionChangedRefreshBeforeContinuing')})[data.error]??msg('publish.actionFailedCheckTheSubscriptionServiceRefresh'));
  return data;
 }
 // Local vector marks. Never contact an icon service from a subscription page.
@@ -93,18 +95,18 @@ async function copy(p){
  const pub=await request(p,'publication-state');
  const mobile=clients[p.target].mobile;
  const link=mobile?pub.links.tailscale||pub.links.funnel:pub.links.local;
- if(!pub.ready||!link||mobile&&!link.startsWith('https://'))throw Error('手机需要跨设备 HTTPS 地址。可在订阅详情下载配置或设置私网。');
+ if(!pub.ready||!link||mobile&&!link.startsWith('https://'))throw Error(msg('publish.phonesNeedCrossDeviceHttpsDownloadThe'));
  try{await navigator.clipboard.writeText(link);}
- catch{throw Error('复制失败，请允许浏览器访问剪贴板后重试。');}
- $('manageStatus').textContent=mobile&&!pub.links.tailscale?'已复制公网订阅链接，请妥善保管。':'已复制订阅链接。';
+ catch{throw Error(msg('publish.copyFailedAllowClipboardAccessAndRetry'));}
+ $('manageStatus').textContent=mobile&&!pub.links.tailscale?msg('publish.publicUrlCopiedKeepItPrivate'):msg('publish.subscriptionUrlCopied');
 }
 async function manage(p,action){
  const body={action};
  if(action==='delete'){
-  if(!confirm('删除「'+p.name+'」及其版本和更新计划？所有相关链接将失效，无法撤销。'))return;
+  if(!confirm(msg('publish.delete')+p.name+msg('publish.andItsVersionsAndScheduleAllRelated')))return;
  }else{
-  body.name=prompt(action==='copy'?'为副本命名。副本使用独立链接，发布前不会自动更新。':'订阅名称',
-   action==='copy'?p.name.slice(0,55)+' 副本':p.name);
+  body.name=prompt(action==='copy'?msg('publish.nameTheCopyItHasASeparate'):msg('publish.subscriptionName'),
+   action==='copy'?p.name.slice(0,55)+msg('publish.copy'):p.name);
   if(body.name===null)return;
  }
  const result=await request(p,'export-profiles',body);
@@ -115,18 +117,18 @@ async function manage(p,action){
 async function records(p,config){
  const state=await request(p,'export-state');
  const body=$('recordBody'),s=state.lastSettings??state.settings,a=state.automation;
- $('recordTitle').textContent=p.name+' · '+(config?'配置':'更新记录');
+ $('recordTitle').textContent=profileTitle(p)+' · '+(config?msg('publish.configuration'):msg('publish.updateHistory'));
  body.replaceChildren();
  const rows=config?[
-  ['客户端',clients[p.target].name],['代理类型',kind(p)],['格式',s.format],
-  ['模板',s.templateId?state.templates.find(t=>t.id===s.templateId)?.name:state.scenes[s.scene]??'仅节点'],
-  ['策略',s.policy?.type],['排名窗口',s.window],['DNS',s.dnsMode],
-  ['已发布',stamp(state.lastAt)]]:[
-   ['最近检查',stamp(a.lastAt)],['状态',({confirming:'等待复核',published:'已发布',unchanged:'配置未变',failed:'更新失败，继续使用上次成功版本','rolled-back':'已回滚'})[a.result]??'尚未执行'],
-   ['当前版本',stamp(state.lastAt)],['上一版本',state.previousAt?stamp(state.previousAt):'无'],
-   ['下次检查',a.enabled?stamp(a.nextAt):'自动更新已关闭']];
+  [msg('export.client'),clients[p.target].name],[msg('export.proxyType'),kind(p)],[msg('export.format'),s.format],
+  [msg('publish.template'),s.templateId?state.templates.find(t=>t.id===s.templateId)?.name:reportLabel(state.scenes[s.scene])??msg('publish.nodesOnly')],
+  [msg('export.policy'),s.policy?.type],[msg('publish.rankingWindow'),s.window],['DNS',s.dnsMode],
+  [msg('export.published'),stamp(state.lastAt)]]:[
+   [msg('publish.lastCheck'),stamp(a.lastAt)],[msg('presentation.status'),({confirming:msg('publish.reviewPending'),published:msg('export.published'),unchanged:msg('export.configurationUnchanged'),failed:msg('publish.updateFailedServingTheLastSuccessfulVersion'),'rolled-back':msg('export.rolledBack')})[a.result]??msg('export.noRunsYet')],
+   [msg('workspace.currentVersion'),stamp(state.lastAt)],[msg('publish.previousVersion'),state.previousAt?stamp(state.previousAt):msg('workspace.none')],
+   [msg('publish.nextCheck'),a.enabled?stamp(a.nextAt):msg('publish.automaticUpdatesOff')]];
  for(const [key,value] of rows)body.append(el('p',key+'　'+(value??'—')));
- if(state.lastAt)body.append(link('订阅详情与下载',page(p,'result')));
+ if(state.lastAt)body.append(link(msg('publish.subscriptionDetailsAndDownloads'),page(p,'result')));
  $('records').showModal();
 }
 function link(text,url){const a=el('a',text);a.href=url;return a;}
@@ -146,22 +148,22 @@ function row(p){
  const line=el('article',undefined,'subscription');
  const identity=el('div'),client=clients[p.target].name;
  const subtitle=p.name.startsWith(client+' · '+kind(p))?
-  (p.publishedAt?summary(p).split(' · ').at(-1):'尚未发布'):client+' · '+(p.publishedAt?summary(p):kind(p));
- identity.append(el('strong',p.name),el('small',subtitle));
+  (p.publishedAt?summary(p).split(' · ').at(-1):msg('publish.unpublished')):client+' · '+(p.publishedAt?summary(p):kind(p));
+ identity.append(el('strong',profileTitle(p)),el('small',subtitle));
  const state=el('div'),failed=p.result==='failed';
- state.append(el('span',failed?'更新失败，沿用上次版本':p.running?'更新中':!p.publishedAt?'草稿':p.enabled?'自动更新':'手动更新',failed?'failure':''),
+ state.append(el('span',failed?msg('publish.updateFailedPreviousVersionRetained'):p.running?msg('publish.updating'):!p.publishedAt?msg('publish.draft'):p.enabled?msg('export.automaticUpdates'):msg('export.manualUpdates'),failed?'failure':''),
   el('small',stamp(p.publishedAt)));
  const actions=el('div',undefined,'row-actions');
- if(p.publishedAt)actions.append(command('复制链接',()=>copy(p)));
- actions.append(link('设置',page(p)));
+ if(p.publishedAt)actions.append(command(msg('publish.copyUrl'),()=>copy(p)));
+ actions.append(link(msg('workspace.settings'),page(p)));
  const menu=el('details'),panel=el('div',undefined,'actions-panel');
- menu.append(el('summary','更多'),panel);
- if(p.publishedAt)panel.append(link('订阅详情',page(p,'result')));
- if(p.id)panel.append(command('重命名',()=>manage(p,'rename')));
- panel.append(command('复制为新订阅',()=>manage(p,'copy')),command('查看配置',()=>records(p,true)),command('更新记录',()=>records(p,false)));
- if(p.previousAt)panel.append(link('回滚版本',page(p)+'#rollbackPanel'));
- if(p.publishedAt)panel.append(link('重置链接',page(p,'result')+'&reset=1'));
- if(p.id)panel.append(command('删除订阅',()=>manage(p,'delete')));
+ menu.append(el('summary',msg('workspace.more')),panel);
+ if(p.publishedAt)panel.append(link(msg('export.subscriptionDetails'),page(p,'result')));
+ if(p.id)panel.append(command(msg('publish.rename'),()=>manage(p,'rename')));
+ panel.append(command(msg('publish.duplicateSubscription'),()=>manage(p,'copy')),command(msg('publish.viewConfiguration'),()=>records(p,true)),command(msg('publish.updateHistory'),()=>records(p,false)));
+ if(p.previousAt)panel.append(link(msg('publish.rollBack'),page(p)+'#rollbackPanel'));
+ if(p.publishedAt)panel.append(link(msg('publish.resetLink'),page(p,'result')+'&reset=1'));
+ if(p.id)panel.append(command(msg('publish.deleteSubscription'),()=>manage(p,'delete')));
  actions.append(menu);
  line.append(icon(p.target),identity,state,actions);
  return line;
@@ -172,15 +174,16 @@ document.addEventListener('click',e=>{
 async function refresh(){
  const data=await request(null,'export-index');
  clients=data.clients;items=data.items;
+ for (const c of Object.values(clients)) c.name=reportLabel(c.name);
  $('management').hidden=!items.length&&!data.unavailable;
- $('manageStatus').textContent=data.unavailable?'部分订阅无法读取，请检查加密文件与服务账户。':'';
+ $('manageStatus').textContent=data.unavailable?msg('publish.someSubscriptionsAreUnreadableCheckEncryptedFiles'):'';
  $('subscriptions').replaceChildren(...items.map(row));
 }
 async function init(){
  await refresh();
  if(!Object.hasOwn(clients,target)||!ordinary&&!clients[target].chain||
   ['target','kind','profile'].some(k=>params.getAll(k).length>1)||params.has('kind')&&!['chain','ordinary'].includes(params.get('kind')))
-  throw Error('请选择可用的客户端与代理类型。');
+  throw Error(msg('publish.chooseAnAvailableClientAndProxyType'));
  $('advanced').ontoggle=()=>{if($('advanced').open)loadEditor().catch(fail);};
  $('generate').onclick=async()=>{
   if(busy)return;
@@ -198,14 +201,14 @@ async function init(){
  $('chooser').hidden=true;
  $('backHome').hidden=false;
  const selected=items.find(p=>p.id===(params.get('profile')??'')&&p.target===target&&p.ordinary===ordinary);
- if(params.has('profile')&&!selected)throw Error('找不到订阅，请返回新建或从我的订阅中选择。');
+ if(params.has('profile')&&!selected)throw Error(msg('publish.subscriptionMissingCreateOneOrSelectOne'));
  if(params.has('result')){
-  if(!selected?.publishedAt)throw Error('暂无已发布版本，请从设置中发布。');
+  if(!selected?.publishedAt)throw Error(msg('publish.noPublishedVersionPublishFromSettings'));
   $('backHome').hidden=true;
   return (await loadEditor()).showResult(selected);
  }
- $('pageTitle').textContent='订阅设置';
- $('generate').textContent=selected?.publishedAt?'更新订阅':'发布订阅';
+ $('pageTitle').textContent=msg('publish.subscriptionSettings');
+ $('generate').textContent=selected?.publishedAt?msg('publish.updateSubscription'):msg('workspace.publishSubscription');
  $('paths').hidden=$('editing').hidden=false;
  await loadEditor();
  $('advanced').open=true;

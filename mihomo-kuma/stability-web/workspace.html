@@ -1,100 +1,100 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/quality.css"><script type="module" src="/workspace.js"></script></head><body>
-<a class="skip-link" href="#main">跳转到内容</a>
-<header class="app-header"><a class="app-brand" href="/" aria-label="Network Monitor 首页"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a><div class="header-tools"><span id="updated">正在读取</span><details id="app-menu"><summary aria-label="更多工具与显示设置" title="更多工具与显示设置">•••</summary><div class="menu-panel"><a href="/exclusions">手动排除时段</a><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label><details><summary>使用帮助</summary><p>在订阅管理中设置来源。点击节点名称查看详情，使用筛选缩小范围。监控设置可调整轮换和测速。发布订阅按客户端分别保存。</p></details></div></details></div></header>
-<nav class="app-nav" aria-label="应用导航"><a href="/" data-view="ordinary">普通监控</a><a href="/chain" data-view="chain">链式监控</a><a href="/subscriptions" data-view="subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history" data-view="history">历史记录</a><a href="/chain-export">发布订阅</a></nav>
-<main id="main" tabindex="-1"><div class="titlebar"><h1 id="title">普通监控</h1><span id="summary"></span></div>
-<div class="command monitor-toolbar"><label><input aria-label="搜索" id="search" type="search" placeholder="名称、标签、来源、出口 IP 或城市"></label><label><select aria-label="视图" id="scope"></select></label><label id="window-label">窗口 <select id="window"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label><label id="batch-label" hidden>历史批次 <select id="batch"></select></label>
-<details id="quality-filter"><summary>筛选</summary>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/quality.css"><script type="module" src="/workspace.js"></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head><body>
+<a class="skip-link" href="#main">[[workspace.skipToContent]]</a>
+<header class="app-header"><a class="app-brand" href="/" aria-label="[[workspace.networkMonitorHome]]"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>[[workspace.localNetworkOverview]]</small></span></a><div class="header-tools"><span id="updated">[[workspace.loading844]]</span><details id="app-menu"><summary aria-label="[[workspace.moreToolsAndDisplayOptions]]" title="[[workspace.moreToolsAndDisplayOptions]]">•••</summary><div class="menu-panel"><a href="/exclusions">[[presentation.manualExclusions]]</a><label class="density-control">[[workspace.displayDensity]] <select id="ui-density"><option value="comfortable">[[workspace.comfortable]]</option><option value="compact">[[workspace.compact]]</option></select></label><details><summary>[[workspace.help]]</summary><p>[[workspace.addSourcesUnderSubscriptionsSelectANode]]</p></details></div></details></div></header>
+<nav class="app-nav" aria-label="[[workspace.mainNavigation]]"><a href="/" data-view="ordinary">[[workspace.singleHopMonitoring]]</a><a href="/chain" data-view="chain">[[workspace.chainMonitoring]]</a><a href="/subscriptions" data-view="subscriptions">[[workspace.subscriptions]]</a><a href="/connectivity">[[workspace.systemNetwork]]</a><a href="/history" data-view="history">[[workspace.history]]</a><a href="/chain-export">[[workspace.publishSubscription]]</a></nav>
+<main id="main" tabindex="-1"><div class="titlebar"><h1 id="title">[[workspace.singleHopMonitoring]]</h1><span id="summary"></span></div>
+<div class="command monitor-toolbar"><label><input aria-label="[[workspace.search]]" id="search" type="search" placeholder="[[workspace.nameTagSourceExitIpOrCity]]"></label><label><select aria-label="[[workspace.view]]" id="scope"></select></label><label id="window-label">[[workspace.window]] <select id="window"><option value="6h">[[presentation.6Hours]]</option><option value="24h" selected>[[presentation.24Hours]]</option><option value="1week">[[presentation.1Week]]</option></select></label><label id="batch-label" hidden>[[workspace.pastBatches]] <select id="batch"></select></label>
+<details id="quality-filter"><summary>[[workspace.filters]]</summary>
  <div class="menu-panel">
- <div id="ordinary-command"><label>来源 <select id="source"><option value="all">全部</option></select></label><label>地区 <select id="region"><option value="all">全部</option></select></label></div>
-<span id="quality-window"><label>测速窗口 <select id="days"><option value="1">24 小时</option><option selected value="7">7 天</option><option value="30">30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></label></span>
-<label id="back-filter" hidden>后置 <select id="back-choice"></select></label>
-<label id="chain-rank-label" hidden>资格 <select id="chain-rank"><option value="all">全部</option><option value="ranked">正式榜</option><option value="observing">观察榜</option></select></label><div id="quality-fields">
- <label>有效均速 ≥ Mbps <input id="minEffective" type="number" min="0" step="any"></label>
- <label>测速状态 <select id="speedState"><option value="">不限</option><option value="none">无有效数据</option><option value="failed">全部失败</option><option value="failure">含有效失败</option><option value="invalid">含无效检测</option><option value="few">样本不足</option><option value="success">有成功样本</option><option value="inherited">含兼容历史</option></select></label>
+ <div id="ordinary-command"><label>[[node_filter.source]] <select id="source"><option value="all">[[workspace.all]]</option></select></label><label>[[node_filter.region]] <select id="region"><option value="all">[[workspace.all]]</option></select></label></div>
+<span id="quality-window"><label>[[workspace.speedWindow]] <select id="days"><option value="1">[[presentation.24Hours]]</option><option selected value="7">[[workspace.7Days]]</option><option value="30">[[workspace.30Days]]</option><option value="90">[[workspace.90Days]]</option><option value="365">[[workspace.365Days]]</option></select></label></span>
+<label id="back-filter" hidden>[[presentation.exit]] <select id="back-choice"></select></label>
+<label id="chain-rank-label" hidden>[[workspace.eligibility]] <select id="chain-rank"><option value="all">[[workspace.all]]</option><option value="ranked">[[node_filter.ranked]]</option><option value="observing">[[workspace.observation]]</option></select></label><div id="quality-fields">
+ <label>[[workspace.minEffectiveSpeedMbps]] <input id="minEffective" type="number" min="0" step="any"></label>
+ <label>[[node_filter.speedTestStatus]] <select id="speedState"><option value="">[[presentation.any]]</option><option value="none">[[node_filter.noValidData]]</option><option value="failed">[[node_filter.allTestsFailed]]</option><option value="failure">[[node_filter.includesFailedTests]]</option><option value="invalid">[[node_filter.includesInvalidChecks]]</option><option value="few">[[node_filter.tooFewSamples]]</option><option value="success">[[node_filter.hasSuccessfulTests]]</option><option value="inherited">[[node_filter.includesCompatibleHistory]]</option></select></label>
  <div id="pool-filter"></div>
- <details><summary>任务记录</summary><label>通过名单 <select id="results"><option value="">不限</option></select></label></details>
- </div><button id="reset-quality">清除筛选</button>
+ <details><summary>[[workspace.taskHistory]]</summary><label>[[workspace.passedList]] <select id="results"><option value="">[[presentation.any]]</option></select></label></details>
+ </div><button id="reset-quality">[[workspace.clearFilters]]</button>
  </div></details>
 <div class="toolbar-actions">
- <button id="refresh" title="刷新已有记录" aria-label="刷新">↻</button>
+ <button id="refresh" title="[[workspace.refreshExistingRecords]]" aria-label="[[workspace.refresh]]">↻</button>
 
- <button id="focus-settings" hidden>☆ 偏好后置</button>
- <button id="settings">监控设置</button>
- <details id="columns"><summary>显示设置</summary><div class="menu-panel"><label id="score-label">评分 <select id="score"><option value="weighted">加权风险分</option><option value="timeout">超时率</option><option value="failure">失败率</option></select></label><div id="column-options"></div><button id="reset-columns">恢复默认列</button></div></details>
+ <button id="focus-settings" hidden>[[workspace.preferredExits837]]</button>
+ <button id="settings">[[workspace.monitorSettings]]</button>
+ <details id="columns"><summary>[[workspace.displaySettings]]</summary><div class="menu-panel"><label id="score-label">[[presentation.score]] <select id="score"><option value="weighted">[[workspace.weightedRisk]]</option><option value="timeout">[[node_filter.timeoutRate]]</option><option value="failure">[[node_filter.failureRate]]</option></select></label><div id="column-options"></div><button id="reset-columns">[[workspace.resetColumns]]</button></div></details>
  <details id="explanation">
-  <summary>查看说明</summary>
+  <summary>[[workspace.showDetails]]</summary>
   <div class="menu-panel view-help">
-   <div class="help-heading"><strong id="help-title">当前视图</strong><button id="close-help" aria-label="关闭说明">×</button></div>
+   <div class="help-heading"><strong id="help-title">[[workspace.currentView]]</strong><button id="close-help" aria-label="[[workspace.closeHelp]]">×</button></div>
    <p id="note"></p><p id="chain-window-note" hidden></p>
-   <p id="risk-help">风险分越低越好，可能超过 100。下载质量分越高越好。均速、P20、下行波动率和质量分取自所选测速窗口，轮换使用独立窗口和本次入场记录。点击名称可查看测速历史，下载质量轮换默认自动执行，可在高级规则中预览。</p>
+   <p id="risk-help">[[workspace.lowerRiskIsBetterScoresCanExceed]]</p>
    <div id="tree-help" hidden></div>
   </div>
  </details>
-<details id="tools"><summary>更多</summary><div class="menu-panel"><button id="pause">暂停刷新</button><button id="export">导出 CSV</button><a href="/rules">规则方案与模拟</a><button id="diagnostics">采集诊断</button><button id="quality-runs" hidden>测速执行记录</button><button id="stop" hidden>停止当前测速任务</button></div></details>
+<details id="tools"><summary>[[workspace.more]]</summary><div class="menu-panel"><button id="pause">[[workspace.pauseUpdates]]</button><button id="export">[[workspace.exportCsv]]</button><a href="/rules">[[workspace.rulesAndSimulation]]</a><button id="diagnostics">[[workspace.collectorDiagnostics]]</button><button id="quality-runs" hidden>[[workspace.speedTestHistory]]</button><button id="stop" hidden>[[workspace.stopCurrentSpeedTest]]</button></div></details>
 </div></div>
 <div class="selectionbar">
 
 
 
- <span id="filter-tags"></span><span id="selection"></span><button id="clear-selection" hidden>清空选择</button>
+ <span id="filter-tags"></span><span id="selection"></span><button id="clear-selection" hidden>[[workspace.clearSelection]]</button>
  <span id="notice" hidden></span>
 
 </div>
 <div id="quality-strip" hidden>
- <span id="quality-summary">正在读取测速记录…</span><progress aria-label="滚动 24 小时预算" id="meter" max="1" value="0"></progress>
+ <span id="quality-summary">[[workspace.loadingSpeedTests]]</span><progress aria-label="[[workspace.rolling24HourBudget]]" id="meter" max="1" value="0"></progress>
  <span id="quality-status"></span>
 </div>
 <p id="error" role="alert" hidden></p><p id="message" role="status"></p>
 <details id="subscription-comparison" hidden open>
- <summary>订阅对比 <span id="comparison-scope"></span></summary>
+ <summary>[[workspace.compareSubscriptions]] <span id="comparison-scope"></span></summary>
  <div class="comparison-controls">
-  <button type="button" id="edit-excellence" aria-controls="excellence-rules" aria-expanded="false">自定义优秀标准</button>
-  <label>统计窗口 <select id="comparison-window"><option value="6h">6 小时</option><option value="24h" selected>24 小时</option><option value="1week">1 周</option></select></label>
-  <label>参与节点 <select id="comparison-cohort"><option value="ranked">全部正式榜</option><option value="retained">正式榜 · 上轮前留存</option><option value="incoming">正式榜 · 上轮起新入</option><option value="sampled">全部有样本的节点</option></select></label>
+  <button type="button" id="edit-excellence" aria-controls="excellence-rules" aria-expanded="false">[[workspace.defineExcellence]]</button>
+  <label>[[workspace.analysisWindow]] <select id="comparison-window"><option value="6h">[[presentation.6Hours]]</option><option value="24h" selected>[[presentation.24Hours]]</option><option value="1week">[[presentation.1Week]]</option></select></label>
+  <label>[[workspace.nodesToCompare]] <select id="comparison-cohort"><option value="ranked">[[workspace.allRankedNodes]]</option><option value="retained">[[workspace.rankedRetainedFromBeforeLastRound]]</option><option value="incoming">[[workspace.rankedAddedSinceLastRound]]</option><option value="sampled">[[workspace.allNodesWithSamples]]</option></select></label>
   <span id="comparison-time"></span>
  </div>
- <div class="criteria-summary"><strong>优秀标准</strong><span id="criteria-active"></span><span id="criteria-status" aria-live="polite"></span></div>
+ <div class="criteria-summary"><strong>[[workspace.excellenceCriteria]]</strong><span id="criteria-active"></span><span id="criteria-status" aria-live="polite"></span></div>
  <form id="excellence-rules" hidden>
-  <p>所有条件同时满足才计为优秀。只影响当前浏览器的订阅对比。</p>
+  <p>[[workspace.nodesMustMeetEveryConditionOnlyThis]]</p>
   <div id="criteria-fields"></div>
   <div class="criteria-actions">
-   <label>测速窗口 <select id="criteria-days"><option value="1">24 小时</option><option value="7" selected>7 天</option><option value="30">30 天</option></select></label>
-   <span>历史按每日截止时的配置版本计算，缺失指标单列。</span>
-   <button type="button" id="criteria-default">恢复默认</button>
-   <button type="button" id="criteria-cancel">取消</button>
-   <button class="primary" type="submit">应用标准</button>
+   <label>[[workspace.speedWindow]] <select id="criteria-days"><option value="1">[[presentation.24Hours]]</option><option value="7" selected>[[workspace.7Days]]</option><option value="30">[[workspace.30Days]]</option></select></label>
+   <span>[[workspace.historyUsesTheConfigurationInEffectAt]]</span>
+   <button type="button" id="criteria-default">[[workspace.restoreDefaults]]</button>
+   <button type="button" id="criteria-cancel">[[workspace.cancel]]</button>
+   <button class="primary" type="submit">[[workspace.applyCriteria]]</button>
   </div>
   <p id="criteria-error" role="alert"></p>
  </form>
  <div class="comparison-charts">
-  <section><h3>优秀节点贡献占比</h3><div id="comparison-supply"></div></section>
-  <section><div class="comparison-heading"><h3>在监表现</h3>
-   <select id="comparison-metric" aria-label="对比指标">
-    <option value="reliable">优秀节点数</option><option value="failureRate">失败率</option><option value="latency">成功延迟 P95 中位数</option><option value="risk">平均风险分</option>
+  <section><h3>[[workspace.shareOfExcellentNodes]]</h3><div id="comparison-supply"></div></section>
+  <section><div class="comparison-heading"><h3>[[workspace.monitoredPerformance]]</h3>
+   <select id="comparison-metric" aria-label="[[workspace.compareBy]]">
+    <option value="reliable">[[workspace.excellentNodes]]</option><option value="failureRate">[[node_filter.failureRate]]</option><option value="latency">[[workspace.medianP95LatencyOnSuccess]]</option><option value="risk">[[workspace.meanRiskScore]]</option>
    </select></div>
    <div id="comparison-bars"></div>
   </section>
-  <section><div class="comparison-heading"><h3>节点分布</h3>
-   <select id="comparison-split" aria-label="分布维度"><option value="grades">质量分级</option><option value="regions">优秀节点地区</option><option value="histogram">失败率直方图</option></select></div>
+  <section><div class="comparison-heading"><h3>[[workspace.nodeDistribution]]</h3>
+   <select id="comparison-split" aria-label="[[workspace.groupBy]]"><option value="grades">[[workspace.qualityTier]]</option><option value="regions">[[workspace.excellentNodesByRegion]]</option><option value="histogram">[[workspace.failureRateHistogram]]</option></select></div>
    <div id="comparison-distribution"></div>
   </section>
  </div>
  <div id="comparison-note"></div>
  <details id="subscription-trends">
-  <summary>14 天趋势、留存与成本 <span id="trend-status"></span></summary>
-  <p>最近 14 个完整自然日按同一优秀标准逐日评估，含已轮出节点。测速窗口截至当天结束，不使用之后的测速。缺测处断线。</p>
+  <summary>[[workspace.14DayTrendsRetentionAndCost]] <span id="trend-status"></span></summary>
+  <p>[[workspace.theSameCriteriaApplyToTheLast]]</p>
   <div id="trend-content"></div>
-  <p id="price-note">月费选填，仅保存在本浏览器。稳定优秀指最近 7 个完整日内至少 5 天优秀且期间没有轮出。</p>
-  <details><summary>统计口径</summary>
-   <p>每天按同一节点、来源及配置统计。有效检测次数与观察跨度都要覆盖当天的 90%，并且已选指标都有数据。排除手动屏蔽时段及未确认记录。曾优秀和充分观测均按节点去重。新节点优秀发现率只看这 14 天内首次进入普通监控、且至少有一天充分观测的节点。</p>
-   <p>以这 14 天内每个节点首次优秀的日期为起点，分别检查第 1、3、7 天是否仍优秀。期间轮出计为未留存，未到期或到期缺测不进入分母。展开曲线明细可查样本数。</p>
+  <p id="price-note">[[workspace.monthlyFeesAreOptionalAndStoredIn]]</p>
+  <details><summary>[[workspace.howWeCalculateTheseMetrics]]</summary>
+   <p>[[workspace.eachDayUsesTheSameNodeSource]]</p>
+   <p>[[workspace.retentionMeasuresWhetherANodeRemainsExcellent]]</p>
   </details>
  </details>
 </details>
 <div id="tree-board" hidden></div>
-<div id="table-wrap" class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div><button id="more-history" hidden>读取更早普通轮换历史</button>
+<div id="table-wrap" class="table-wrap"><table id="grid"><thead></thead><tbody></tbody></table></div><button id="more-history" hidden>[[workspace.loadEarlierSingleHopRotations]]</button>
 
-<footer>出口位置为 IP 归属地估计，可能与机房位置不同。<a href="https://db-ip.com/" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a></footer>
-</main><aside id="detail" aria-label="详情面板" hidden><div class="panel-heading"><h2 id="detail-title">详情</h2><button id="close-detail" aria-label="关闭详情">×</button></div><div id="detail-body"></div></aside>
+<footer>[[workspace.estimatedIpLocationsMayDifferFromData]]<a href="https://db-ip.com/" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a></footer>
+</main><aside id="detail" aria-label="[[workspace.detailsPanel]]" hidden><div class="panel-heading"><h2 id="detail-title">[[workspace.details]]</h2><button id="close-detail" aria-label="[[workspace.closeDetails]]">×</button></div><div id="detail-body"></div></aside>
 </body></html>

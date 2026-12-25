@@ -1,64 +1,64 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>规则方案 · Network Monitor</title>
+<title>[[rules.rulesNetworkMonitor]]</title>
 <link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/rules.css">
-<script type="module" src="/rules.js"></script></head>
+<script type="module" src="/rules.js"></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head>
 <body class="page-form">
-<a class="skip-link" href="#main">跳转到内容</a>
-<header class="app-header"><a class="app-brand" href="/"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>本机网络观察</small></span></a>
-<div class="header-tools"><label class="density-control">显示密度 <select id="ui-density"><option value="comfortable">舒适</option><option value="compact">紧凑</option></select></label></div></header>
-<nav class="app-nav" aria-label="应用导航"><a href="/">普通监控</a><a href="/chain">链式监控</a><a href="/subscriptions">订阅管理</a><a href="/connectivity">系统网络</a><a href="/history">历史记录</a><a href="/chain-export">发布订阅</a></nav>
+<a class="skip-link" href="#main">[[workspace.skipToContent]]</a>
+<header class="app-header"><a class="app-brand" href="/"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>[[workspace.localNetworkOverview]]</small></span></a>
+<div class="header-tools"><label class="density-control">[[workspace.displayDensity]] <select id="ui-density"><option value="comfortable">[[workspace.comfortable]]</option><option value="compact">[[workspace.compact]]</option></select></label></div></header>
+<nav class="app-nav" aria-label="[[workspace.mainNavigation]]"><a href="/">[[workspace.singleHopMonitoring]]</a><a href="/chain">[[workspace.chainMonitoring]]</a><a href="/subscriptions">[[workspace.subscriptions]]</a><a href="/connectivity">[[workspace.systemNetwork]]</a><a href="/history">[[workspace.history]]</a><a href="/chain-export">[[workspace.publishSubscription]]</a></nav>
 <main id="main" tabindex="-1">
-<div class="line heading"><h1>规则方案</h1><span id="active"></span><a href="/" id="back">返回监控</a></div>
-<p id="message" role="status">正在读取方案…</p>
+<div class="line heading"><h1>[[export.ruleSet]]</h1><span id="active"></span><a href="/" id="back">[[rules.backToMonitoring]]</a></div>
+<p id="message" role="status">[[rules.loadingRuleSets]]</p>
 <div class="layout" id="layout" hidden>
 <div class="library">
 <section class="card">
-<h2>我的方案</h2>
+<h2>[[rules.myRuleSets]]</h2>
 <div id="plans"></div>
-<div class="line"><button id="copy">复制方案</button><button id="new">新建</button></div>
+<div class="line"><button id="copy">[[rules.duplicateRuleSet]]</button><button id="new">[[rules.new]]</button></div>
 </section>
 <section class="card">
-<details id="versions"><summary>版本记录与恢复</summary>
-<p>回滚会生成新版本，保留监控历史和冷却记录。</p>
+<details id="versions"><summary>[[rules.versionsAndRecovery]]</summary>
+<p>[[rules.rollbackCreatesANewVersionAndPreserves]]</p>
 <div id="history"></div>
-<button id="reset">恢复系统默认</button></details>
+<button id="reset">[[rules.restoreSystemDefaults]]</button></details>
 </section>
 </div>
 <div class="editor">
 <section class="card">
-<div class="line"><label>方案名称 <input id="name" maxlength="48"></label><label><input type="checkbox" id="enabled">启用方案</label><button id="remove">删除</button></div>
-<div class="line actions"><button class="primary" id="apply">保存并使用</button><button id="save">保存修改</button><button id="cancel">放弃修改</button></div>
+<div class="line"><label>[[rules.ruleSetName]] <input id="name" maxlength="48"></label><label><input type="checkbox" id="enabled">[[rules.enableRuleSet]]</label><button id="remove">[[quality.delete]]</button></div>
+<div class="line actions"><button class="primary" id="apply">[[rules.saveAndActivate]]</button><button id="save">[[rules.saveChanges]]</button><button id="cancel">[[rules.discardChanges]]</button></div>
 <p id="hint"></p>
-<details><summary>系统默认规则</summary><dl id="system"></dl></details>
+<details><summary>[[rules.systemDefaults]]</summary><dl id="system"></dl></details>
 </section>
 <section class="card">
-<div class="line toolbar"><h2>规则列表</h2><button id="add" class="primary">添加规则</button><select id="templates" aria-label="从模板添加"><option value="">从模板添加…</option></select></div>
-<div class="line actions"><input id="find" type="search" placeholder="搜索名称、条件或动作" aria-label="搜索规则"><select id="filter" aria-label="筛选规则"><option value="">全部状态</option><option value="auto">自动执行</option><option value="preview">仅模拟</option><option value="off">停用</option></select><small id="count"></small></div>
+<div class="line toolbar"><h2>[[rules.rules]]</h2><button id="add" class="primary">[[workspace.addRule]]</button><select id="templates" aria-label="[[rules.addFromTemplate]]"><option value="">[[rules.addFromTemplate2841]]</option></select></div>
+<div class="line actions"><input id="find" type="search" placeholder="[[rules.findNamesConditionsOrActions]]" aria-label="[[rules.searchRules]]"><select id="filter" aria-label="[[rules.filterRules]]"><option value="">[[rules.allStates]]</option><option value="auto">[[rules.runAutomatically]]</option><option value="preview">[[workspace.simulationOnly]]</option><option value="off">[[workspace.disabled]]</option></select><small id="count"></small></div>
 <div id="rules"></div>
-<details id="scoreBox"><summary>自定义评分</summary><p>每个评分可用于筛选和排序。缺少指标或除以零时，评分留空。</p><div id="scores"></div><button id="addScore">添加评分</button></details>
-<details><summary>下载质量轮换　<span id="modeHint"></span></summary><div id="pools"></div></details>
-<details id="advanced"><summary>基础策略、风险公式和共享参数</summary>
+<details id="scoreBox"><summary>[[workspace.customScore]]</summary><p>[[rules.useScoresForFilteringAndSortingMissing]]</p><div id="scores"></div><button id="addScore">[[rules.addScore]]</button></details>
+<details><summary>[[presentation.downloadQualityRotation]]　<span id="modeHint"></span></summary><div id="pools"></div></details>
+<details id="advanced"><summary>[[rules.basePolicyRiskFormulaAndSharedParameters]]</summary>
 <p id="basic"></p>
 <div id="policy"></div>
-<h3>共享参数</h3><p>名称以 p_ 开头，后接 1–24 个英文字母、数字或下划线。可在公式或数值条件中复用。改名后请同步更新引用。</p>
-<div id="parameters"></div><button id="addParam">添加参数</button><button id="example">添加低速标签示例</button>
+<h3>[[rules.sharedParameters]]</h3><p>[[rules.startNamesWithPFollowedBy1]]</p>
+<div id="parameters"></div><button id="addParam">[[rules.addParameter]]</button><button id="example">[[rules.addLowSpeedTagExample]]</button>
 </details>
-<details id="raw"><summary>JSON 编辑与导入导出</summary>
-<p>包含全部方案。写入草稿前会校验，保存后才会生效。导出文件可能含私人标签和成员标识。</p>
-<textarea rows="10" id="json" aria-label="方案 JSON" spellcheck="false"></textarea>
-<div class="line"><button id="toJson">读取当前草稿</button><button id="fromJson">校验并载入草稿</button>
-<button id="download">导出文件</button><input type="file" id="upload" accept="application/json" aria-label="导入文件"></div>
+<details id="raw"><summary>[[rules.editImportAndExportJson]]</summary>
+<p>[[rules.includesAllRuleSetsValidationRunsBefore]]</p>
+<textarea rows="10" id="json" aria-label="[[rules.ruleSetJson]]" spellcheck="false"></textarea>
+<div class="line"><button id="toJson">[[rules.readCurrentDraft]]</button><button id="fromJson">[[rules.validateAndLoadDraft]]</button>
+<button id="download">[[rules.exportFile]]</button><input type="file" id="upload" accept="application/json" aria-label="[[rules.importFile]]"></div>
 </details>
 </section>
 <section class="card" id="results">
-<div class="line"><h2>模拟与回放</h2><label>监控池 <select id="pool"><option value="ordinary">普通池</option><option value="chain">链式池</option></select></label></div>
-<div class="line actions"><select aria-label="回放记录" id="review"><option value="">当前名单</option></select><button id="simulate" class="primary">模拟当前方案</button></div>
-<div class="line"><button id="subset">模拟勾选规则</button><label>对比 <select id="compare"></select></label></div>
-<p id="summary" aria-live="polite">模拟会使用当前编辑内容，不会保存或发布。</p>
+<div class="line"><h2>[[rules.simulationAndReplay]]</h2><label>[[exclusions.monitoringPool]] <select id="pool"><option value="ordinary">[[rules.singleHopPool]]</option><option value="chain">[[rules.chainPool]]</option></select></label></div>
+<div class="line actions"><select aria-label="[[rules.replayRecords]]" id="review"><option value="">[[rules.currentMembers]]</option></select><button id="simulate" class="primary">[[rules.simulateCurrentSet]]</button></div>
+<div class="line"><button id="subset">[[rules.simulateSelectedRules]]</button><label>[[rules.compare]] <select id="compare"></select></label></div>
+<p id="summary" aria-live="polite">[[rules.simulationUsesCurrentEditsWithoutSavingOr]]</p>
 <div id="normal"></div>
-<div class="table-scroll" tabindex="0"><table id="decisions" hidden><thead><tr><th>线路 / 标签</th><th>有效次数<br>其中失败</th><th>均速 / P20<br>Mbps</th><th>CV<br>下行波动率</th><th>下载质量分<br>末位排名</th><th>风险分</th><th>判定与依据</th></tr></thead><tbody></tbody></table></div>
+<div class="table-scroll" tabindex="0"><table id="decisions" hidden><thead><tr><th>[[rules.routeTags]]</th><th>[[rules.validChecks]]<br>[[rules.failures]]</th><th>[[rules.meanP20]]<br>Mbps</th><th>CV<br>[[node_filter.downsideDeviationCv]]</th><th>[[node_filter.downloadQualityScore]]<br>[[presentation.bottomRank]]</th><th>[[node_filter.riskScore]]</th><th>[[rules.decisionAndEvidence]]</th></tr></thead><tbody></tbody></table></div>
 </section>
 </div></div>
 </main></body></html>

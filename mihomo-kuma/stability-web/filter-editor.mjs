@@ -1,4 +1,5 @@
-import {metrics,validateFilter,emptyFilter,presets,legacyFilter,label,needsDownloads,speedDays} from './node-filter.mjs';
+import {msg,locale} from './i18n.mjs';
+import {categoryCode,categoryName,metrics,validateFilter,emptyFilter,presets,legacyFilter,label,needsDownloads,speedDays} from './node-filter.mjs';
 
 const key=scope=>'network-monitor-filter-v1:'+scope;
 const defaults=()=>legacyFilter({failureRate:1});
@@ -47,36 +48,49 @@ export function filterEditor(root,{scope,value,onChange,ip=false,daysControl,ava
  notice.setAttribute('role','status');
  shell.append(tags,bar,edit,extra,notice);
  function change(next){
-  try{validateFilter(next);}catch{notice.textContent='请检查数值范围和条件格式。';return;}
+  try{validateFilter(next);}catch{notice.textContent=msg('filter_editor.checkTheValueRangeAndConditionFormat');return;}
   f=structuredClone(next);render();onChange(structuredClone(f));
  }
  function draw(k,i=-1){
   index=i;edit.replaceChildren();notice.textContent='';
   if(!k)return;
-  const m=metrics[k],c=f.conditions[i]??{},mode=select('条件类型',[['yes','包含'],['no','排除']],c.exclude?'no':'yes');
+  const m=metrics[k],c=f.conditions[i]??{},mode=select(msg('filter_editor.conditionType'),[['yes',msg('filter_editor.include')],['no',msg('export.exclude')]],c.exclude?'no':'yes');
   edit.append(entry('strong',m.label+(m.unit?' · '+m.unit:'')),mode);
   const fields={};
   if(m.category){
    const entries=m.values??[...new Set(available(k).flat().filter(Boolean))].sort().slice(0,500);
    const input=fields.values=entry('input');
-   input.type='text';input.placeholder='多个值用逗号分隔';
-   input.setAttribute('aria-label',m.label+'取值');input.value=c.values?.join('，')??'';
+   input.type='text';input.placeholder=msg('filter_editor.separateValuesWithCommas');
+   input.setAttribute('aria-label',m.label+msg('filter_editor.values'));input.value=c.values?.join(',')??'';
+   if(m.values){
+    const group=entry('fieldset');
+    group.append(entry('legend',m.label));
+    const active=new Set(c.values?.map(v=>categoryCode(k,v)));
+    for(const code of entries){
+     const row=entry('label'),check=entry('input');
+     check.type='checkbox';check.value=code;check.checked=active.has(code);
+     check.onchange=()=>{if(check.checked)active.add(code);else active.delete(code);input.value=[...active].join(',');};
+     row.append(check,categoryName(k,code));group.append(row);
+    }
+    fields.focusTarget=group.querySelector('input');
+    edit.append(group);
+   }else{
    if(entries.length){
-    const choices=select('选择'+m.label,[['','选择'+m.label],...entries.map(v=>[v,v])],'');
+    const choices=select(msg('export.select')+m.label,[['',msg('export.select')+m.label],...entries.map(v=>[v,categoryName(k,v)])],'');
     choices.onchange=()=>{
-     if(choices.value)input.value=[...new Set([...input.value.split(/[,，]/).filter(Boolean),choices.value])].join('，');
+     if(choices.value)input.value=[...new Set([...input.value.split(/[,，]/).filter(Boolean),choices.value])].join(msg('punctuation.comma'));
      choices.value='';
     };
     edit.append(choices);
    }
-   edit.append(input);
+   edit.append(input);}
   }else{
    for(const side of ['min','max']){
     const input=fields[side]=entry('input');
     input.type='number';input.min=0;input.step=m.integer?'1':'any';
     if(m.max!=null)input.max=m.max;
-    input.placeholder=side==='min'?'下限 ≥':'上限 ≤';
-    input.setAttribute('aria-label',m.label+(side==='min'?'下限':'上限'));
+    input.placeholder=side==='min'?msg('filter_editor.minimum2349'):msg('filter_editor.maximum');
+    input.setAttribute('aria-label',m.label+(side==='min'?msg('filter_editor.minimum'):msg('presentation.limit')));
     input.value=c[side]??'';edit.append(input);
    }
   }
@@ -92,27 +106,27 @@ export function filterEditor(root,{scope,value,onChange,ip=false,daysControl,ava
    next.conditions[index<0?next.conditions.length:index]=condition;
    change(next);
   };
-  edit.append(button('应用条件',apply),button('取消',()=>render()));
+  edit.append(button(msg('filter_editor.applyCondition'),apply),button(msg('workspace.cancel'),()=>render()));
   edit.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();apply();}};
-  (fields[m.direction]??fields.values).focus({preventScroll:true});
+  (fields[m.direction]??fields.focusTarget??fields.values).focus({preventScroll:true});
  }
  function render(){
   tags.replaceChildren();bar.replaceChildren();extra.replaceChildren();draw('');
   f.conditions.forEach((c,i)=>{
    const chip=entry('div',null,'filter-chip'),remove=button('×',()=>change({...f,conditions:f.conditions.filter((_,j)=>i!==j)}));
-   remove.setAttribute('aria-label','移除'+metrics[c.key].label);
+   remove.setAttribute('aria-label',msg('presentation.remove')+metrics[c.key].label);
    chip.append(button(label(c),()=>draw(c.key,i)),remove);
    tags.append(chip);
   });
   const allowed=k=>supports(k)&&(ip||!metrics[k].ip);
-  const add=select('添加筛选条件',[['','添加筛选条件'],...Object.entries(metrics).filter(([k])=>allowed(k)).map(([k,m])=>[k,m.label])],'');
+  const add=select(msg('filter_editor.addFilterCondition'),[['',msg('filter_editor.addFilterCondition')],...Object.entries(metrics).filter(([k])=>allowed(k)).map(([k,m])=>[k,m.label])],'');
   add.onchange=()=>draw(add.value);
-  const reuse=select('应用筛选预设',[['','应用预设']],'');
+  const reuse=select(msg('filter_editor.applyFilterPreset'),[['',msg('filter_editor.applyPreset')]],'');
   let snapshots=[];
   const refresh=()=>{
    const saved=custom();
    snapshots=[...Object.entries(presets).map(([name,conditions])=>({name,filter:{...emptyFilter(),conditions}})),
-    ...Object.entries({ordinary:'普通监控池',chain:'链式监控池',excellent:'当前优秀标准'}).filter(([s])=>s!==scope)
+    ...Object.entries({ordinary:msg('filter_editor.singleHopPool'),chain:msg('export.chainPool'),excellent:msg('filter_editor.currentExcellenceCriteria')}).filter(([s])=>s!==scope)
       .map(([s,name])=>({name,filter:savedFilter(s)})),...saved];
    reuse.options.length=1;
    snapshots.forEach(({name},i)=>reuse.add(new Option(name,String(i))));
@@ -121,28 +135,28 @@ export function filterEditor(root,{scope,value,onChange,ip=false,daysControl,ava
   reuse.onchange=()=>{
    if(!reuse.value)return;
    const next=snapshots[Number(reuse.value)].filter;reuse.value='';
-   try{validateFilter(next);}catch{notice.textContent='预设无效，请重新保存。';return;}
+   try{validateFilter(next);}catch{notice.textContent=msg('filter_editor.invalidPresetSaveItAgain');return;}
    if(next.conditions.some(c=>!allowed(c.key))||scope==='excellent'&&next.days>30){
-    notice.textContent='此处缺少对应指标或统计窗口，未应用预设。';return;
+    notice.textContent=msg('filter_editor.presetSkippedBecauseAMetricOrWindow');return;
    }
    change(next);
   };
   bar.append(add,reuse);
   if(f.conditions.length){
-   bar.append(button('保存预设',()=>{
-    const name=prompt('预设名称')?.trim();
+   bar.append(button(msg('filter_editor.savePreset'),()=>{
+    const name=prompt(msg('filter_editor.presetName'))?.trim();
     if(!name)return;
     const list=custom();
-    if(name.length>40){notice.textContent='名称最多 40 个字符。';return;}
-    if(list.some(n=>n.name===name)&&!confirm('覆盖同名预设？已应用的条件不变。'))return;
+    if(name.length>40){notice.textContent=msg('filter_editor.useAtMost40Characters');return;}
+    if(list.some(n=>n.name===name)&&!confirm(msg('filter_editor.overwriteThePresetWithThisNameActive')))return;
     try{
      localStorage.setItem(key('presets'),JSON.stringify([...list.filter(n=>n.name!==name),{name,filter:f}]));
-     refresh();notice.textContent='已保存到当前浏览器。';
-    }catch{notice.textContent='无法保存，请检查浏览器存储。';}
-   }),button('清除全部',()=>change({...emptyFilter(),days:f.days})));
+     refresh();notice.textContent=msg('filter_editor.savedInThisBrowser');
+    }catch{notice.textContent=msg('filter_editor.couldNotSaveCheckBrowserStorage');}
+   }),button(msg('workspace.clearAll'),()=>change({...emptyFilter(),days:f.days})));
   }
   if(!daysControl){
-   const days=select('下载统计窗口',speedDays.map(d=>[d,'测速 · '+d+' 天']),String(f.days));
+   const days=select(msg('filter_editor.downloadWindow'),speedDays.map(d=>[d,msg('filter_editor.speed')+d+msg('app.days')]),String(f.days));
    days.onchange=()=>change({...f,days:Number(days.value)});extra.append(days);
   }else{
    daysControl.value=String(f.days);
@@ -152,7 +166,7 @@ export function filterEditor(root,{scope,value,onChange,ip=false,daysControl,ava
    const row=entry('label'),check=entry('input');
    check.type='checkbox';check.checked=f.keepMissing;
    check.onchange=()=>change({...f,keepMissing:check.checked});
-   row.append(check,'保留无有效测速数据的节点');extra.append(row);
+   row.append(check,msg('filter_editor.keepNodesWithoutValidSpeedTests'));extra.append(row);
   }
  }
  render();

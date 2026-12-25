@@ -1,0 +1,40 @@
+#language {
+  color: inherit;
+  background-color: var(--surface, Canvas);
+  border: 1px solid var(--border, #899aa955);
+  min-height: 34px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#language:focus-visible { outline: 3px solid var(--accent, #267aae); outline-offset: 2px; }
+:lang(en) :is(button, summary, legend, label, h1, h2, h3, .hint) {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+:lang(en) :is(button, .app-nav a) { height: auto; white-space: normal; }
+:lang(en) .app-nav a { flex: none; }
+:lang(en) :is(input, select) { max-inline-size: 100%; }
+.filter-input fieldset { display: flex; gap: .6rem; flex-wrap: wrap; border: 0; min-width: 0; }
+@media (max-width: 600px) {
+  .app-header:has(#language) { display: flex; flex-wrap: wrap; }
+  .app-header .header-tools { display: flex; flex: 1 1 auto; gap: 6px; }
+  #language { font-size: 12px; max-width: 112px; }
+  #updated { order: 2; flex-basis: 100%; }
+  .app-brand small { display: none; }
+  :lang(en) :is(button, label, summary) { max-width: 100%; }
+}
+
+.menu-panel .density-control { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#grid .name-button { overflow-wrap: anywhere; white-space: normal; scroll-margin-block: 100px; }
+@media (max-width: 600px) {
+  .app-header:has(#updated) { display: grid; grid-template-columns: 1fr auto auto; }
+  .app-header:has(#updated) .header-tools { display: contents; }
+  #grid td:has(.name-button) .name-button { display:block; max-width:100%; }
+  #grid .region-code + .name-button { margin-inline-start: 0; }
+  .app-header .density-control { white-space: normal; }
+  #grid :is(td, th) { overflow-wrap: anywhere; }
+}

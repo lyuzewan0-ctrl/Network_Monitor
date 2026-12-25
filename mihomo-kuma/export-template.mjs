@@ -12,10 +12,10 @@ export function ruleParts(value){let level=0,start=0,out=[];for(let i=0;i<value.
 export function buildExport(data,selection,template,previousAliases={},legacy=false){
  const s=selection.settings,errors=[],notes=[],dependencies=[],doc=template?.doc??{},out={mode:'rule','log-level':'warning'},groups=structuredClone(s.inherit.rules?doc['proxy-groups']??[]:[]);
  const known=new Set(['proxies','proxy-providers','payload','mode','log-level','profile',...localKeys,...Object.values(sections).flat()]);
- const note=(status,field,detail)=>notes.push({status,field,detail});
+ const note=(status,field,detail,code)=>notes.push({status,field,detail,...code&&{code}});
  if(template)for(const k of Object.keys(doc))if(!known.has(k))note('未采用',k,'未知或不兼容字段；需人工检查，未复制其值');
  for(const [section,keys]of Object.entries(sections))for(const key of keys)if(doc[key]!==undefined&&key!=='proxy-groups'){
-  if(s.inherit[section]){out[key]=structuredClone(doc[key]);note('已继承',key,'保留来源内容及顺序');}else note('未采用',key,'继承选项已关闭');
+  if(s.inherit[section]){out[key]=structuredClone(doc[key]);note('已继承',key,'保留来源内容及顺序');}else note('未采用',key,'继承选项已关闭','INHERITANCE_DISABLED');
  }
  function audit(object,allowed,prefix){if(!object||typeof object!=='object'||Array.isArray(object))return;for(const key of Object.keys(object))if(!allowed.includes(key)){delete object[key];note('未采用',prefix+'.'+key,'未知或不兼容字段');}}
  audit(out.dns,['enable','cache-algorithm','prefer-h3','listen','ipv6','enhanced-mode','fake-ip-range','fake-ip-range6','fake-ip-filter','fake-ip-filter-mode','use-hosts','use-system-hosts','respect-rules','default-nameserver','nameserver','fallback','nameserver-policy','proxy-server-nameserver','proxy-server-nameserver-policy','direct-nameserver','direct-nameserver-follow-policy','fallback-filter'],'dns');
@@ -120,7 +120,7 @@ export function buildExport(data,selection,template,previousAliases={},legacy=fa
    policies.filter(group=>exitRegions.get(group.backKey)===country).map(group=>group.name):
    [...new Set(rows.filter(p=>(free?exitRegions.get(p.backKey):p.region)===country).map(p=>pairNames.get(p.id)))];
   const expansion=g.use?.length||g['include-all']||g['include-all-proxies']||g['include-all-providers'];
-  if(isRegion){g.proxies=filtered.length?filtered:[s.regionFallback==='chain'?fallback():'REJECT'];note('已调整',g.name,filtered.length?'按出口地区 '+country+' 匹配 '+filtered.length+' 条':'最终出口地区 '+country+' 无有效匹配；回退到'+(s.regionFallback==='chain'?master:'拒绝连接'));}
+  if(isRegion){g.proxies=filtered.length?filtered:[s.regionFallback==='chain'?fallback():'REJECT'];note('已调整',g.name,filtered.length?'按出口地区 '+country+' 匹配 '+filtered.length+' 条':'最终出口地区 '+country+' 无有效匹配；回退到'+(s.regionFallback==='chain'?master:'拒绝连接'),filtered.length?'REGION_MATCH':'REGION_FALLBACK');}
   else {g.proxies=[...new Set([...(g.proxies??[]).flatMap(n=>sourceNodes.has(n)?paths:[target(n,'策略组 '+g.name)]),...(expansion?paths:[])])];if(!g.proxies.length){g.proxies=[fallback()];note('已调整',g.name,'空组回退到'+master);}}
   if(isRegion&&(free||perBack))note('已调整',g.name+'.地区依据','仅当该出口经所有入选前置的有效最终地区一致时归入地区组；证据不足或不一致时采用地区缺口回退');
   for(const key of ['use','include-all','include-all-proxies','include-all-providers','filter','exclude-filter','exclude-type'])if(g[key]!==undefined){delete g[key];note('已调整',g.name+'.'+key,'已按所选具体链路展开，防止重新引入全部节点');}

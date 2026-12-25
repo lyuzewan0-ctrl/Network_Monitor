@@ -1,3 +1,4 @@
+import {msg,locale} from './i18n.mjs';
 import {compareSubscriptions,subscriptionTrend,regionLabel,needsSpeed} from './presentation.mjs';
 
 import {filterEditor,savedFilter,storeFilter} from './filter-editor.mjs';
@@ -8,14 +9,14 @@ function criteriaEditor({$},apply){
  let current=savedFilter('excellent');
  const display=rules=>{
   const parts=rules.conditions.map(label);
-  if(needsSpeed(rules))parts.push('测速窗口 '+rules.days+' 天');
+  if(needsSpeed(rules))parts.push(msg('subscription_comparison.speedWindow')+rules.days+msg('app.days'));
   $('criteria-active').textContent=parts.join(' · ');
   return {rules,days:rules.days};
  };
  const editor=filterEditor($('criteria-fields'),{scope:'excellent',value:current,daysControl:$('criteria-days'),
   supports:key=>!['source','region','protocol','tags','online','verified','residential','ipRisk'].includes(key),
   onChange:f=>{
-   $('criteria-error').textContent=f.conditions.length?'':'请至少添加一个条件。';
+   $('criteria-error').textContent=f.conditions.length?'':msg('subscription_comparison.addAtLeastOneCondition');
    if(f.conditions.length)apply(display(f));
   }});
  function toggle(open){
@@ -25,9 +26,9 @@ function criteriaEditor({$},apply){
   if(!open){button.focus({preventScroll:true});apply(display(current));}
  }
  function commit(next){
-  if(!next.conditions.length){$('criteria-error').textContent='请至少添加一个条件。';return;}
+  if(!next.conditions.length){$('criteria-error').textContent=msg('subscription_comparison.addAtLeastOneCondition');return;}
   current=next;
-  $('criteria-status').textContent=storeFilter('excellent',current)?'':'浏览器禁止保存，标准仅本次生效。';
+  $('criteria-status').textContent=storeFilter('excellent',current)?'':msg('subscription_comparison.storageBlockedCriteriaApplyToThisSession');
   toggle(false);
  }
  button.onclick=()=>toggle(form.hidden);
@@ -38,14 +39,14 @@ function criteriaEditor({$},apply){
 }
 
 const colors=['#126db6','#008575','#9753bb','#c06314','#bf3e64','#576599'];
-const grades=['优秀','良好','一般','较差'];
+const grades=[msg('subscription_comparison.excellent3199'),msg('subscription_comparison.good'),msg('subscription_comparison.fair'),msg('subscription_comparison.poor')];
 const gradeColors=['#008575','#549fd6','#d69a38','#bd4b51'];
 const percent=x=>x==null?'—':(100*x).toFixed(2)+'%';
 const metrics={
- reliable:{format:v=>v+' 个',hint:'按优秀节点数比较。监控名额与轮换会影响数量。'},
- failureRate:{format:percent,hint:'失败次数 ÷ 有效样本数，越低越好。'},
- latency:{format:v=>Number(v.toFixed(1))+' ms',hint:'各节点成功延迟 P95 的中位数，越低越好。'},
- risk:{format:v=>v.toFixed(2),hint:'各节点风险分等权平均，连续失败会提高风险分。'}
+ reliable:{format:v=>v+msg('app.nodes1395'),hint:msg('subscription_comparison.comparesExcellentNodeCountsPoolQuotasAnd')},
+ failureRate:{format:percent,hint:msg('subscription_comparison.failuresDividedByValidSamplesLowerIs')},
+ latency:{format:v=>Number(v.toFixed(1))+' ms',hint:msg('subscription_comparison.medianOfEachNodeSP95Latency')},
+ risk:{format:v=>v.toFixed(2),hint:msg('subscription_comparison.equalWeightAverageOfNodeRiskScores')}
 };
 function dot(E,color){
  const d=E('i');d.style.backgroundColor=color;return d;
@@ -55,7 +56,7 @@ function contribution(root,groups,E){
  const total=groups.reduce((sum,g)=>sum+g.grades[0],0);
  const ring=E('div'),legend=E('div'),stops=[];
  ring.className='supply-ring';
- ring.append(E('strong',groups.some(g=>g.reliable!=null)?total:'—'),E('span','优秀节点'));
+ ring.append(E('strong',groups.some(g=>g.reliable!=null)?total:'—'),E('span',msg('rules.excellentNodes')));
  let offset=0;
  for(const g of groups){
   const share=total?g.grades[0]/total*100:0;
@@ -78,11 +79,11 @@ function performance(root,groups,key,E){
   bar.style.backgroundColor=g.color;
   bar.style.width=(max?100*value/max:0)+'%';
   track.append(bar);
-  const label=value!=null?metric.format(value):!g.active?'未在监':!g.participants?'无可比节点':key==='reliable'?'数据不足':'无成功记录';
+  const label=value!=null?metric.format(value):!g.active?msg('export.outsidePool'):!g.participants?msg('subscription_comparison.noComparableNodes'):key==='reliable'?msg('subscription_comparison.insufficientData'):msg('subscription_comparison.noSuccessfulChecks');
   row.append(E('span',g.name),track,E('strong',label));
-  const extra=key==='latency'?' · '+g.latencyNodes+' 个有成功记录':'';
-  row.append(E('small','参与 '+g.participants+(g.missing?' · 缺数据 '+g.missing:'')+' · 正式榜 '+g.ranked+' · 在监 '+g.active+' · 总量 '+g.count+extra));
-  row.title='有效检测 '+g.samples.toLocaleString('zh-CN')+' 次';
+  const extra=key==='latency'?' · '+g.latencyNodes+msg('subscription_comparison.withSuccesses'):'';
+  row.append(E('small',msg('subscription_comparison.participating3205')+g.participants+(g.missing?msg('subscription_comparison.missingData')+g.missing:'')+msg('subscription_comparison.ranked')+g.ranked+msg('subscription_comparison.active')+g.active+msg('subscription_comparison.total')+g.count+extra));
+  row.title=msg('subscription_comparison.validChecks')+g.samples.toLocaleString(locale)+msg('workspace.attempts');
   root.append(row);
  }
  root.append(E('small',metric.hint));
@@ -94,11 +95,11 @@ function distribution(root,groups,geo,E,rules){
  const totals=new Map();
  for(const g of groups)for(const [code,n] of Object.entries(g.regions))totals.set(code,(totals.get(code)??0)+n);
  const regions=[...totals.keys()].sort((a,b)=>totals.get(b)-totals.get(a));
- const labels=geo?regions.map(regionLabel):simple?grades:['优秀','未达标','数据不足'];
+ const labels=geo?regions.map(regionLabel):simple?grades:[msg('subscription_comparison.excellent3199'),msg('subscription_comparison.belowTarget'),msg('subscription_comparison.insufficientData')];
  const palette=geo?regions.map((_,i)=>i<colors.length?colors[i]:'hsl('+i*137.5+' 51% 43%)'):simple?gradeColors:['#008575','#d69a38','#9aa8bb'];
  const max=Math.max(...groups.map(g=>geo?g.reliable:g.participants));
  root.replaceChildren();
- if(!max){root.textContent=geo?'当前没有优秀节点可展示':'当前范围没有可比较的节点';return;}
+ if(!max){root.textContent=geo?msg('subscription_comparison.noExcellentNodesToDisplay'):msg('subscription_comparison.noComparableNodesInThisSelection');return;}
  if(!geo){
   const legend=E('div');legend.className='value-legend';
   labels.forEach((l,i)=>legend.append(dot(E,palette[i]),E('span',l)));
@@ -112,13 +113,13 @@ function distribution(root,groups,geo,E,rules){
    const count=geo?g.regions[regions[i]]:counts[i];
    if(!count)return;
    const part=E('div');part.style.backgroundColor=palette[i];part.style.width=count/max*100+'%';
-   part.title=label+' '+count+' 个';track.append(part);
+   part.title=label+' '+count+msg('app.nodes1395');track.append(part);
    summary.push(label+' '+count);
   });
-  row.append(E('span',g.name),track,E('small',!g.participants?'无可比节点':summary.join(' · ')||(g.missing?'数据不足':'暂无优秀节点')));
+  row.append(E('span',g.name),track,E('small',!g.participants?msg('subscription_comparison.noComparableNodes'):summary.join(' · ')||(g.missing?msg('subscription_comparison.insufficientData'):msg('subscription_comparison.noExcellentNodesYet'))));
   root.append(row);
  }
- root.append(E('small',geo?'按普通监控的有效地区归类。':simple?'失败率上限依次为 '+only.max+'%、5%、10%，超过 10% 为较差。':'全部条件均满足才计为优秀，缺少任一指标单独统计。'));
+ root.append(E('small',geo?msg('subscription_comparison.groupedByEffectiveSingleHopRegion'):simple?msg('subscription_comparison.failureRateCeilings')+only.max+msg('subscription_comparison.5And10Above10IsPoor'):msg('subscription_comparison.excellentNodesMeetAllConditionsNodesMissing')));
 }
 
 const dayText=at=>{const d=new Date(at);return (d.getMonth()+1)+'/'+d.getDate();};
@@ -129,7 +130,7 @@ function lineChart(root,series,labels,ratio,E){
   return node;
  };
  const max=ratio?100:Math.max(2,Math.ceil(Math.max(...series.flatMap(s=>s.values))/2)*2);
- const graph=svg('svg',{viewBox:'0 0 464 162',role:'img','aria-label':ratio?'第 1、3、7 天优秀留存率':'每天的优秀节点数量'});
+ const graph=svg('svg',{viewBox:'0 0 464 162',role:'img','aria-label':ratio?msg('subscription_comparison.excellenceRetentionOnDays13And'):msg('subscription_comparison.excellentNodesPerDay')});
  const x=i=>42+(ratio?[0,1/3,1][i]:i/(labels.length-1))*398,y=v=>126-112*v/max;
  function textAt(x,y,text,anchor='middle'){
   const t=svg('text',{x,y,'text-anchor':anchor,fill:'#616b79','font-size':12});t.textContent=text;graph.append(t);
@@ -157,30 +158,30 @@ function lineChart(root,series,labels,ratio,E){
   legend.append(dot(E,color),E('span',name));
  }
  const data=E('details'),list=E('div');
- data.append(E('summary','查看各点明细'),list);
+ data.append(E('summary',msg('subscription_comparison.viewDataPoints')),list);
  labels.forEach((l,i)=>list.append(E('p',l+'　'+series.map(s=>s.name+' '+s.tips[i]).join('　'))));
- root.replaceChildren(legend,...(hasData?[graph,data]:[E('p','暂无足够的历史样本。')]));
+ root.replaceChildren(legend,...(hasData?[graph,data]:[E('p',msg('subscription_comparison.insufficientHistoricalSamples'))]));
 }
 
 function historicalCharts(root,groups,history,criteria,E,prices,savePrice){
  const series=groups.map(g=>({...g,...subscriptionTrend(history.sources[g.id]??[],history.dates.length,criteria.rules,criteria.days)}));
  const chartBox=E('div');chartBox.className='value-lines';
  const daily=E('section'),retained=E('section'),dailyPlot=E('div'),retentionPlot=E('div');
- daily.append(E('h3','每日优秀节点数'),dailyPlot);
- retained.append(E('h3','首次优秀后仍优秀的比例'),retentionPlot);
+ daily.append(E('h3',msg('subscription_comparison.dailyExcellentNodes')),dailyPlot);
+ retained.append(E('h3',msg('subscription_comparison.shareStillExcellentAfterFirstQualifying')),retentionPlot);
  chartBox.append(daily,retained);
  lineChart(dailyPlot,series.map(s=>({...s,values:s.daily.map(d=>d.tested?d.count:null),
-  tips:s.daily.map(d=>d.tested?d.count+' 个优秀 / '+d.tested+' 个充分观测':'无充分观测')})),history.dates.map(dayText),false,E);
+  tips:s.daily.map(d=>d.tested?d.count+msg('subscription_comparison.excellent')+d.tested+msg('subscription_comparison.sufficientlyObserved'):msg('subscription_comparison.insufficientObservation'))})),history.dates.map(dayText),false,E);
  lineChart(retentionPlot,series.map(s=>({...s,values:s.retention.map(p=>p.known?100*p.kept/p.known:null),
-  tips:s.retention.map(p=>(p.known?(100*p.kept/p.known).toFixed(1)+'%（'+p.kept+'/'+p.known+'）':'—')+' · 到期 '+p.due+' · 缺测 '+(p.due-p.known))})),['1 天','3 天','7 天'],true,E);
+  tips:s.retention.map(p=>(p.known?(100*p.kept/p.known).toFixed(1)+'%（'+p.kept+'/'+p.known+msg('punctuation.close'):'—')+msg('subscription_comparison.due')+p.due+msg('subscription_comparison.missing')+(p.due-p.known))})),[msg('subscription_comparison.1Day'),msg('subscription_comparison.3Days'),msg('workspace.7Days')],true,E);
  const wrap=E('div'),table=E('table'),head=E('tr'),body=E('tbody');
  wrap.className='value-table';wrap.append(table);table.createTHead().append(head);table.append(body);
- for(const label of ['来源','曾优秀 / 充分观测','新节点优秀发现率','7 天留存','稳定优秀','月费（元）','每个稳定节点 / 月'])head.append(E('th',label));
- const share=(a,b)=>b?(100*a/b).toFixed(1)+'%（'+a+'/'+b+'）':'—';
+ for(const label of [msg('node_filter.source'),msg('subscription_comparison.everExcellentSufficientlyObserved'),msg('subscription_comparison.newNodeDiscoveryRate'),msg('subscription_comparison.7DayRetention'),msg('subscription_comparison.consistentlyExcellent'),msg('subscription_comparison.monthlyFeeCny3172'),msg('subscription_comparison.monthlyCostPerConsistentNode')])head.append(E('th',label));
+ const share=(a,b)=>b?(100*a/b).toFixed(1)+'%（'+a+'/'+b+msg('punctuation.close'):'—';
  for(const g of series){
   const row=E('tr'),fee=E('input'),cost=E('td'),field=E('td'),p=g.retention[2];
-  fee.type='number';fee.min='0';fee.step='0.01';fee.placeholder='选填';
-  fee.setAttribute('aria-label',g.name+' 月费（元）');
+  fee.type='number';fee.min='0';fee.step='0.01';fee.placeholder=msg('subscription_comparison.optional');
+  fee.setAttribute('aria-label',g.name+msg('subscription_comparison.monthlyFeeCny'));
   fee.value=prices[g.id]??'';
   const update=()=>{cost.textContent=g.stable&&fee.value!==''&&fee.validity.valid?'¥'+(fee.valueAsNumber/g.stable).toFixed(2):'—';};
   fee.oninput=()=>{update();if(fee.validity.valid)savePrice(g.id,fee.value);};
@@ -207,7 +208,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
  function savePrice(id,value){
   if(value==='')delete prices[id];else prices[id]=Number(value);
   try{localStorage.setItem(priceKey,JSON.stringify(prices));}
-  catch{$('price-note').textContent='浏览器禁止保存，本次输入仅在当前页面生效。';}
+  catch{$('price-note').textContent=msg('subscription_comparison.browserStorageBlockedInputsApplyToThis');}
  }
  function stop(){
   request?.abort();request=null;
@@ -260,7 +261,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
  let selectedBand=null;
  function drawDistribution(groups){
   const root=$('comparison-distribution'),sampled=groups.filter(g=>g.participants);
-  if(!sampled.length){root.textContent='当前范围内没有可比较的节点';return;}
+  if(!sampled.length){root.textContent=msg('subscription_comparison.noComparableNodesInScope');return;}
   // Keep the buttons mounted across refreshes so keyboard focus stays in place.
   let plot=root.querySelector('.failure-plot');
   if(!plot){
@@ -285,15 +286,15 @@ export function createComparison({$,E,state,json,date,readPreferences}){
     bar.style.height=share+'%';
     bar.style.backgroundColor=g.color;
     bin.append(bar);
-    values.push(g.name+' '+count+' / '+g.participants+' 个（'+share.toFixed(1)+'%）');
+    values.push(g.name+' '+count+' / '+g.participants+msg('subscription_comparison.nodes')+share.toFixed(1)+'%）');
    }
-   bin.title='失败率 '+band+'\n'+values.join('\n');
+   bin.title=msg('subscription_comparison.failureRate')+band+'\n'+values.join('\n');
    bin.setAttribute('aria-pressed',String(selectedBand===i));
    bin.setAttribute('aria-label',bin.title);
    bin.append(E('span',band));
-   if(selectedBand===i)root.lastElementChild.textContent='失败率 '+band+' · '+values.join('，');
+   if(selectedBand===i)root.lastElementChild.textContent=msg('subscription_comparison.failureRate')+band+' · '+values.join(msg('punctuation.comma'));
   });
-  if(selectedBand===null)root.lastElementChild.textContent='纵轴为各来源内的节点占比。点击区间查看数量，区间含上限、不含下限。';
+  if(selectedBand===null)root.lastElementChild.textContent=msg('subscription_comparison.theVerticalAxisShowsEachSourceS');
  }
 
  function render(){
@@ -306,16 +307,16 @@ export function createComparison({$,E,state,json,date,readPreferences}){
   const groups=compareSubscriptions(sources,report,cohort.value,criteria.rules,speeds);
   const fronts=state.subscriptions.sources.filter(s=>s.kind==='front');
   for(const g of groups)g.color=colors[fronts.findIndex(s=>s.id===g.id)%colors.length];
-  $('comparison-scope').textContent=(state.selected.size?'已勾选且可见':'勾选下表可限定范围')+' · '+groups.length+' 个普通来源';
+  $('comparison-scope').textContent=(state.selected.size?msg('subscription_comparison.selectedAndVisible'):msg('subscription_comparison.selectRowsBelowToNarrowTheScope'))+' · '+groups.length+msg('subscription_comparison.singleHopSources');
   if(!panel.open)return;
-  $('criteria-status').textContent=groups.reduce((a,g)=>a+(g.reliable??0),0)+' 个优秀 / '+groups.reduce((a,g)=>a+g.participants,0)+' 个参与';
+  $('criteria-status').textContent=groups.reduce((a,g)=>a+(g.reliable??0),0)+msg('subscription_comparison.excellent')+groups.reduce((a,g)=>a+g.participants,0)+msg('subscription_comparison.participating');
   const note=$('comparison-note');
-  const loading=failed?'监控统计读取失败，请刷新重试':request?'正在读取监控统计…':speedRequest?'正在读取已有测速…':speedFailed?'测速数据暂不可用，请刷新重试':'';
-  $('comparison-time').textContent=groups.length?[loading,report?'统计至 '+date(report.now):''].filter(Boolean).join(' · '):'';
+  const loading=failed?msg('subscription_comparison.couldNotReadMonitoringStatisticsRefreshTo'):request?msg('subscription_comparison.loadingMonitoringStatistics'):speedRequest?msg('subscription_comparison.loadingExistingSpeedTests'):speedFailed?msg('subscription_comparison.speedDataUnavailableRefreshToRetry'):'';
+  $('comparison-time').textContent=groups.length?[loading,report?msg('subscription_comparison.through')+date(report.now):''].filter(Boolean).join(' · '):'';
   const charts=panel.querySelector('.comparison-charts');
   charts.hidden=history.hidden=!groups.length;
   if(!groups.length){
-   note.textContent='当前范围没有启用的普通来源。可调整筛选或清空勾选，后置表现请查看链式监控。';
+   note.textContent=msg('subscription_comparison.noActiveSingleHopSourcesInScope');
    return;
   }
   if(report&&(!withSpeed||speeds)){
@@ -324,24 +325,24 @@ export function createComparison({$,E,state,json,date,readPreferences}){
    if($('comparison-split').value==='histogram')drawDistribution(groups);
    else distribution($('comparison-distribution'),groups,$('comparison-split').value==='regions',E,criteria.rules);
   }else{
-   for(const id of ['comparison-supply','comparison-bars','comparison-distribution'])$(id).textContent=loading||'等待读取监控统计';
+   for(const id of ['comparison-supply','comparison-bars','comparison-distribution'])$(id).textContent=loading||msg('subscription_comparison.waitingForMonitoringStatistics');
   }
   const notes=[];
-  if(report?.collection?.ok===false)notes.push('最近采集异常，统计可能不完整。');
-  if(cohort.value==='sampled')notes.push('含观察中节点，短期样本可能高估优秀数量。');
-  else if(cohort.value!=='ranked'&&report)notes.push(report.lastRotationAt?'按 '+date(report.lastRotationAt)+' 最近一次常规轮换划分，之后的补位和重新入监归入新入组。':'未找到已生效的常规轮换，无法区分新老节点。');
-  else notes.push('正式榜按样本量和时间覆盖筛选，包含已达标的新入节点。');
-  if(withSpeed)notes.push('兼容指纹历史，均速与波动按'+(speedReport?.zero===false?'仅成功':'有效失败计零')+'统计，不会触发测速。');
-  notes.push('须满足所有已选条件。0 表示已评估的节点中没有达标者，— 表示数据不足。');
-  if(sources.some(s=>s.kind==='back'))notes.push('后置来源见链式监控。');
+  if(report?.collection?.ok===false)notes.push(msg('subscription_comparison.recentCollectionErrorsMayLeaveStatisticsIncomplete'));
+  if(cohort.value==='sampled')notes.push(msg('subscription_comparison.includesNodesUnderObservationShortSamplesCan'));
+  else if(cohort.value!=='ranked'&&report)notes.push(report.lastRotationAt?msg('subscription_comparison.basedOn')+date(report.lastRotationAt)+msg('subscription_comparison.theLatestRoutineRotationLaterBackfillsAnd'):msg('subscription_comparison.noRoutineRotationFoundToDistinguishNew'));
+  else notes.push(msg('subscription_comparison.rankedNodesMeetSampleAndCoverageThresholds'));
+  if(withSpeed)notes.push(msg('subscription_comparison.includesCompatibleFingerprintsSpeedAndVariationUse')+(speedReport?.zero===false?msg('quality.successesOnly'):msg('quality.validFailuresAsZero'))+msg('subscription_comparison.noNewTestsAreRun'));
+  notes.push(msg('subscription_comparison.everySelectedConditionMustHoldZeroMeans'));
+  if(sources.some(s=>s.kind==='back'))notes.push(msg('subscription_comparison.seeChainMonitoringForExitSources'));
   note.textContent=notes.join('');
   if(!history.open)return;
-  $('trend-status').textContent=archiveError?'历史统计读取失败，请点击刷新。':pending&&!archive?'正在汇总 14 天历史，首次读取可能需要半分钟…':archive?dayText(archive.dates[0])+' – '+dayText(archive.dates.at(-1)):'';
+  $('trend-status').textContent=archiveError?msg('subscription_comparison.couldNotReadHistoricalStatisticsRefreshTo'):pending&&!archive?msg('subscription_comparison.summarizing14DaysTheFirstLoadMay'):archive?dayText(archive.dates[0])+' – '+dayText(archive.dates.at(-1)):'';
   if(!archive)return;
   const key=JSON.stringify([groups.map(g=>[g.id,g.name,g.color]),criteria,archive]);
   if(key!==signature){
-   if(withSpeed&&!archive.speedAvailable)content.replaceChildren(E('p','缺少历史测速记录，无法按所选标准评估。'));
-   else if(archive.metricsVersion!==4&&criteria.rules.conditions.some(c=>c.key!=='failureRate'))content.replaceChildren(E('p','历史缓存尚未包含新指标，待次日重算后可查看。'));
+   if(withSpeed&&!archive.speedAvailable)content.replaceChildren(E('p',msg('subscription_comparison.missingSpeedHistoryPreventsEvaluationWithThese')));
+   else if(archive.metricsVersion!==4&&criteria.rules.conditions.some(c=>c.key!=='failureRate'))content.replaceChildren(E('p',msg('subscription_comparison.cachedHistoryLacksNewMetricsCheckAgain')));
    else historicalCharts(content,groups,archive,criteria,E,prices,savePrice);
    signature=key;
   }

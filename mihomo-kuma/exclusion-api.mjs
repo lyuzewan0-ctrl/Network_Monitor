@@ -13,7 +13,12 @@ function inventory(store,chain){
   const c=chain?new ChainCampaign(chain):null,s=c?.state();
   const chainTargets=s?c.batch().targets.map(t=>({...c.policyNode(t,s),pool:'chain'})):[];
   // Include persisted historical paths so corrections cover exited batches too.
-  if(s)for(const row of chain.db.prepare('SELECT body FROM chain_batches').all())for(const t of JSON.parse(row.body).targets){if(!chainTargets.some(n=>n.key===t.key))chainTargets.push({...c.policyNode(t,s),pool:'chain'});}
+  const known=new Set(chainTargets.map(t=>t.key));
+  if(s)for(const row of chain.db.prepare('SELECT body FROM chain_batches').iterate()){
+    for(const t of JSON.parse(row.body).targets)if(!known.has(t.key)){
+      known.add(t.key);chainTargets.push({...c.policyNode(t,s),pool:'chain'});
+    }
+  }
   const members=s?[...s.fronts,...s.backs].map(n=>({...n,pool:'chain-member'})):[];
   return {nodes:[...nodes.values()],chainTargets,members};
 }

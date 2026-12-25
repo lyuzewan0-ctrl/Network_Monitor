@@ -63,7 +63,7 @@ test('isolated chain publication, confirmation, named profiles, ETags, restart, 
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch({executablePath:browserPath,headless:true,args:['--disable-background-networking']});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:390,height:844},acceptDownloads:true});
+  const page=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:844},acceptDownloads:true});
   page.setDefaultTimeout(12000);
   const origin='http://127.0.0.1:'+f.ports.web,errors=[];
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')||r.request().url().startsWith('blob:')?r.continue():r.abort());

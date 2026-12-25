@@ -1,3 +1,13 @@
+import {translator} from '../mihomo-kuma/stability-web/i18n.mjs';
+
+export function alertText(settings, name, up, retry = false) {
+  const t = translator(settings?.language);
+  return {
+    title: up ? t('alerts.upTitle') : t('alerts.downTitle'),
+    message: t(up ? 'alerts.up' : retry ? 'alerts.retry' : 'alerts.down', {name}),
+  };
+}
+
 // Notification routing only. This module never changes a Kuma monitor or proxy.
 export function canNotify(settings = {}, monitorID = null) {
   if (settings?.enabled === false) return false;
@@ -22,14 +32,12 @@ export function createHeartbeatHandler({ settings, notify, monitorName }) {
     const name = monitorName(monitorID) || `#${monitorID}`;
     notify(status === 0 ? {
       monitorID,
-      title: "监控站点宕机",
-      message: `${name} 连接失败，正在重试。`,
+      ...alertText(settings, name, false, true),
       priority: 4,
       id: `mon-down-${monitorID}-${Date.now()}`,
     } : {
       monitorID,
-      title: "监控站点恢复",
-      message: `${name} 已恢复正常。`,
+      ...alertText(settings, name, true),
       id: `mon-up-${monitorID}-${Date.now()}`,
     });
   };

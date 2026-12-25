@@ -1,27 +1,64 @@
+import {msg,locale} from './i18n.mjs';
 // Browser and server use the same display units. A missing measurement stays
 // unknown, even for a negated condition. Only missing download data is optional.
+import {wireValues} from './legacy-filter.mjs';
+const captions = {
+  "speedState": {
+    "none": msg('node_filter.noValidData'),
+    "failed": msg('node_filter.allTestsFailed'),
+    "few": msg('node_filter.tooFewSamples'),
+    "success": msg('node_filter.hasSuccessfulTests'),
+    "failure": msg('node_filter.includesFailedTests'),
+    "invalid": msg('node_filter.includesInvalidChecks'),
+    "inherited": msg('node_filter.includesCompatibleHistory')
+  },
+  "online": {
+    "up": msg('node_filter.online'),
+    "down": msg('node_filter.offline')
+  },
+  "ranked": {
+    "ranked": msg('node_filter.ranked'),
+    "observing": msg('node_filter.underObservation')
+  },
+  "verified": {
+    "verified": msg('node_filter.verified'),
+    "unverified": msg('node_filter.unverified')
+  },
+  "residential": {
+    "yes": msg('node_filter.yes'),
+    "no": msg('node_filter.no')
+  }
+};
+export function categoryCode(key, value) {
+ const values=Object.hasOwn(wireValues,key)&&wireValues[key];
+ return values ? Object.keys(values).find(k=>values[k]===value)??value : value;
+}
+export function categoryName(key,value) {
+ const id=categoryCode(key,value);
+ return Object.hasOwn(captions,key)&&Object.hasOwn(captions[key],id)?captions[key][id]:value;
+}
 const number=(label,unit='',direction='max',options={})=>({label,unit,direction,...options});
 const speed=(label,unit='Mbps',direction='min')=>number(label,unit,direction,{speed:true});
 const category=(label,values,options={})=>({label,category:true,values,...options});
 const count={integer:true};
 export const metrics={
- failureRate:number('失败率','%','max',{max:100}),
- p95:number('成功延迟 P95','ms'),
- downloadScore:speed('下载质量分','分'),
- riskScore:number('风险分','分'),
- timeoutRate:number('超时率','%','max',{max:100}),
- longestFailure:number('最长连续失败','次','max',count),
- samples:number('有效检测次数','次','min',count),
- coverage:number('观察覆盖率','%','min',{max:100}),
- avg:speed('平均下载速度'),effectiveAvg:speed('有效均速'),successAvg:speed('成功均速'),
- p20:speed('P20 下载速度'),downsideCV:speed('下行波动率','%','max'),cv:speed('下载速度波动率 CV','%','max'),
- successRate:{...speed('测速成功率','%'),max:100},tests:{...speed('有效测速次数','次'),...count},
- age:speed('距最近有效测速','小时','max'),
- speedState:category('测速状态',['无有效数据','全部失败','样本不足','有成功样本','含有效失败','含无效检测','含兼容历史'],{speed:true}),
- region:category('地区'),source:category('来源'),protocol:category('协议'),tags:category('标签'),
- online:category('在线状态',['在线','离线']),ranked:category('排名资格',['正式榜','观察中']),
- verified:category('出口核验',['已核验','未核验']),residential:category('住宅 IP',['是','否'],{ip:true}),
- ipRisk:number('IP 风控分','分','max',{ip:true})
+ failureRate:number(msg('node_filter.failureRate'),'%','max',{max:100}),
+ p95:number(msg('node_filter.p95LatencyOnSuccess'),'ms'),
+ downloadScore:speed(msg('node_filter.downloadQualityScore'),msg('node_filter.pts')),
+ riskScore:number(msg('node_filter.riskScore'),msg('node_filter.pts')),
+ timeoutRate:number(msg('node_filter.timeoutRate'),'%','max',{max:100}),
+ longestFailure:number(msg('node_filter.longestFailureStreak'),msg('node_filter.checks'),'max',count),
+ samples:number(msg('node_filter.validChecks'),msg('node_filter.checks'),'min',count),
+ coverage:number(msg('node_filter.observationCoverage'),'%','min',{max:100}),
+ avg:speed(msg('node_filter.averageDownloadSpeed')),effectiveAvg:speed(msg('node_filter.effectiveAverage')),successAvg:speed(msg('node_filter.averageOnSuccess')),
+ p20:speed(msg('node_filter.p20DownloadSpeed')),downsideCV:speed(msg('node_filter.downsideDeviationCv'),'%','max'),cv:speed(msg('node_filter.downloadSpeedCv'),'%','max'),
+ successRate:{...speed(msg('node_filter.speedTestSuccessRate'),'%'),max:100},tests:{...speed(msg('node_filter.validSpeedTests'),msg('node_filter.checks')),...count},
+ age:speed(msg('node_filter.timeSinceLastValidSpeedTest'),msg('node_filter.h'),'max'),
+ speedState:category(msg('node_filter.speedTestStatus'),['none','failed','few','success','failure','invalid','inherited'],{speed:true}),
+ region:category(msg('node_filter.region')),source:category(msg('node_filter.source')),protocol:category(msg('node_filter.protocol')),tags:category(msg('node_filter.tags')),
+ online:category(msg('node_filter.connectionStatus'),['up','down']),ranked:category(msg('node_filter.rankingEligibility'),['ranked','observing']),
+ verified:category(msg('node_filter.exitVerification'),['verified','unverified']),residential:category(msg('node_filter.residentialIp'),['yes','no'],{ip:true}),
+ ipRisk:number(msg('node_filter.ipRiskScore'),msg('node_filter.pts'),'max',{ip:true})
 };
 export const emptyFilter=()=>({days:7,conditions:[],keepMissing:false});
 export const needsDownloads=f=>!!f?.conditions.some(c=>metrics[c.key].speed);
@@ -37,7 +74,7 @@ export function validateFilter(f){
   const m=metrics[c.key];
   if(m.category){
    if(!fields(c,['key','values','exclude'])||!Array.isArray(c.values)||!c.values.length||c.values.length>200||
-    c.values.some(v=>typeof v!=='string'||!v.trim()||v.length>256||m.values&&!m.values.includes(v)))bad();
+    c.values.some(v=>typeof v!=='string'||!v.trim()||v.length>256||m.values&&!m.values.includes(categoryCode(c.key,v))))bad();
   }else{
    if(!fields(c,['key','min','max','exclude'])||c.min===undefined&&c.max===undefined||c.min>c.max)bad();
    for(const n of [c.min,c.max])if(n!==undefined&&(!Number.isFinite(n)||n<0||m.max!=null&&n>m.max||m.integer&&!Number.isSafeInteger(n)))bad();
@@ -51,14 +88,14 @@ export function facts(n,q=n.download,now=Date.now()){
  const success=q?.count>0,valid=q?.tests>0;
  const state=n.currentState;
  const values={region:n.effectiveRegion??(n.exit?.current?n.exit.region:n.region),source:n.sourceName??n.source,protocol:n.protocol,
-  tags:n.ruleTags??[],online:flag(n.online??(state==null?null:state==='success'),'在线','离线'),
-  verified:flag(n.lookup?.verified??n.verified??(n.backKey?!!n.exit?.current:null),'已核验','未核验'),
-  residential:flag(n.residential,'是','否'),ranked:flag(n.rankingEligible,'正式榜','观察中'),ipRisk:n.ipRisk,
+  tags:n.ruleTags??[],online:flag(n.online??(state==null?null:state==='success'),'up','down'),
+  verified:flag(n.lookup?.verified??n.verified??(n.backKey?!!n.exit?.current:null),'verified','unverified'),
+  residential:flag(n.residential,'yes','no'),ranked:flag(n.rankingEligible,'ranked','observing'),ipRisk:n.ipRisk,
   samples:n.samples,coverage:n.coverage?.ratio??n.coverage,riskScore:n.riskScore,p95:n.p95,
   failureRate:n.failureRate,timeoutRate:n.timeoutRate,longestFailure:n.longestFailure,
-  speedState:[!valid&&'无有效数据',valid&&!success&&'全部失败',success&&'有成功样本',
-   success&&(q.zeroFailures===false?q.count:q.tests)<2&&'样本不足',q?.validFailures&&'含有效失败',
-   q?.invalid&&'含无效检测',q?.inherited&&'含兼容历史'].filter(Boolean)};
+  speedState:[!valid&&'none',valid&&!success&&'failed',success&&'success',
+   success&&(q.zeroFailures===false?q.count:q.tests)<2&&'few',q?.validFailures&&'failure',
+   q?.invalid&&'invalid',q?.inherited&&'inherited'].filter(Boolean)};
  if(valid){
   for(const key of ['avg','effectiveAvg','successAvg','p20','cv','downsideCV','successRate','tests','downloadScore'])values[key]=q[key];
   const at=q.lastTestAt??q.lastAt;
@@ -77,7 +114,7 @@ export function evaluate(f,v){
    if(m.speed&&f.keepMissing&&!v.tests)continue;
    missing=true;continue;
   }
-  const hit=m.category?items.some(s=>c.values.some(t=>s.trim().toLowerCase()===t.trim().toLowerCase())):
+  const hit=m.category?items.some(s=>c.values.some(t=>categoryCode(c.key,s).trim().toLowerCase()===categoryCode(c.key,t).trim().toLowerCase())):
     (c.min===undefined||value>=c.min)&&(c.max===undefined||value<=c.max);
   if(hit===!!c.exclude)failed=true;
  }
@@ -85,8 +122,8 @@ export function evaluate(f,v){
 }
 export function label(c){
  const m=metrics[c.key];
- const v=m.category?c.values.join('、'):[c.min!=null?'≥ '+c.min:'',c.max!=null?'≤ '+c.max:''].filter(Boolean).join(' ')+m.unit;
- return (c.exclude?'排除 ':'')+m.label+' '+v;
+ const v=m.category?c.values.map(v=>categoryName(c.key,v)).join(', '):[c.min!=null?'≥ '+c.min:'',c.max!=null?'≤ '+c.max:''].filter(Boolean).join(' ')+m.unit;
+ return (c.exclude?msg('node_filter.exclude'):'')+m.label+' '+v;
 }
 export function legacyFilter(values,days=7){
  const conditions=[];
@@ -98,7 +135,7 @@ export function legacyFilter(values,days=7){
  return validateFilter({...emptyFilter(),days,conditions});
 }
 export const presets={
- 日常稳定:[{key:'failureRate',max:1},{key:'longestFailure',max:2}],
- 高速下载:[{key:'effectiveAvg',min:30},{key:'successRate',min:90},{key:'tests',min:2}],
- 低延迟:[{key:'p95',max:200}]
+ [msg('node_filter.everydayReliability')]:[{key:'failureRate',max:1},{key:'longestFailure',max:2}],
+ [msg('node_filter.fastDownloads')]:[{key:'effectiveAvg',min:30},{key:'successRate',min:90},{key:'tests',min:2}],
+ [msg('node_filter.lowLatency')]:[{key:'p95',max:200}]
 };

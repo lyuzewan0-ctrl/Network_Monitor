@@ -1,3 +1,4 @@
+import {msg} from '../stability-web/i18n.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -71,7 +72,7 @@ async function previewHarness({save=async()=>{},api}={}){
  const source=await fs.readFile(new URL('../stability-web/export.js',import.meta.url),'utf8');
  const fn=source.slice(source.indexOf('async function preview('),source.indexOf('for(const [key,label]of Object.entries(labels))'));
  const elements=new Map(['preview','generate','actionStatus','actionError','error','status','addFront','addBack','addPair','pinFront','pinBack','pairFront','pairBack'].map(id=>[id,{disabled:id==='generate',textContent:'',value:''}]));
- const context=vm.createContext({$:id=>elements.get(id),document:{querySelectorAll:()=>[...elements.values()]},Date,setInterval,clearInterval,save,api,renderMembers(){},renderPreview(p){elements.get('actionStatus').textContent=p.errors.length?'blocked':'ready';}});
+ const context=vm.createContext({msg,$:id=>elements.get(id),document:{querySelectorAll:()=>[...elements.values()]},Date,setInterval,clearInterval,save,api,renderMembers(){},renderPreview(p){elements.get('actionStatus').textContent=p.errors.length?'blocked':'ready';}});
  const controls=source.slice(source.indexOf('function updatePinControls('),source.indexOf('function renderPinControls('));
  vm.runInContext('let previewing=false,generating=false,previewData=null,members=[],revision=0;'+controls+fn,context);
  return {elements,run:options=>context.preview(options)};

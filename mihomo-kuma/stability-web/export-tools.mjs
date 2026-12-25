@@ -1,4 +1,6 @@
-const dnsNames={default:'客户端默认','fake-ip':'Fake-IP','redir-host':'Redir-Host',inherit:'继承模板',custom:'自定义 IP'};
+import {reportLabel} from './report-labels.mjs';
+import {msg,locale} from './i18n.mjs';
+const dnsNames={default:msg('export_tools.clientDefault'),'fake-ip':'Fake-IP','redir-host':'Redir-Host',inherit:msg('export_tools.inheritTemplate'),custom:msg('export_tools.customIp')};
 const presetBase='https://raw.githubusercontent.com/iluobei/miaomiaowu/c60e03b6f38d00cbadb3b1ebd3a3a4446fe6d1a6/rule_templates/';
 export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,chooseMode,getClient}){
  const recommended='smart',isFixed=s=>s.scene==='fixed'||s.exitMode==='fixed';
@@ -24,29 +26,29 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
    for(const [key,title] of items)group.append(new Option(title,key));
    if(items.length)scenes.append(group);
   };
-  add('内置离线模板',Object.entries(state.presets).map(([k,[name]])=>[k,name]));
-  add('兼容选项',Object.entries({legacy:'原有简洁模式',minimal:'仅兜底',daily:'日常分流',full:'全功能',global:'全局代理（局域网例外）',fixed:'原固定出口'})
+  add(msg('export_tools.builtInOfflineTemplates'),Object.entries(state.presets).map(([k,[name]])=>[k,reportLabel(name)]));
+  add(msg('export_tools.compatibilityOptions'),Object.entries({legacy:msg('export_tools.originalSimpleMode'),minimal:msg('export_tools.fallbackOnly'),daily:msg('export_tools.everydayRouting'),full:msg('export_tools.fullFeatures'),global:msg('export_tools.globalProxyExceptLan'),fixed:msg('export_tools.originalFixedExit')})
    .filter(([k])=>k===state.settings.scene||k==='legacy'||k==='minimal'||k!=='fixed'&&ordinary));
   const convert=['surge','sing-box','stash','shadowrocket','loon-conf','qx-conf'].includes(client.validator);
-  for(const [label,items]of [['我的模板',list.filter(t=>t.format==='converted'||!convert&&t.format==='clash')],
-    ['可转换模板 · Clash',list.filter(t=>convert&&t.format==='clash')]]){
+  for(const [label,items]of [[msg('export_tools.myTemplates'),list.filter(t=>t.format==='converted'||!convert&&t.format==='clash')],
+    [msg('export_tools.convertibleTemplatesClash'),list.filter(t=>convert&&t.format==='clash')]]){
    if(!items.length)continue;
    const group=E('optgroup');group.label=label;
    for(const t of items)group.append(new Option(t.name+' · '+t.format,t.id));
    pick.append(group);
-   add(label,items.map(t=>['saved:'+t.id,t.name+' · '+(t.destination?'转换副本':t.remote?'在线快照':'个人')]));
+   add(label,items.map(t=>['saved:'+t.id,t.name+' · '+(t.destination?msg('export_tools.convertedCopy'):t.remote?msg('export_tools.onlineSnapshot'):msg('export_tools.personal'))]));
   }
   $('conversionHelp').textContent=convert&&list.length&&list.every(t=>t.format==='clash')?
-   '当前只有 Clash 模板。你可以使用内置模板，或先预览转换结果。原模板会保留。':
-   '原模板加密保存。在线来源仅按需获取，更新后请预览并确认新版本。INI 自动生成独立转换副本。';
+   msg('export_tools.onlyClashTemplatesAreAvailableUseA'):
+   msg('export_tools.originalTemplatesAreEncryptedOnlineSourcesAre');
  }
  function showVersions(){
   const t=current(),s=getDraft();
   $('editTemplate').hidden=$('versionPanel').hidden=!t;
   $('copyScene').hidden=!!t;
   if(!t)return;
-  const items=t.versions.map(v=>[v.hash,new Date(v.updatedAt).toLocaleString('zh-CN')+' · '+v.hash.slice(0,8)+' · '+v.groups+' 组 / '+v.rules+' 条']);
-  if(s.templateHash&&!items.some(([id])=>id===s.templateHash))items.push([s.templateHash,'已绑定版本缺失，请重新选择']);
+  const items=t.versions.map(v=>[v.hash,new Date(v.updatedAt).toLocaleString(locale)+' · '+v.hash.slice(0,8)+' · '+v.groups+msg('export_tools.groups')+v.rules+msg('workspace.paths808')]);
+  if(s.templateHash&&!items.some(([id])=>id===s.templateHash))items.push([s.templateHash,msg('export_tools.boundVersionMissingSelectAnother')]);
   menu($('templateRevision'),items,s.templateHash||t.hash);
   $('convertTemplate').hidden=client.legacy||!!t.destination;
   $('refreshTemplate').hidden=!t.remote&&!library.some(v=>'converted-'+v.id===t.id&&v.remote);
@@ -57,20 +59,20 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   if(!$('businessPanel').open)return;
   const s=getDraft(),box=$('business'),locked=isFixed(s);
   const allowDirect=ordinary||client.legacy&&!locked&&!state.presets[s.scene];
-  const items=[['off','未单独设置，继续匹配'],['proxy','明确走默认代理'],...allowDirect?[['DIRECT','显式直连']]:[],['REJECT','拒绝'],
-   ...client.single?[]:(latest?.policies??[]).filter(g=>!locked||g.backKey===s.fixedBack).map(g=>['exit:'+g.backKey,'指定出口 · '+g.name])];
+  const items=[['off',msg('export_tools.noOverrideContinueMatching')],['proxy',msg('export_tools.alwaysUseDefaultProxy')],...allowDirect?[['DIRECT',msg('export_tools.alwaysDirect')]]:[],['REJECT',msg('export_tools.reject')],
+   ...client.single?[]:(latest?.policies??[]).filter(g=>!locked||g.backKey===s.fixedBack).map(g=>['exit:'+g.backKey,msg('export_tools.designatedExit')+g.name])];
   box.replaceChildren();
-  const list=s.scene==='custom'?[{id:'custom',label:'自定义规则',rules:s.customRules??[]},...state.catalog]:state.catalog;
+  const list=s.scene==='custom'?[{id:'custom',label:msg('export_tools.customRules'),rules:s.customRules??[]},...state.catalog]:state.catalog;
   for(const [index,item] of list.entries()){
    const line=E('div'),select=E('select'),value=s.business[item.id]??state.defaults[s.scene]?.[item.id]??(item.id==='custom'?'proxy':'off');
    const options=items.filter(([key])=>key!=='off'||item.id!=='final');
-   if(!options.some(([k])=>k===value))options.push([value,'原出口不可用，请重新选择']);
+   if(!options.some(([k])=>k===value))options.push([value,msg('export_tools.previousExitUnavailableSelectAnother')]);
    menu(select,options,value);
-   select.setAttribute('aria-label',item.label+' 出口');
+   select.setAttribute('aria-label',reportLabel(item.label)+msg('export_tools.exit'));
    select.onchange=()=>{s.business[item.id]=select.value;summary();changed();};
    const details=E('details');
-   details.append(E('summary',item.id==='final'?'兜底规则':item.rules.length+' 条规则'),E('small',item.rules.join(' · ')));
-   line.append(E('span',(index+1)+' · '+item.label),select,details);
+   details.append(E('summary',item.id==='final'?msg('export_tools.fallbackRule'):item.rules.length+msg('export_tools.rules')),E('small',item.rules.join(' · ')));
+   line.append(E('span',(index+1)+' · '+reportLabel(item.label)),select,details);
    box.append(line);
   }
  }
@@ -78,16 +80,16 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   const s=getDraft(),p=latest?.settings;
   const valid=p&&['scene','templateId','templateHash','routingMode','exitMode','fixedBack','business','customRules','format']
    .every(k=>JSON.stringify(s[k])===JSON.stringify(p[k]));
-  const fallback=s.business.final??'proxy',master=s.routingMode==='free'?'出口选择':s.routingMode==='fixed-paths'?'链式出口':'节点选择';
+  const fallback=s.business.final??'proxy',master=s.routingMode==='free'?msg('export_tools.exitSelection'):s.routingMode==='fixed-paths'?msg('export_tools.chainExit'):msg('export_tools.nodeSelection');
   const next=fallback==='proxy'?master:fallback.startsWith('exit:')?
-   latest?.policies.find(g=>g.backKey===fallback.slice(5))?.name??'指定出口待核对':fallback;
+   latest?.policies.find(g=>g.backKey===fallback.slice(5))?.name??msg('export_tools.designatedExitPendingReview'):fallback;
   const r=valid&&latest.routing;
   const gate=!ordinary&&client.validator==='shadowrocket';
-  const final=r?.final??(s.templateId?'请预览模板的最终规则':next);
+  const final=r?.final??(s.templateId?msg('export_tools.previewTheFinalTemplateRules'):next);
   const flow=r?.first?' → '+r.first:'';
-  const initial=gate?'核对两跳组初始拒绝。核对代理通过后逐组启用，刷新后再次检查。':'';
-  $('routeSummary').textContent=initial+'未命中时 → '+final+flow+'。'+(s.templateId?'规则和优先级取自所选版本，详见预览。':
-   '未单独设置的业务继续向下匹配。'+(!ordinary?'所有已选路径失效时连接失败。':''));
+  const initial=gate?msg('export_tools.twoHopVerificationGroupsInitiallyRejectTraffic'):'';
+  $('routeSummary').textContent=initial+msg('export_tools.noMatch')+final+flow+msg('punctuation.stop')+(s.templateId?msg('export_tools.theSelectedVersionDefinesRulesAndPriority'):
+   msg('export_tools.servicesWithoutAnOverrideContinueToThe')+(!ordinary?msg('export_tools.connectionsFailIfAllSelectedPathsBecome'):''));
  }
  function render(){
   const s=getDraft(),custom=!!s.templateId,locked=isFixed(s);
@@ -96,21 +98,21 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   $('exitField').hidden=ordinary||!!client.single||s.routingMode!=='per-back'&&!locked;
   $('exitMode').value=locked?'fixed':'pool';
   $('fixedField').hidden=ordinary||!locked;
-  $('exitNote').textContent=client.single?(ordinary?'完整 JSON 仅支持一条普通出站。全局优选一条或手动指定一个节点。':'Xray 每轮只导出一条路径，必须指定后置。故障后需等服务端重新选线并在客户端更新。'):
-   ordinary?'':locked?'只在指定后置内切换前置。固定后置不保证供应商 IP 不变。':
-   s.routingMode==='per-back'?'跟随监控时，各后置按正式历史成绩独立优选前置。组内切换不会更换后置。':'';
+  $('exitNote').textContent=client.single?(ordinary?msg('export_tools.fullJsonSupportsOneSingleHopOutbound'):msg('export_tools.xrayExportsOnePathPerRoundChoose')):
+   ordinary?'':locked?msg('export_tools.switchEntriesWithinTheDesignatedExitOnly'):
+   s.routingMode==='per-back'?msg('export_tools.whenFollowingThePoolEachExitSelects'):'';
   if(!ordinary){
    $('groupScopeField').hidden=!s.guided||locked||s.routingMode!=='per-back';
    $('chooseFree').disabled=$('choosePairs').disabled=locked;
   }
-  const choices=[['','请选择在监后置'],...(latest?.members??[]).filter(n=>n.kind==='back'&&n.available&&n.chainMonitored).map(n=>[n.key,n.name])];
-  if(s.fixedBack&&!choices.some(([k])=>k===s.fixedBack))choices.push([s.fixedBack,'原后置已失效']);
+  const choices=[['',msg('export_tools.selectAMonitoredExit')],...(latest?.members??[]).filter(n=>n.kind==='back'&&n.available&&n.chainMonitored).map(n=>[n.key,n.name])];
+  if(s.fixedBack&&!choices.some(([k])=>k===s.fixedBack))choices.push([s.fixedBack,msg('export_tools.previousExitUnavailable')]);
   menu($('fixedBack'),choices,s.fixedBack);
   if(client.nodes)return;
   $('libraryPanel').hidden=!!client.single;
   if(custom&&!library.some(t=>t.id===s.templateId)){
-   $('templateId').add(new Option('绑定的模板已缺失',s.templateId));
-   $('scene').add(new Option('绑定的模板已缺失','saved:'+s.templateId));
+   $('templateId').add(new Option(msg('export_tools.boundTemplateMissing'),s.templateId));
+   $('scene').add(new Option(msg('export_tools.boundTemplateMissing'),'saved:'+s.templateId));
   }
   $('templateId').value=s.templateId;
   $('scene').value=custom?'saved:'+s.templateId:s.scene;
@@ -122,10 +124,10 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   $('resolverField').hidden=!['custom','fake-ip','redir-host'].includes(s.dnsMode);
   $('resolvers').value=s.resolvers.join(' ');
   $('recommended').hidden=s.scene===recommended&&!custom;
-  $('recommended').textContent='使用智能分流';
+  $('recommended').textContent=msg('export_tools.useSmartRouting');
   const t=current();
-  $('sceneHelp').textContent=custom?(t?(t.remote?'在线快照':t.destination?'转换副本':'个人模板')+' · '+t.name+' · '+(s.templateHash||t.hash).slice(0,8)+'。发布绑定此版本。':'原模板不可用，请重新选择。'):
-   '内置离线 · '+client.label+' · '+(state.presets[s.scene]?.[1]??({fixed:'兼容原固定后置，切换模板保留指定出口',daily:'局域网与部分国内服务直连',full:'兼容旧业务目录，包含直连例外',global:'局域网直连，其他流量走代理',minimal:'仅兜底',legacy:'沿用原简洁模式'})[s.scene]);
+  $('sceneHelp').textContent=custom?(t?(t.remote?msg('export_tools.onlineSnapshot'):t.destination?msg('export_tools.convertedCopy'):msg('export_tools.personalTemplate'))+' · '+t.name+' · '+(s.templateHash||t.hash).slice(0,8)+msg('export_tools.publicationPinsThisVersion'):msg('export_tools.previousTemplateUnavailableChooseAnother')):
+   msg('export_tools.builtInOffline')+client.label+' · '+(reportLabel(state.presets[s.scene]?.[1])??({fixed:msg('export_tools.retainTheDesignatedExitWhenSwitchingLegacy'),daily:msg('export_tools.directAccessToLanAndSelectedServices'),full:msg('export_tools.legacyServiceListWithDirectExceptions'),global:msg('export_tools.directLanAccessProxyOtherTraffic'),minimal:msg('export_tools.fallbackOnly'),legacy:msg('export_tools.keepOriginalSimpleMode')})[s.scene]);
   renderBusiness();summary();showVersions();
  }
  function selectTemplate(id,hash){
@@ -169,7 +171,7 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  const unsaved=()=>editing&&!!$('templateText').value;
  const checkEdit=()=>{
   if(!unsaved())return true;
-  if(!confirm('编辑中的模板尚未保存，确认放弃本次编辑？'))return false;
+  if(!confirm(msg('export_tools.discardUnsavedTemplateChanges')))return false;
   editing=false;return true;
  };
  window.addEventListener('beforeunload',event=>{if(unsaved()){event.preventDefault();event.returnValue='';}});
@@ -177,22 +179,22 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   if(!checkEdit())return;
   $('templateText').value=raw;editing=true;
   $('templateName').value='';$('templateText').focus();
-  result('复制了分流与策略组。请填写副本名称，核对规则后保存。');
+  result(msg('export_tools.routesAndPolicyGroupsCopiedNameThe'));
  }
  $('copyScene').onclick=()=>{
   const s=getDraft(),rules=[],groups=[];
   if(s.scene==='custom'&&s.customRules?.length){
    const via=s.business.custom??'proxy';
-   if(via.startsWith('exit:'))return result('指定出口依赖当前名单，请先改为代理。');
-   if(via!=='off')for(const rule of s.customRules)rules.push(rule+','+(via==='proxy'?'默认代理':via)+(rule.startsWith('IP-CIDR')?',no-resolve':''));
+   if(via.startsWith('exit:'))return result(msg('export_tools.thisExitDependsOnCurrentMembersChoose1645'));
+   if(via!=='off')for(const rule of s.customRules)rules.push(rule+','+(via==='proxy'?msg('export_tools.defaultProxy'):via)+(rule.startsWith('IP-CIDR')?',no-resolve':''));
   }
-  groups.push({name:'默认代理',type:'select',proxies:['__PROXY_NODES__']});
+  groups.push({name:msg('export_tools.defaultProxy'),type:'select',proxies:['__PROXY_NODES__']});
   for(const item of state.catalog){
    const via=s.business[item.id]??state.defaults[s.scene]?.[item.id]??(item.id==='final'?'proxy':'off');
    if(via==='off')continue;
-   if(via.startsWith('exit:'))return result('指定出口依赖当前名单，请先改为代理或直连。');
-   const label='分流 · '+item.label;
-   if(via==='proxy')groups.push({name:label,type:'select',proxies:['默认代理']});
+   if(via.startsWith('exit:'))return result(msg('export_tools.thisExitDependsOnCurrentMembersChoose'));
+   const label=msg('export_tools.routing')+reportLabel(item.label);
+   if(via==='proxy')groups.push({name:label,type:'select',proxies:[msg('export_tools.defaultProxy')]});
    for(const r of item.rules)rules.push(r+','+(via==='proxy'?label:via)+(r.startsWith('IP-CIDR')?',no-resolve':''));
   }
   copy(JSON.stringify({'proxy-groups':groups,rules},null,2));
@@ -200,19 +202,19 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  async function perform(action,input={}){
   const t=current(),id=t?.id,hash=$('templateRevision').value;
   const name=$('templateName').value.trim();
-  if(action==='rollback'&&!confirm('只调整模板库当前版本，已发布的绑定保持不变。继续？'))return;
-  if(action==='cache'&&!confirm('允许从列出的 HTTPS 来源下载并校验外部规则，保存独立离线副本？'))return;
-  if(action==='import'&&!input.name&&!name)return result('请填写模板名称。');
+  if(action==='rollback'&&!confirm(msg('export_tools.onlyTheCurrentLibraryVersionWillChange')))return;
+  if(action==='cache'&&!confirm(msg('export_tools.downloadAndVerifyExternalRulesFromThe')))return;
+  if(action==='import'&&!input.name&&!name)return result(msg('export_tools.enterATemplateName'));
   const original=action==='refresh'&&library.find(v=>'converted-'+v.id===id);
-  result('正在处理模板…');
+  result(msg('export_tools.processingTemplate'));
   const response=await call({action,destination:state.target,outputFormat:getDraft().format,id:original?.id??id,hash:original?.hash??hash,name,allowExternal:action==='cache',...input});
   if(action==='edit')return copy(response.raw);
-  if(action==='diff')return result('与当前版本差异 · '+(response.fields.join('、')||'无'));
+  if(action==='diff')return result(msg('export_tools.changesFromCurrentVersion')+(response.fields.join(msg('punctuation.list'))||msg('workspace.none')));
   if(input.raw&&!input.name){editing=false;$('templateText').value='';}
   const next=await loadState();renderLibrary(next.templates);
   selectTemplate(response.id,response.hash);
-  result(['已保存 · '+response.name,...response.issues,...response.changes,
-   '变更字段 · '+(response.fields?.join('、')||'无')].join('\n'));
+  result([msg('workspace.saved')+response.name,...response.issues,...response.changes,
+   msg('export_tools.changedFields')+(response.fields?.join(msg('punctuation.list'))||msg('workspace.none'))].join('\n'));
  }
  for(const [key,action]of Object.entries({convert:'convert',edit:'edit',refresh:'refresh',rollback:'rollback',cache:'cache',diff:'diff',
     fetch:'import',save:'import'})){
@@ -222,9 +224,9 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
    try{
     const preset=$('onlinePreset').value;
     const input=key==='fetch'?{url:preset==='mini'?'https://raw.githubusercontent.com/ACL4SSR/ACL4SSR/master/Clash/config/ACL4SSR_Mini_NoAuto.ini':preset?presetBase+preset+'__v3.yaml':$('templateSource').value,
-     ...preset?{name:preset==='mini'?'ACL4SSR · Mini 无测速':'妙妙屋 V3 · '+preset}:{}}:key==='save'?{raw:$('templateText').value}:{};
+     ...preset?{name:preset==='mini'?msg('export_tools.acl4ssrMiniWithoutSpeedTests'):msg('export_tools.miaomiaowuV3')+preset}:{}}:key==='save'?{raw:$('templateText').value}:{};
     await perform(action,input);
-    }catch(e){result(e.code?.startsWith('EXPORT_RULESET_')?e.message:'模板处理失败。请检查来源、大小、规则及策略组。含凭据或 URL 的分流不提供明文编辑。原有快照保留。');}
+    }catch(e){result(e.code?.startsWith('EXPORT_RULESET_')?e.message:msg('export_tools.templateProcessingFailedCheckTheSourceSize'));}
    finally{button.disabled=false;$('templateSource').value='';}
   };
  }
@@ -244,13 +246,13 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
   };
   $('copyLocal').hidden=!!client.mobile;
   $('mobileHint').textContent=client.mobile&&!link('tailscale')&&!link('funnel')?
-   '尚未配置跨设备地址。手机无法使用发布电脑的回环链接。可先下载文件，或配置受信私网。':
+   msg('export_tools.noCrossDeviceAddressConfiguredAPhone'):
    '';
   for(const [id,kind] of [['qrTail','tailscale'],['qrPublic','funnel']]){
    const url=link(kind),button=$(id);button.hidden=!p.ready||!url;
    button.onclick=()=>{
     if(!p.ready||!url)return;
-    if(!globalThis.qrcode){$('publicationError').textContent='本地二维码依赖缺失，请检查 npm 安装。';return;}
+    if(!globalThis.qrcode){$('publicationError').textContent=msg('export_tools.localQrLibraryMissingCheckYourNpm');return;}
     const qr=globalThis.qrcode(0,'M');qr.addData(url);qr.make();
     const size=qr.getModuleCount(),canvas=$('qrCanvas');
     canvas.width=canvas.height=(size+8)*6;
@@ -264,6 +266,6 @@ export function setupTools({$,E,state,ordinary,getDraft,api,loadState,changed,ch
  return {render,renderLibrary,publication,selectTemplate,checkEdit,
   formatChanged(){client=getClient();renderLibrary(library);render();},
   preview(p){latest=p;render();},renderBusiness,
-  describe(p){return [p.template?p.template.name+' · '+p.template.hash.slice(0,8):state.scenes[p.scene]??'简洁模式',
-   'DNS · '+dnsNames[p.dnsMode], '跳过 '+p.skipped.reduce((sum,x)=>sum+x.count,0)+(ordinary?' 个不兼容节点':' 条不兼容组合')].join('　');}};
+  describe(p){return [p.template?p.template.name+' · '+p.template.hash.slice(0,8):reportLabel(state.scenes[p.scene])??msg('export_tools.simpleMode'),
+   'DNS · '+dnsNames[p.dnsMode], msg('export_tools.skipped')+p.skipped.reduce((sum,x)=>sum+x.count,0)+(ordinary?msg('export_tools.incompatibleNodes'):msg('export_tools.incompatiblePairs'))].join('　');}};
 }

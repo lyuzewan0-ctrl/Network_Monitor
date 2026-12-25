@@ -27,7 +27,7 @@ test('desktop and mobile publish, edit, manage and recover',{timeout:200000,skip
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
  t.after(()=>browser.close());
- const page=await browser.newPage({permissions:['clipboard-read','clipboard-write'],viewport:{width:1366,height:940}});
+ const page=await browser.newPage({locale:'zh-CN',permissions:['clipboard-read','clipboard-write'],viewport:{width:1366,height:940}});
  await page.addInitScript(()=>{
   let clipboard='';
   Object.defineProperty(navigator,'clipboard',{value:{writeText:async v=>{clipboard=v;},readText:async()=>clipboard}});

@@ -1,8 +1,9 @@
+import {msg,locale} from './i18n.mjs';
 // Group membership is dynamic. Exceptions follow stable node/pair identities
 // across rotations. A search is a view and never changes the saved predicate.
 export const newSelection=(all=true)=>({version:1,all,groups:[],omit:[],include:[],exclude:[],
  quantity:{mode:'all'},overrides:{}});
-export const quantities={all:'全部合格',top:'保留前 N 名',percent:'保留前 N%',drop:'淘汰末尾 N 名'};
+export const quantities={all:msg('selection_tree.allEligible'),top:msg('selection_tree.keepTopN3136'),percent:msg('selection_tree.keepTopN'),drop:msg('selection_tree.dropBottomN')};
 const record=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const key=x=>typeof x==='string'&&!!x.trim()&&x.length<=401&&!/[\x00-\x1f]/.test(x);
 export function validateSelection(t){
@@ -53,4 +54,4 @@ export function limitFor(rule,size){
  }
 }
 export const groupRule=(t,key)=>Object.hasOwn(t.overrides,key)?t.overrides[key]:t.quantity;
-export const followsText=t=>t.all?(t.exclude.length||t.omit.length?'动态跟随 · 有排除':'动态跟随全部'):t.groups.length?t.include.length?'动态跟随和指定项':'动态跟随所选组':'仅手动指定';
+export const followsText=t=>t.all?(t.exclude.length||t.omit.length?msg('selection_tree.followWithExclusions'):msg('selection_tree.followAll')):t.groups.length?t.include.length?msg('selection_tree.followGroupsAndIndividualSelections'):msg('selection_tree.followSelectedGroups'):msg('workspace.manualOnly');

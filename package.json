@@ -18,15 +18,18 @@
     "lab:profiles": "node lab/profiles.mjs",
     "lab:windows": "node lab/windows.mjs",
     "lab:android": "node lab/android-run.mjs cmfa && node lab/android-run.mjs v2rayng",
-    "test:platform": "node --test test/*.test.mjs"
+    "test:platform": "node --test test/*.test.mjs",
+    "i18n:check": "node --test test/i18n.test.mjs"
   },
   "dependencies": {
     "https-proxy-agent": "7.0.6",
+    "i18next": "27.2.17",
     "mmdb-lib": "3.0.5",
     "qrcode-generator": "1.4.4",
     "yaml": "2.8.1"
   },
   "devDependencies": {
+    "acorn": "8.19.2",
     "jsqr": "1.4.0",
     "playwright-core": "1.56.1"
   }

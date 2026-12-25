@@ -1,3 +1,7 @@
+## Interface and translation dependencies
+
+[i18next](https://github.com/i18next/i18next) and [Acorn](https://github.com/acornjs/acorn) are MIT licensed. Their license texts are included with the installed packages. The native overlay targets [FlClash v0.9.6](https://github.com/concord-net/FlClash/tree/v0.9.6) under [GPLv3](https://github.com/concord-net/FlClash/blob/v0.9.6/LICENSE). Preserve upstream notices, license terms and corresponding source obligations when distributing a modified build. Official binaries, SDKs and local monitoring data are excluded from this source tree.
+
 # 出口地区数据许可
 
 [IP Geolocation by DB-IP](https://db-ip.com/)

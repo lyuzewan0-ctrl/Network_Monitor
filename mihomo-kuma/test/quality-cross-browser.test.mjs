@@ -28,7 +28,7 @@ test('download controls, statistics, filters and address history on narrow layou
   });
   const {chromium}=await import('playwright-core');
   browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
-  const page=await browser.newPage({viewport:{width:1340,height:960}});
+  const page=await browser.newPage({locale:'zh-CN',viewport:{width:1340,height:960}});
   page.setDefaultTimeout(8000);
   const origin='http://127.0.0.1:'+server.address().port,errors=[];
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());

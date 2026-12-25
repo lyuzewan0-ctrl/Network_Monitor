@@ -1,3 +1,7 @@
+[English](README.en.md) · [安装与升级](docs/INSTALL.zh-CN.md) · [使用说明](使用说明.md) · [翻译贡献与术语表](docs/I18N.zh-CN.md)
+
+右上角语言菜单提供自动、简体中文和 English。界面和翻译资源都由本机服务提供。切换不会修改节点名、订阅、规则标签或采集任务。升级已有安装时请同时更新根目录依赖。
+
 ![Network Monitor 普通监控看板（示例数据），展示七个节点最近 24 小时的风险分、失败率和延迟](docs/dashboard.png)
 
 <p align="center">

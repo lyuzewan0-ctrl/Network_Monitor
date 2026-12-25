@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canNotify, createHeartbeatHandler } from '../monitor-notifications.mjs';
 
-const settings = { enabled: true, monitorStatus: true, monitorIds: [1], serviceEvents: false };
+const settings = { language: "zh-CN", enabled: true, monitorStatus: true, monitorIds: [1], serviceEvents: false };
 
 test('only original Google monitor reaches notifier; node/service/future IDs remain silent', () => {
   const messages = [];

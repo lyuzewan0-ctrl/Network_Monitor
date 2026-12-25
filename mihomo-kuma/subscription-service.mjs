@@ -123,8 +123,8 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
       else if(source.enabled&&source.error)preview.warnings.push(source.name+'：来源更新失败，本次使用上一次有效快照。');
      }
      if(input.compact){
-      const {token,risks,errors}=preview;
-      return send(200,{token,risks,errors});
+      const {token,risks,errors,pinIssues,noEligible}=preview;
+      return send(200,{token,risks,errors,pinIssues,noEligible});
      }
      return send(200,preview);
     }

@@ -127,10 +127,11 @@ export function selectOrdinary(data,evidence,s,now){
   (!regional||s.regionRules[n.region]?.enabled!==false)).length;
  if(!manual&&!s.allowNewAdmissions&&held)warnings.push('已跳过 '+held+' 个上轮起新入监的达标节点，等待下次常规轮换。');
  if(selected.some(n=>n.awaitingRotation&&(n.pinned||n.fixed)))warnings.push('手动固定或指定的节点中有上轮起新入监的成员，尚未经历下一次常规轮换。');
+ const noEligible=!selected.length&&!errors.length&&!manual;
  if(!selected.length)errors.push(manual?'请指定至少一个可用节点。':held&&!s.allowNewAdmissions?'没有符合条件的留存节点，请等待下次轮换，或在高级设置中允许新入监节点参与优选。':'没有达标节点，请调整范围、缩短窗口或使用指定节点。');
  if(selected.length>1000)errors.push('一次最多导出 1000 个节点。');
  if(selected.some(n=>!n.qualified))warnings.push('部分手动选择的节点没有达标的在监成绩，请确认可用性。');
  selected.sort((a,b)=>a.region.localeCompare(b.region)||ordinaryCompare(regional?s.regionRules[a.region]?.by??s.by:s.by)(a,b));
- return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:s,selected,members,errors:[...new Set(errors)],warnings,
+ return {...s.tree?{choices:filter.choices,incompatible:filter.incompatible}:{},settings:s,selected,members,noEligible,errors:[...new Set(errors)],warnings,
   counts:{nodes:selected.length,regions:new Set(selected.map(n=>n.region)).size}};
 }

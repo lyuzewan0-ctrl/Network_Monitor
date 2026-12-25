@@ -4,7 +4,7 @@ import {domainToASCII} from 'node:url';
 
 const b64=s=>Buffer.from(s,'utf8').toString('base64');
 const escape=encodeURIComponent;
-const reject=(reason,code)=>{throw Object.assign(Error(reason),{code});};
+const reject=(reason,code,category)=>{throw Object.assign(Error(reason),{code,category});};
 const text=v=>typeof v==='string'&&v.length>0&&v.isWellFormed()&&!/[\x00-\x1f\x7f\u2028\u2029]/.test(v);
 const auth=v=>text(v)?v:reject('缺少或无效认证');
 const ciphers=['aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305'];
@@ -12,7 +12,7 @@ export function endpoint(p){
  const h=p.server;
  if(!text(h)||!Number.isInteger(p.port)||p.port<1||p.port>65535)reject('端点无效');
  if(isIP(h)===6)return '['+h+']:'+p.port;
- if(!/^[a-z0-9._-]+$/i.test(h)||!domainToASCII(h))reject('主机格式不支持');
+ if(!/^[a-z0-9._-]+$/i.test(h)||!domainToASCII(h))reject('主机格式不支持',undefined,'exporter');
  return h+':'+p.port;
 }
 function keys(obj,allowed){
@@ -23,7 +23,7 @@ function keys(obj,allowed){
   'client-fingerprint':'TLS 指纹','grpc-opts':'gRPC','reality-opts':'Reality',multiplexing:'复用',obfs:'混淆',
   'handshake-mode':'握手模式','traffic-pattern':'流量模式',alpn:'ALPN'};
  const key=unknown.find(k=>Object.hasOwn(labels,k));
- reject(key?'当前格式尚未实现此字段 '+labels[key]:'含不支持的连接参数');
+ reject(key?'当前格式尚未实现此字段 '+labels[key]:'含不支持的连接参数',undefined,'exporter');
 }
 export function safeField(value){
  if(!text(value)||value.trim()!==value||/[,;#=\[\]"'\\]/.test(value))reject('字段含配置保留字符');
@@ -76,7 +76,7 @@ export function rocketOptions(p,chain=false,ini=true){
 }
 
 export function checkNode(p,c){
- if(!c.protocols.includes(p?.type))reject('当前格式尚未实现此协议','PROTOCOL_UNSUPPORTED');
+ if(!c.protocols.includes(p?.type))reject('当前格式尚未实现此协议','PROTOCOL_UNSUPPORTED','exporter');
  endpoint(p);
  if(!text(p.name))reject('名称无效');
  const base=['type','name','server','port'],tls=['sni','servername','skip-cert-verify','alpn'];
@@ -99,7 +99,7 @@ export function checkNode(p,c){
  if((['sing-box','xray'].includes(v)||loon)&&id)compatible.push('client-fingerprint');
  if(v==='sing-box'&&['vmess','vless','trojan','ss','tuic','hysteria','hysteria2'].includes(p.type))compatible.push('udp');
  if(id&&v==='surge'&&p.udp===true)compatible.push('udp'); // automatic relay for both protocols
- if(id&&loon&&p['client-fingerprint']!==undefined&&p['client-fingerprint']!=='chrome')reject('当前格式尚未实现此 TLS 指纹');
+ if(id&&loon&&p['client-fingerprint']!==undefined&&p['client-fingerprint']!=='chrome')reject('当前格式尚未实现此 TLS 指纹',undefined,'exporter');
  if(id&&loon||qx&&['vmess','vless','anytls','hysteria2'].includes(p.type)||v==='shadowrocket'&&['hysteria2','tuic'].includes(p.type))compatible.push('udp');
  if((id||p.type==='trojan')&&(loon||['sing-box','xray','stash'].includes(v))||v==='surge'&&p.type==='vless')compatible.push('grpc-opts');
  const rocket=c.validator==='shadowrocket'&&['vmess','vless'].includes(p.type);
@@ -108,12 +108,12 @@ export function checkNode(p,c){
  if(p.type==='mieru'){
   if(p.transport!=='TCP')reject('Mieru 需要明确的 TCP transport');
   auth(p.username);auth(p.password);
-  if(loon&&[p.username,p.password].some(t=>Buffer.byteLength(t)>64))reject('Mieru 认证超过 Loon 长度限制');
+  if(loon&&[p.username,p.password].some(t=>Buffer.byteLength(t)>64))reject('Mieru 认证超过 Loon 长度限制',undefined,'client');
   if(p.multiplexing!==undefined&&!/^MULTIPLEXING_(DEFAULT|OFF|LOW|MIDDLE|HIGH)$/.test(p.multiplexing))reject('Mieru 复用参数无效');
   if(p['handshake-mode']!==undefined&&!/^HANDSHAKE_(DEFAULT|STANDARD|NO_WAIT)$/.test(p['handshake-mode']))reject('Mieru 握手模式无效');
   if(c.validator==='shadowrocket'){
    safeField(p.username);safeField(p.password);
-   if(isIP(p.server)===6)reject('Mieru IPv6 写法待验证');
+   if(isIP(p.server)===6)reject('Mieru IPv6 写法待验证',undefined,'version');
   }
  }
  if(p.type==='hysteria'){
@@ -129,26 +129,26 @@ export function checkNode(p,c){
  if(p.type==='ssr'){
   auth(p.password);
   if(!['aes-128-cfb','aes-256-cfb','chacha20-ietf'].includes(p.cipher)||!['origin','auth_aes128_md5','auth_aes128_sha1','auth_sha1_v4'].includes(p.protocol)||
-    !['plain','http_simple','http_post','tls1.2_ticket_auth'].includes(p.obfs))reject('SSR 加密或混淆组合待验证');
+    !['plain','http_simple','http_post','tls1.2_ticket_auth'].includes(p.obfs))reject('SSR 加密或混淆组合待验证',undefined,'version');
   for(const k of ['obfs-param','protocol-param'])if(p[k]!==undefined)safeField(p[k]);
  }
  if(p.type==='ssh'){
   auth(p.username);
-  if(v==='surge'&&p['host-key']?.length!==1)reject('当前格式尚未实现多个 SSH 主机公钥');
+  if(v==='surge'&&p['host-key']?.length!==1)reject('当前格式尚未实现多个 SSH 主机公钥',undefined,'exporter');
   if(!Array.isArray(p['host-key'])||!p['host-key'].length||p['host-key'].some(k=>!text(k)||!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(k)||
     !Buffer.from(k.slice(12),'base64').subarray(0,19).equals(Buffer.from('0000000b7373682d6564323535313900000020','hex'))))reject('SSH 需要有效的固定主机公钥');
  }
  if(p.type==='snell'){
   auth(p.psk);
-  if(!(loon?[4,5]:v==='stash'?[4,5]:[1,2,3,4,5]).includes(p.version))reject('Snell 版本缺失或不支持');
+  if(!(loon?[4,5]:v==='stash'?[4,5]:[1,2,3,4,5]).includes(p.version))reject('Snell 版本缺失或不支持',undefined,'version');
  }
  if(id&&modern){
   if(p.network!=='grpc')rocketOptions(p,false,!['xray','sing-box','stash'].includes(v));
   else if(p.flow!==undefined||p['reality-opts']||p['ws-path']!==undefined||p['ws-headers']||p['client-fingerprint']||p.type==='vless'&&(p.cipher!==undefined||p.alterId!==undefined||p.encryption!==undefined))reject('gRPC 参数冲突');
-  if(p['reality-opts']&&p.alpn)reject('Reality 与 ALPN 组合待验证');
+  if(p['reality-opts']&&p.alpn)reject('Reality 与 ALPN 组合待验证',undefined,'version');
   if(p['reality-opts']&&['sing-box','xray'].includes(v)&&!p['client-fingerprint'])reject('Reality 需要显式 TLS 指纹');
  }
- if(p.type==='vmess'&&p.alterId&&(['xray','surge'].includes(v)||qx||loon&&p.network==='grpc'))reject('VMess 仅支持 AEAD');
+ if(p.type==='vmess'&&p.alterId&&(['xray','surge'].includes(v)||qx||loon&&p.network==='grpc'))reject('VMess 仅支持 AEAD',undefined,'client');
  if(p.type==='vmess'&&v==='surge'&&!['aes-128-gcm','chacha20-poly1305'].includes(p.cipher))reject('Surge 需要明确的 VMess 加密方式');
  if(p.type==='vmess'&&qx&&!['none','aes-128-gcm','chacha20-poly1305'].includes(p.cipher))reject('Quantumult X 需要明确的 VMess 加密方式');
  for(const k of ['tls','udp','skip-cert-verify'])if(p[k]!==undefined&&typeof p[k]!=='boolean')reject('布尔参数无效');
@@ -159,8 +159,8 @@ export function checkNode(p,c){
  if(p.alpn!==undefined&&(!Array.isArray(p.alpn)||!p.alpn.length||p.alpn.some(v=>!['h2','http/1.1','h3'].includes(v))))reject('ALPN 不支持');
  if((p.alpn||sni)&&!p.tls&&!['trojan','hysteria','hysteria2','anytls','tuic'].includes(p.type))reject('TLS 参数冲突');
  if(p.network==='grpc'){
-  if(v==='surge'&&!p.tls)reject('Surge gRPC 仅支持 TLS 子集');
-  if(!compatible.includes('grpc-opts'))reject('当前格式尚未实现 gRPC');
+  if(v==='surge'&&!p.tls)reject('Surge gRPC 仅支持 TLS 子集',undefined,'client');
+  if(!compatible.includes('grpc-opts'))reject('当前格式尚未实现 gRPC',undefined,'exporter');
   keys(p['grpc-opts'],['grpc-service-name']);
   const service=p['grpc-opts']['grpc-service-name'];
   if(!text(service)||!/^[A-Za-z0-9_.-]+$/.test(service))reject('gRPC 服务名无效');
@@ -191,7 +191,7 @@ export function uri(p,rocket=false){
   return 'socks://'+b64(p.username+':'+p.password+'@'+server)+'?method=auto'+tag;
  }
  if(['anytls','tuic'].includes(p.type)||rocket&&p.type==='hysteria2'){
-  if(rocket&&alpn&&(p.type!=='tuic'||p.alpn.length!==1))reject('当前格式尚未实现此 ALPN 组合');
+  if(rocket&&alpn&&(p.type!=='tuic'||p.alpn.length!==1))reject('当前格式尚未实现此 ALPN 组合',undefined,'exporter');
   const q=new URLSearchParams({insecure:'0'});
   if(sni)q.set(rocket&&p.type==='hysteria2'?'peer':'sni',sni);
   if(alpn)q.set('alpn',alpn);

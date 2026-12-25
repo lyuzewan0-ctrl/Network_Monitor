@@ -18,7 +18,7 @@ test('native profile matrix in isolated desktop and mobile browsers',{skip:!exec
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']});
  t.after(()=>browser.close());
- const page=await browser.newPage({acceptDownloads:true});
+ const page=await browser.newPage({locale:'zh-CN',acceptDownloads:true});
  const origin='http://127.0.0.1:'+f.ports.web,errors=[];
  page.setDefaultTimeout(16000);
  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')||r.request().url().startsWith('blob:')?r.continue():r.abort());

@@ -251,3 +251,22 @@ test('resource pressure, shared probe leases and independent entries',async t=>{
   release();await blocked;
   assert.deepEqual(order,['first','second']);
 });
+
+test('older weighted requests get capacity before new arrivals and cancelled waiters release it',async t=>{
+  const {ProbeCoordinator}=await import('../probe-coordinator.mjs');
+  const a=new ProbeCoordinator('ordinary',':memory:');
+  t.after(()=>a.close());
+  a.db.prepare('INSERT INTO loads VALUES(?,?,?)').run('chain',3,Date.now()+30000);
+  const release=await a.acquire('held');
+  const order=[];
+  const older=a.acquire('quality',undefined,3).then(done=>{order.push('older');done();});
+  const cancel=new AbortController();
+  const pending=a.acquire('cancelled',cancel.signal);
+  cancel.abort();
+  await assert.rejects(pending,{name:'AbortError'});
+  release();
+  await Promise.all([older,...Array.from({length:8},(_,i)=>a.run('new'+i,()=>order.push(i)))]);
+  assert.equal(order[0],'older');
+  assert.equal(order.length,9);
+  for(const table of ['jobs','waiting'])assert.equal(a.db.prepare('SELECT count(*) n FROM '+table).get().n,0);
+});

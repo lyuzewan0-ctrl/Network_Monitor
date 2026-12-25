@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { StabilityStore, DB_FILE } from './stability-store.mjs';
 import { snapshot, csv, WINDOWS } from './stability-analysis.mjs';
-import {poolRequest} from './pool-management.mjs';
+import {poolRequest,poolHistory} from './pool-management.mjs';
 import { Rotation } from './rotation.mjs';
 import { Geolocation } from './geolocation.mjs';
 import {campaignReport} from './geo-campaign.mjs';
@@ -48,6 +48,7 @@ for(const route of ['/','/chain','/subscriptions','/history'])assets.set(route,[
 for(const file of ['node-filter','filter-editor','selection-tree','selection-editor'])
  assets.set('/'+file+'.mjs',[file+'.mjs','text/javascript; charset=utf-8']);
 assets.set('/pool-draft.mjs',['pool-draft.mjs','text/javascript; charset=utf-8']);
+assets.set('/pool-insights.mjs',['pool-insights.mjs','text/javascript; charset=utf-8']);
 assets.set('/pool.mjs',['pool.mjs','text/javascript; charset=utf-8']);
 assets.set('/pool.css',['pool.css','text/css; charset=utf-8']);
 assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf-8']);
@@ -91,6 +92,15 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       const url = new URL(req.url, 'http://127.0.0.1');
       if(req.method==='GET'&&url.pathname==='/api/connectivity')return send(200,JSON.stringify(await connectivityReport(url)),{'Content-Type':'application/json; charset=utf-8'});
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
+      if(req.method==='GET'&&url.pathname==='/api/pool-history'){
+        const scope=url.searchParams.get('scope'),window=url.searchParams.get('window');
+        const back=scope==='chain'?url.searchParams.get('back'):null;
+        if(!['ordinary','chain'].includes(scope)||!Object.hasOwn(WINDOWS,window)||
+           scope==='chain'&&(!back||back.length>200))return send(400,'INVALID_FILTER');
+        const options={scope,window,back};
+        const result=reports?await readReport('pool-history',options):poolHistory(rotation,options,poolChainFile);
+        return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
+      }
       if(url.pathname==='/api/pool'){
         let input=null;
         if(req.method==='POST'){

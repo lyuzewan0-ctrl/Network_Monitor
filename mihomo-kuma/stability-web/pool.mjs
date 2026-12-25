@@ -1,6 +1,10 @@
 import {draftOf,applyStep} from './pool-draft.mjs';
+import {emptyFilter,needsDownloads} from './node-filter.mjs';
+import {filterEditor,savedFilter} from './filter-editor.mjs';
+import {compareRows,insight,matches,periods,quickOptions,scoreIndex,sortOptions,speedIndex,summaryButton,performanceDetails} from './pool-insights.mjs';
 import {msg,locale} from './i18n.mjs';
 const t={
+  actual:msg('pool.actual'),
   queue:msg('pool.queue'),
   copy:msg('pool.copy'),
   save:msg('pool.save'),
@@ -113,16 +117,164 @@ const date=at=>new Date(at).toLocaleString(locale,{hour12:false});
 const errors={POOL_OFFLINE:t.offline,POOL_STALE:t.stale,POOL_BUSY:t.busy,POOL_PROTECTED:t.protected,
   POOL_CAPACITY:t.capacity,POOL_UNCHANGED:t.same,POOL_REPLACE:t.mismatch};
 const unique=items=>[...new Set(items.filter(Boolean))].sort();
-export function openPool(scope,json,initial,onChange){
+export function openPool(scope,json,initial,onChange,options){
   const chain=scope==='chain',url='/api/pool?scope='+scope;
   const dialog=el('dialog',null,'pool-dialog'),head=el('header'),body=el('div',t.loading,'pool-body');
   const foot=el('footer'),error=el('div',null,'pool-error'),impact=el('div',null,'pool-impact');
   const history=button(t.history,showHistory,'pool-history');
-  head.append(el('h2',t[scope]),history);
+  head.append(el('h2',t[scope]),history);history.disabled=true;
   dialog.setAttribute('aria-label',t[scope]);error.setAttribute('role','alert');impact.setAttribute('role','status');
   dialog.append(head,body,impact,error,foot);document.body.append(dialog);dialog.showModal();
-  let data,d,nodes,backs,queue,exit='',steps=[],selected=new Set(),drag,revision=0,timer,saving=false;
-  let query='',region='',source='',filter='',view='',more=false,historyOpen=false,limit=[80,80];
+  let data,d,nodes,backs,queue,exit=options.back||'',steps=[],selected=new Set(),drag,revision=0,timer,saving=false;
+  let query='',region='',source='',filter='',view='',historyOpen=false,limit=[80,80];
+  let period=options.period||'6h',conditions={...emptyFilter(),days:savedFilter(scope).days};
+  const excellent=savedFilter('excellent');
+  let quick='',sort='',dir=1,live,past,speeds,stale=false,failed=false,waiting=false;
+  let fetcher,refreshTimer,redraw,statBar,detail,metricRows=new Map(),focusSelection=false;
+  const selectedGroups=new Map();
+  const targets=new Map();
+  const periodLabel=()=>periods.find(([key])=>key===period)[1];
+  const performanceFor=id=>{
+    if(!metricRows.has(id)){
+      const f=id.split('::')[0];
+      metricRows.set(id,insight({scope,id,key:chain?targets.get(id):f,front:nodes.get(f),
+        current:original.has(id),live,past,speeds}));
+    }
+    return metricRows.get(id);
+  };
+  function updateStats(){
+    if(!statBar)return;
+    const stamp=live?new Date(live.at).toLocaleTimeString(locale,{hour12:false}):'';
+    statBar.textContent=[chain?t.actual:'',msg('pool.summary',{period:periodLabel(),days:conditions.days}),
+      stale?msg('pool.staleData'):failed?msg('pool.failedData'):waiting?msg('pool.pendingData'):stamp].filter(Boolean).join(' · ');
+    statBar.classList.toggle('pool-warning',failed||stale);
+  }
+  function stopMetrics(){
+    clearTimeout(refreshTimer);fetcher?.abort();
+  }
+  function autoRefresh(){
+    if(!document.hidden&&dialog.open&&!saving&&!historyOpen&&!detail&&!drag&&!options.paused()&&!selected.size){
+      void loadMetrics(true);
+    }else if(dialog.open)refreshTimer=setTimeout(autoRefresh,15000);
+  }
+  const historyCache=new Map();
+  let speedFailed=false,historyFailed=false;
+  async function loadMetrics(force=false){
+    stopMetrics();
+    const {signal}=fetcher=new AbortController();
+    const params=new URLSearchParams({scope,window:period,back:exit});
+    const loadPast=!chain||exit&&!backs.get(exit)?.missing;
+    const cached=historyCache.get(String(params));
+    const recent=value=>!force&&value&&Date.now()-value<60000;
+    waiting=true;failed=stale=speedFailed=historyFailed=false;updateStats();
+    const report=recent(live?.at)?Promise.resolve(live):options.snapshot(scope,period,signal).then(scoreIndex);
+    const quality=recent(speeds?.now)?Promise.resolve(speeds):options.quality(conditions.days).then(speedIndex);
+    const history=!loadPast?Promise.resolve({basis:data.basis,rows:[]}):recent(cached?.now)?
+      Promise.resolve(cached):json('/api/pool-history?'+params,undefined,signal);
+    const active=Promise.allSettled([report,quality]).then(([snapshot,downloads])=>{
+      if(signal.aborted||!dialog.open)return;
+      live=snapshot.value;speeds=downloads.value;
+      speedFailed=downloads.status==='rejected';
+      stale=!!live&&(chain?live.batchId!==data.batchId:live.scores.size!==original.size||
+        [...original].some(k=>!live.scores.has(k)||nodes.get(k)?.configVersion&&
+          live.scores.get(k).configVersion!==nodes.get(k).configVersion));
+      if(stale)live=null;
+      // Don't hold the active pane behind a long cold read of inactive history.
+      if(!force&&live&&!past&&!quick&&!sort&&!conditions.conditions.length){
+        metricRows.clear();requestAnimationFrame(()=>{
+          if(waiting&&!signal.aborted&&!historyOpen&&!drag)redraw?.();
+        });
+      }
+    });
+    const [result]=await Promise.allSettled([history,active]);
+    if(signal.aborted||!dialog.open)return;
+    waiting=false;historyFailed=result.status==='rejected';
+    failed=!live||historyFailed||speedFailed;
+    stale||=!!result.value&&result.value.basis!==data.basis;
+    if(stale){past=live=speeds=null;historyCache.clear();}
+    else if(result.value){
+      if(historyCache.size>=4)historyCache.delete(historyCache.keys().next().value);
+      historyCache.set(String(params),result.value);
+      past=new Map(result.value.rows.map(n=>[n.id,n]));
+    }else past=null;
+    metricRows.clear();updateStats();
+    if(!historyOpen&&!drag)redraw?.();
+    if(!stale)refreshTimer=setTimeout(autoRefresh,60000);
+  }
+  function popup(title){
+    const panel=detail=el('dialog',null,'pool-popup');
+    const header=el('header'),close=button('×',()=>panel.close());
+    close.setAttribute('aria-label',t.cancel);
+    header.append(el('h2',title),close);
+    panel.setAttribute('aria-label',title);
+    panel.append(header);dialog.append(panel);
+    panel.onclose=()=>{panel.remove();detail=null;};
+    panel.showModal();
+    return panel;
+  }
+  function inspect(id,title){
+    const panel=popup(chain?name(id):title),row=performanceFor(id);
+    performanceDetails(panel,row,chain?t.actual:msg('workspace.singleHopMonitoring'),periodLabel(),conditions.days);
+    if(!chain)return;
+    const f=nodes.get(id.split('::')[0]);
+    if(!f)return;
+    const key=f.ordinaryKey??f.key;
+    const ref=el('details',null,'pool-reference');
+    ref.append(el('summary',msg('pool.reference')));
+    panel.append(ref);
+    ref.ontoggle=async()=>{
+      if(!ref.open||ref.childElementCount>1)return;
+      const note=el('p',t.loading);ref.append(note);
+      try{
+        const single=scoreIndex(await options.snapshot('ordinary',period,fetcher.signal));
+        if(!panel.open)return;
+        const score=single.scores.get(key);
+        const reference=insight({scope:'ordinary',key,front:score??single.queue.get(key),current:!!score,live:single,speeds});
+        note.remove();
+        performanceDetails(ref,reference,msg('pool.reference'),periodLabel(),conditions.days);
+      }catch{note.textContent=msg('pool.failedData');}
+    };
+  }
+  function filters(){
+    const panel=popup(t.filters),tools=el('div',null,'pool-options'),advanced=el('div');
+    const field=(title,items,value)=>{
+      const label=el('label',title),pick=picker(title,items,value);
+      label.append(pick);tools.append(label);return pick;
+    };
+    const windowPick=field(msg('workspace.analysisWindow'),periods,period);
+    const preset=field(msg('pool.quick'),quickOptions,quick);
+    const order=field(msg('pool.sort'),sortOptions,sort);
+    const direction=field(msg('pool.direction'),[['1',msg('pool.asc')],['-1',msg('pool.desc')]],dir);
+    order.onchange=()=>{direction.value=['availability','avg','coverage','tests','samples','successRate','lastAt','downloadScore'].includes(order.value)?'-1':'1';};
+    const by=key=>unique(data.nodes.map(n=>n[key])).map(v=>[v,v]);
+    const origin=field(msg('node_filter.source'),[['',t.source],...by('sourceName')],source);
+    const area=field(msg('node_filter.region'),[['',t.regions],...by('region')],region);
+    const status=field(msg('presentation.status'),[['',t.all],...choices(['pinned','free','available','paused','excluded','missing'])],filter);
+    const editor=filterEditor(advanced,{scope:'pool',value:conditions,ip:options.ip,
+      available:key=>data.nodes.map(n=>performanceFor(idFor(n.key)).values[key]),onChange:syncDays});
+    function syncDays(){
+      const fixed=['excellent','poor'].includes(preset.value)&&needsDownloads(excellent);
+      const control=advanced.querySelector('.filter-bar:last-of-type select');
+      if(control){control.disabled=fixed;control.value=String(fixed?excellent.days:editor.get().days);}
+    }
+    preset.onchange=syncDays;syncDays();
+    const apply=clear=>{
+      const next=clear?emptyFilter():editor.get();
+      quick=clear?'':preset.value;sort=clear?'':order.value;dir=Number(direction.value);
+      source=clear?'':origin.value;region=clear?'':area.value;filter=clear?'':status.value;
+      if(clear){query='';view='';focusSelection=false;}
+      const nextPeriod=clear?options.period||'6h':windowPick.value;
+      if(['excellent','poor'].includes(quick)&&needsDownloads(excellent))next.days=excellent.days;
+      if(nextPeriod!==period){live=past=null;period=nextPeriod;}
+      if(next.days!==conditions.days)speeds=null;
+      conditions=next;metricRows.clear();
+      panel.close();limit=[80,80];render();
+      if(!live||!past||!speeds||failed)void loadMetrics();
+    };
+    const actions=el('footer');
+    actions.append(button(msg('pool.resetView'),()=>apply(true)),button(t.applyNow,()=>apply(false),'pool-primary'));
+    panel.append(tools,advanced,el('small',msg('pool.scopeHint')),actions);
+  }
   const idFor=(key,b=exit)=>chain?key+'::'+b:key;
   const available=id=>{
     const [f,b]=id.split('::');
@@ -141,7 +293,8 @@ export function openPool(scope,json,initial,onChange){
   const request=()=>({action:'edit',basis:data.basis,steps});
   const fail=e=>error.replaceChildren(el('span',errors[e.message]??t.invalid),button(t.refresh,()=>load([])));
   async function load(keys,saved=false){
-    revision++;clearTimeout(timer);steps=[];reset();historyOpen=false;error.replaceChildren();
+    revision++;clearTimeout(timer);stopMetrics();steps=[];reset();historyOpen=false;error.replaceChildren();
+    selectedGroups.clear();targets.clear();historyCache.clear();metricRows.clear();live=past=speeds=null;
     try{
       data=await json(url);
       nodes=new Map(data.nodes.map(n=>[n.key,n]));
@@ -153,15 +306,21 @@ export function openPool(scope,json,initial,onChange){
         if(!backs.has(b))backs.set(b,{name:t.missing+' · '+b.slice(-6),missing:true});
       }
       const current=new Map(data.current);
+      for(const [key,id] of current)targets.set(id,key);
       const ids=keys.map(k=>current.get(k)??k);
       if(chain)exit=ids.find(k=>k.includes('::'))?.split('::')[1]??ids.find(k=>backs.has(k))??
         (backs.has(exit)?exit:data.members[0]?.split('::')[1]??backs.keys().next().value??'');
       for(const k of ids){
         const id=chain&&nodes.has(k)&&exit?idFor(k):k;
-        if(d.members.has(id)||available(id))selected.add(id);
+        if(!d.members.has(id)&&!available(id))continue;
+        const b=chain?id.split('::')[1]:'';
+        if(!selectedGroups.has(b))selectedGroups.set(b,new Set());
+        selectedGroups.get(b).add(id);
       }
-      if(saved){view='';query='';source='';region='';filter='';}
-      render();
+      selected=selectedGroups.get(exit)??new Set();
+      focusSelection=selected.size>0;
+      if(saved){view='';query='';source='';region='';filter='';quick=sort='';conditions=emptyFilter();}
+      history.disabled=false;waiting=true;render();void loadMetrics();
       if(saved)impact.prepend(el('strong',t.saved+' · '));
     }catch(e){fail(e);}
   }
@@ -170,28 +329,28 @@ export function openPool(scope,json,initial,onChange){
     try{
       applyStep(d,step,env());
       const positions=[...body.querySelectorAll('.pool-list')].map(n=>n.scrollTop);
-      steps.push(step);selected.clear();render();preview();
+      steps.push(step);selected.clear();focusSelection=false;render();preview();
       body.querySelectorAll('.pool-list').forEach((n,i)=>n.scrollTop=positions[i]??0);
     }catch(e){replay();fail(e);}
   }
   function replay(){
     d=draftOf(data);
     for(const step of steps)applyStep(d,step,env());
-    reset();render();preview();
+    reset();focusSelection=false;render();preview();
   }
   function undo(){
     if(!steps.length||saving)return;
     steps.pop();historyOpen=false;replay();
   }
   const onKey=e=>{
-    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey&&
+    if(!detail&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey&&
       !(e.target.matches('input[type=search],input[type=text]')&&e.target.value)){
       e.preventDefault();undo();
     }
   };
   document.addEventListener('keydown',onKey);
   dialog.oncancel=e=>{if(saving)e.preventDefault();};
-  dialog.onclose=()=>{document.removeEventListener('keydown',onKey);clearTimeout(timer);revision++;dialog.remove();};
+  dialog.onclose=()=>{stopMetrics();document.removeEventListener('keydown',onKey);clearTimeout(timer);revision++;dialog.remove();};
   function preview(){
     const id=++revision;
     clearTimeout(timer);error.replaceChildren();
@@ -246,29 +405,26 @@ export function openPool(scope,json,initial,onChange){
     }
     const toolbar=el('div',null,'pool-tools'),search=el('input');
     search.type='search';search.placeholder=t.search;search.value=query;search.setAttribute('aria-label',t.search);
-    search.oninput=()=>{query=search.value;reset();draw();};
+    search.oninput=()=>{query=search.value;focusSelection=false;reset();draw();};
     if(chain){
       const counts=new Map();
       for(const id of d.members){const k=id.split('::')[1];counts.set(k,(counts.get(k)??0)+1);}
-      const options=[...backs].map(([k,n])=>[k,(d.exits.has(k)?'★ ':'')+n.name+' · '+(counts.get(k)??0)]);
+      const options=[...backs].map(([k,n])=>[k,(d.exits.has(k)?'★ ':'')+n.name+' · '+(counts.get(k)??0)+
+        (selectedGroups.get(k)?.size?'  ✓ '+selectedGroups.get(k).size:'')]);
       const group=picker(t.chooseBack,options,exit);
-      group.className='pool-exit';group.onchange=()=>{exit=group.value;reset();render();};
+      group.className='pool-exit';group.onchange=()=>{
+        selectedGroups.set(exit,selected);exit=group.value;selected=selectedGroups.get(exit)??new Set();
+        past=null;metricRows.clear();focusSelection=selected.size>0;limit=[80,80];waiting=true;render();void loadMetrics();
+      };
       toolbar.append(group);
     }
-    toolbar.append(search,button(t.filters+(source||region||filter?' •':''),()=>{more=!more;render();},more?'pool-on':''));
-    body.append(toolbar);
-    if(more){
-      const tools=el('div',null,'pool-tools');
-      const field=(title,items,value,apply)=>{
-        const pick=picker(title,items,value);
-        pick.onchange=()=>{apply(pick.value);reset();render();};tools.append(pick);
-      };
-      const by=key=>unique(data.nodes.map(n=>n[key])).map(v=>[v,v]);
-      field(t.source,[['',t.source],...by('sourceName')],source,v=>source=v);
-      field(t.regions,[['',t.regions],...by('region')],region,v=>region=v);
-      field(t.all,[['',t.all],...choices(['pinned','free','available','paused','excluded','missing'])],filter,v=>filter=v);
-      body.append(tools);
-    }
+    const active=!!(source||region||filter||quick||sort||conditions.conditions.length);
+    toolbar.append(search,button(t.filters+(active?' •':''),filters,active?'pool-on':''));
+    const strip=el('div',null,'pool-strip');
+    statBar=button('',()=>loadMetrics(true),'pool-stamp');statBar.title=msg('pool.refreshStats');updateStats();
+    strip.append(statBar,el('span',msg('pool.detailsHint')));
+    if(quick)strip.append(button(quickOptions.find(([k])=>k===quick)[1]+' ×',()=>{quick='';render();},'pool-on'));
+    body.append(toolbar,strip);
     const board=el('div',null,'pool-board'),actions=el('div',null,'pool-actions');
     const lists=[0,1].map(()=>el('section',null,'pool-pane'));
     const arrows=el('div',null,'pool-arrows');
@@ -296,7 +452,8 @@ export function openPool(scope,json,initial,onChange){
         const ids=[...d.members].filter(id=>id.endsWith('::'+exit)).map(id=>idFor(id.split('::')[0],dest))
           .filter(id=>!d.members.has(id)&&!blocked(id));
         if(!ids.length){copy.value='';error.textContent=t.noCopy;return;}
-        exit=dest;change({action:'add',ids});
+        selectedGroups.set(exit,selected);exit=dest;selected=selectedGroups.get(exit)??new Set();
+        past=null;metricRows.clear();waiting=true;change({action:'add',ids});void loadMetrics();
       };
       const follow=picker(msg('tree_ui.followClient'),[['manual',msg('tree_ui.doNotFollow')],['verge','Clash Verge'],['flclash','FlClash']],d.client);
       const group=el('input');group.type='text';group.placeholder=msg('workspace.followPolicyGroup');group.value=d.followGroup;group.maxLength=256;group.hidden=d.client==='manual';
@@ -310,36 +467,47 @@ export function openPool(scope,json,initial,onChange){
       const rows=[[],[]],needle=query.trim().toLocaleLowerCase();
       for(const id of all){
         if(chain&&!exit)break;
-        const f=id.split('::')[0],n=nodes.get(f),live=d.members.has(id);
-        if(!live&&backs.get(exit)?.missing&&!blocked(id))continue;
+        if(focusSelection&&!selected.has(id))continue;
+        const f=id.split('::')[0],n=nodes.get(f),member=d.members.has(id);
+        if(!member&&backs.get(exit)?.missing&&!blocked(id))continue;
         if(source&&n?.sourceName!==source||region&&n?.region!==region)continue;
         if(needle&&![n?.name??name(id),n?.sourceName,n?.region,n?.protocol].join(' ').toLocaleLowerCase().includes(needle))continue;
-        if(live){
+        if(member){
           if(filter==='pinned'&&!d.pins.has(id)||filter==='free'&&d.pins.has(id))continue;
         }else{
           if(view==='queue'&&(!queue.has(f)||blocked(id))||view==='holds'&&!blocked(id))continue;
           if(filter==='available'&&blocked(id)||['paused','excluded','missing'].includes(filter)&&kind(id)!==filter)continue;
         }
-        rows[+!live].push(id);
+        if((quick||conditions.conditions.length)&&
+          (waiting||stale||(!live&&original.has(id))||(historyFailed&&!original.has(id))||
+            speedFailed&&(needsDownloads(conditions)||['slow','none'].includes(quick)||
+              ['excellent','poor'].includes(quick)&&needsDownloads(excellent))||
+            !matches(performanceFor(id),quick,conditions,excellent)))continue;
+        rows[+!member].push(id);
       }
       if(view==='queue')rows[1].sort((a,b)=>queue.get(a.split('::')[0])-queue.get(b.split('::')[0]));
+      if(sort)for(const list of rows)list.sort((a,b)=>compareRows(performanceFor(a),performanceFor(b),sort,dir));
+      const visible=new Set(rows.flat());
       const move=(side,ids)=>{if(ids.length)change({action:side?'add':'remove',ids});};
       function controls(){
-        const a=left(),b=right(),ready=b.filter(k=>!blocked(k)),held=b.filter(blocked);
+        const a=left().filter(id=>visible.has(id)),b=right().filter(id=>visible.has(id)),ready=b.filter(k=>!blocked(k)),held=b.filter(blocked);
         const add=button('←',()=>move(1,ready),'pool-add'),out=button('→',()=>move(0,a),'pool-remove');
         for(const [btn,label,count] of [[add,t.add,ready.length],[out,t.remove,a.length]]){
           btn.title=label;btn.disabled=!count;btn.setAttribute('aria-label',label);
         }
         arrows.replaceChildren(add,out);actions.replaceChildren();
-        if(!selected.size)return;
-        actions.append(button(msg('pool.nSelected',{count:selected.size})+' ×',()=>{reset();draw();}));
+        if(!selected.size&&!focusSelection)return;
+        const shown=a.length+b.length;
+        actions.append(button(msg('pool.nSelected',{count:shown})+(selected.size>shown?' / '+selected.size:'')+' ×',()=>{focusSelection=false;reset();draw();}));
+        actions.append(button(focusSelection?msg('pool.showAll'):msg('pool.activeView'),()=>{focusSelection=!focusSelection;draw();},focusSelection?'pool-on':''));
+        if(!shown)return;
         const commands=[['',t.moreActions]];
         if(a.some(k=>!d.pins.has(k)))commands.push(['pin',t.pin]);
         if(a.some(k=>d.pins.has(k)))commands.push(['unpin',t.unpin]);
         if(a.length)commands.push(['pause',t.pause]);
         const restorable=held.filter(k=>!d.holds.get(k)?.reserve||available(k));
         if(restorable.length)commands.push(['restore',t.restore]);
-        if([...selected].some(k=>kind(k)!=='excluded'))commands.push(['exclude',t.exclude]);
+        if([...a,...b].some(k=>kind(k)!=='excluded'))commands.push(['exclude',t.exclude]);
         const menu=picker(t.moreActions,commands,'');
         menu.onchange=()=>{
           const action=menu.value;
@@ -350,7 +518,7 @@ export function openPool(scope,json,initial,onChange){
             actions.replaceChildren(minutes,el('span',t.minutes),button(t.applyNow,()=>{
               if(minutes.reportValidity())change({action,ids:a,minutes:minutes.valueAsNumber});
             }),button('×',controls));
-          }else change({action,ids:action==='restore'?restorable:action==='exclude'?[...selected]:a});
+          }else change({action,ids:action==='restore'?restorable:action==='exclude'?[...a,...b]:a});
         };
         actions.append(menu);
       }
@@ -366,7 +534,7 @@ export function openPool(scope,json,initial,onChange){
         bar.append(select);
         if(side){
           const pick=picker(t.stock,[['',t.allStock],['queue',t.queue],['holds',t.holds]],view);
-          pick.onchange=()=>{view=pick.value;reset();draw();};bar.append(pick);
+          pick.onchange=()=>{view=pick.value;focusSelection=false;reset();draw();};bar.append(pick);
         }else bar.append(el('strong',t.members));
         bar.append(el('b',ids.length));pane.replaceChildren(bar,list);
         for(const id of ids.slice(0,limit[side])){
@@ -377,13 +545,17 @@ export function openPool(scope,json,initial,onChange){
           row.title=title+' · '+sub;info.append(el('strong',tag+title),el('small',sub));row.append(info);
           row.draggable=!blocked(id);
           row.ondragstart=e=>{
-            drag={side,ids:selected.has(id)?(side?right():left()).filter(k=>!blocked(k)):[id]};
+            drag={side,ids:selected.has(id)?(side?right():left()).filter(k=>visible.has(k)&&!blocked(k)):[id]};
             e.dataTransfer.setData('text/plain',title);e.dataTransfer.effectAllowed='move';
           };
-          row.ondragend=()=>{drag=null;};
-          list.append(row);
+          row.ondragend=()=>{drag=null;if(!waiting&&list.querySelector('.pool-metrics:disabled'))draw();};
+          const line=el('div',null,'pool-line');
+          const pending=waiting&&!(original.has(id)?live:past);
+          const unavailable=stale||(!waiting&&(original.has(id)?!live:historyFailed));
+          line.append(row,summaryButton(performanceFor(id),title,()=>inspect(id,title),pending,unavailable));
+          list.append(line);
         }
-        if(!ids.length)list.append(el('p',side||needle||filter?t.none:t.emptyLeft));
+        if(!ids.length)list.append(el('p',side||needle||active||focusSelection?t.none:t.emptyLeft));
         if(ids.length>limit[side])list.append(button(t.larger,()=>{limit[side]+=80;draw();}));
         pane.ondragover=e=>{if(drag&&drag.side!==side){e.preventDefault();pane.classList.add('pool-drop');}};
         pane.ondragleave=()=>pane.classList.remove('pool-drop');
@@ -396,7 +568,7 @@ export function openPool(scope,json,initial,onChange){
       }
       controls();
     }
-    draw();
+    redraw=draw;draw();
   }
   let original=new Set();
   load(initial);

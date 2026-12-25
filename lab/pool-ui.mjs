@@ -31,14 +31,32 @@ c.init(meta);c.updateMetadata(meta);
 const draft={basis:managePool(c,true).basis,action:'add',ids:['Entry0::Exit0','Entry1::Exit0']};
 const {token,at}=managePool(c,true,draft);
 managePool(c,true,{...draft,token,at});
-const server=createServer(store,{poolChainFile:file,chainReader:o=>chainReport(o,file)});
+store.meta('sources',{version:2,nodes:Object.fromEntries(fronts.map(n=>[n.key,n]))});
+chainStore.start();
+const pairs=c.batch().targets;
+const samples=(db,nodes)=>{
+  const now=Date.now(),round='demo';
+  nodes.forEach((n,i)=>{
+    const id=db.begin({...n,id:n.key},'local',round,now);
+    db.complete(id,{code:'HTTP_204_VERIFIED',phase:'evidence',up:true,detectedAt:now,ping:80+i*44});
+    if(db===chainStore)db.db.prepare('INSERT INTO chain_observations VALUES(?,?,?)').run(id,c.batch().id,'sample');
+  });
+  db.confirm(round);
+};
+samples(store,fronts.slice(0,11));
+samples(chainStore,[...pairs,c.pair(meta,'Entry3','Exit0')]);
+const speed=(kind,n,i)=>({kind,id:kind+':'+n.key,configVersion:n.configVersion,name:n.name,
+  tests:3,count:3,attempts:3,avg:18+i*4,effectiveAvg:18+i*4,downloadScore:75,successRate:1,zeroFailures:true});
+const quality={read:()=>({now:Date.now(),config:{dailyMiB:100},schedule:[],runs:[],used:0,
+  nodes:[...fronts.slice(0,11).map((n,i)=>speed('ordinary',n,i)),...pairs.map((n,i)=>speed('chain',n,i))]})};
+const server=createServer(store,{poolChainFile:file,chainReader:o=>chainReport(o,file),quality});
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
 let browser;
 try{
   browser=await chromium.launch({channel:'chrome',headless:true});
   for(const lang of ['zh-CN','en'])for(const width of [320,390,1440]){
     const page=await browser.newPage({locale:lang,viewport:{width,height:width===320?640:900}});
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(15000);
     const errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
     for(const scope of ['ordinary','chain']){
@@ -50,12 +68,43 @@ try{
       async function check(step){
         await dialog.locator('.pool-error:empty').waitFor({state:'attached'});
         assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1&&
-          [...d.querySelectorAll('.pool-body,footer,.pool-line,.pool-list')].every(e=>e.scrollWidth<=e.clientWidth+1)&&
+          [...d.querySelectorAll('.pool-body,footer,.pool-line,.pool-list,.pool-popup,.pool-metrics')].every(e=>e.scrollWidth<=e.clientWidth+1)&&
           !/\[\[|pool\.[a-z]/.test(d.textContent)),scope+' '+lang+' '+width+' '+step);
         if(process.env.POOL_SCREENSHOTS)await dialog.screenshot({path:join(process.env.POOL_SCREENSHOTS,[lang,width,scope,step].join('-')+'.png')});
       }
       await panes.nth(1).waitFor();
+      await dialog.locator('.pool-metrics.limited').first().waitFor();
+      await dialog.locator('.pool-metrics.history').first().waitFor();
       await check('members');
+      assert.match(await panes.first().locator('.pool-metrics').first().innerText(),/80 ms/);
+      assert.ok(await panes.nth(1).locator('.pool-metrics.history').count());
+      await panes.first().locator('.pool-metrics').first().click();
+      if(scope==='chain'){
+        await dialog.locator('.pool-reference summary').click();
+        await dialog.locator('.pool-reference dl').first().waitFor();
+      }
+      await check('detail');
+      await page.keyboard.press('Escape');
+      await dialog.locator('.pool-tools button').first().click();
+      const popup=dialog.locator('.pool-popup');
+      await popup.locator('.pool-options select').nth(1).selectOption('slow');
+      await popup.locator('.pool-options select').nth(2).selectOption('avg');
+      await check('filters');
+      await popup.locator('footer .pool-primary').click();
+      await dialog.locator('.pool-strip .pool-on').waitFor();
+      assert.equal(await panes.first().locator('label').count(),scope==='chain'?2:3);
+      assert.ok(await dialog.locator('footer .pool-primary').isDisabled());
+      await dialog.locator('.pool-tools button').first().click();
+      await popup.locator('footer button').first().click();
+      await dialog.locator('.pool-popup').waitFor({state:'detached'});
+      if(scope==='chain'){
+        const group=dialog.locator('.pool-exit');
+        await group.selectOption('Exit1');
+        await dialog.locator('.pool-metrics.none:enabled').first().waitFor();
+        assert.equal(await dialog.locator('.pool-metrics.history').count(),0);
+        await group.selectOption('Exit0');
+        await dialog.locator('.pool-metrics.history').first().waitFor();
+      }
       if(fronts.length>200&&scope==='ordinary'){
         assert.equal(await panes.nth(1).locator('label').count(),80);
         await panes.nth(1).locator('.pool-bar input').check();
@@ -100,6 +149,16 @@ try{
       await page.waitForSelector('.pool-impact strong');
       await page.keyboard.press('Escape');
       assert.equal((scope==='chain'?managePool(c,true):managePool(engine,false)).members.length,scope==='chain'?2:8);
+      if(scope==='chain')await page.locator('#scope').selectOption('combinations');
+      await page.locator('#search').fill('Tokyo');
+      await page.locator('#grid tbody input[type=checkbox]').first().check();
+      await page.locator('#pool-manage').click();
+      await dialog.locator('.pool-line input:checked').waitFor();
+      assert.equal(await dialog.locator('.pool-line').count(),1);
+      assert.equal(await dialog.locator('.pool-line input:checked').count(),1);
+      await dialog.locator('.pool-remove').click();
+      assert.match(await dialog.locator('.pool-impact').innerText(),/−1/);
+      await page.keyboard.press('Escape');
       assert.deepEqual(errors,[]);
       console.log(lang,width,scope,'passed');
     }

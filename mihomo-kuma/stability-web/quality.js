@@ -138,6 +138,17 @@ function install(data){
     qualityDetails(pending.root,pending.row);
   }
 }
+// The dashboard and a pool dialog can request the same download window at
+// startup. Share one in-flight read, without installing dialog-only preferences.
+const downloads=new Map();
+export async function poolQuality(windowDays,fresh=false){
+  if(!fresh&&state?.days===windowDays&&Date.now()-refreshed<60000)return state;
+  if(!downloads.has(windowDays)){
+    const job=ui.json('/api/quality?days='+windowDays).finally(()=>downloads.delete(windowDays));
+    downloads.set(windowDays,job);
+  }
+  return downloads.get(windowDays);
+}
 export async function syncQuality(force=false){
   if(!ui||ui.view()==='subscriptions'||!force&&(document.hidden||ui.paused()||loading))return;
   const seq=++generation;
@@ -151,7 +162,7 @@ export async function syncQuality(force=false){
         status(brief);return;
       }
     }
-    const data=await ui.json('/api/quality?days='+windowDays);
+    const data=await poolQuality(windowDays,true);
     if(seq===generation)install({...data,days:windowDays});
   }catch{
     if(seq!==generation)return;

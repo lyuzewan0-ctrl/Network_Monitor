@@ -2,7 +2,9 @@ import {editRoster} from './pool-edit.mjs';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {digest} from './core.mjs';
-import {WINDOWS} from './stability-analysis.mjs';
+import {WINDOWS,analyzeNode,observationReader} from './stability-analysis.mjs';
+import {activeRules} from './manual-exclusions.mjs';
+import {versionFilter} from './observation-policy.mjs';
 import {ChainStore,CHAIN_DB} from './chain-store.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 import {groupsFor} from './chain-tree.mjs';
@@ -16,7 +18,7 @@ const actions=['add','remove','pin','unpin','pause','exclude','restore','mode','
 const requirePool=(ok,code='INVALID')=>{if(!ok)throw Error('POOL_'+code);};
 const distinct=a=>[...new Set(a)];
 const count=groups=>groups.reduce((n,g)=>n+g.count,0);
-const fields=({key,name,sourceName,region,protocol})=>({key,name,sourceName,region,protocol});
+const fields=({key,name,sourceName,region,protocol,ordinaryKey,configVersion})=>({key,name,sourceName,region,protocol,ordinaryKey,configVersion});
 const groupFor=(groups,k)=>groups.find(g=>g.key===k);
 const blocked=(model,id)=>Object.hasOwn(model.holds,id);
 const reserve=m=>reservations({pool:m});
@@ -60,7 +62,7 @@ function inventory(ctx,history){
   return {basis,mode,capacity,client:model.client,followGroup:model.followGroup,
     exits:model.groups.filter(g=>g.pinned).map(g=>g.key),members,pins,holds,omit,reserved:reserve(model),
     nodes:[...fronts.values()].map(fields),backs:[...backs.values()].map(fields),
-    current:chain?batch.targets.map(t=>[t.key,path(t)]):[],
+    batchId:batch?.id,current:chain?batch.targets.map(t=>[t.key,path(t)]):[],
     queue:chain?(s.frontQueue??[]).map(q=>q.key):ctx.p.queue,
     events:history.events.map(({selected,added,removed,...event})=>({...event,total:selected.length,
       selected:selected.slice(0,100),added:added.length,removed:removed.length})),undo:history.undo?.id,independent:!!s.settings?.preferences?.groups};
@@ -337,6 +339,53 @@ export function managePool(engine,chain,input=null,now=Date.now(),dependencies=(
   if(input?.token!==undefined)return store.transaction(run);
   store.db.exec('BEGIN');
   try{return run();}finally{store.db.exec('ROLLBACK');}
+}
+
+// Read only inactive identities for one group. Active scores are already supplied
+// by the dashboard. Never project a previous admission onto a new live member.
+export function poolHistory(rotation,{scope,window,back,check,now=Date.now()},file=CHAIN_DB,exclusionFile){
+  const chain=scope==='chain',duration=WINDOWS[window];
+  requirePool((chain||scope==='ordinary')&&Object.hasOwn(WINDOWS,window));
+  const store=chain?new ChainStore(file,{readOnly:true,exclusionFile}):rotation.store;
+  try{
+    store.db.exec('BEGIN');
+    const engine=chain?new ChainCampaign(store):rotation;
+    const {basis,model,fronts,backs,lookup}=context(engine,chain,now);
+    requirePool(!chain||backs.has(back));
+    const members=new Set(model.members),rows=[],start=now-duration;
+    const read=observationReader(store.db,{chain}),exclusions=activeRules(store);
+    const events=store.db.prepare('SELECT * FROM events WHERE at>? AND at<=?').all(start,now);
+    const delays=store.scheduleDelays(start,now);
+    const legacy=!chain&&store.meta('sources')?.version!==2;
+    const seen=chain&&store.db.prepare('SELECT 1 FROM records WHERE node_key=? LIMIT 1');
+    const byKey=Map.groupBy(events,e=>e.node_key),globalEvents=byKey.get(null)??[];
+    for(const [key,front] of fronts){
+      check?.();
+      const id=chain?pairId(key,back):key;
+      if(members.has(id))continue;
+      const target=lookup(id);
+      const records=read(target.key,start,now,legacy?null:versionFilter(target));
+      if(!records.length){
+        // A download window can extend beyond the stability window.
+        if(chain&&seen.get(target.key))rows.push({id,key:target.key,configVersion:target.configVersion});
+        continue;
+      }
+      const node=chain?engine.policyNode(target,{fronts:[front],backs:[backs.get(back)]}):target;
+      const boundaries=globalEvents.concat(byKey.get(target.key)??[]);
+      const score=analyzeNode({...node,active:false},records,boundaries,{now,duration,delays,exclusions});
+      if(!score.samples){
+        if(chain)rows.push({id,key:target.key,configVersion:target.configVersion});
+        continue;
+      }
+      const {failureRate,p95,riskScore,timeoutRate,samples,longestFailure,firstDetection,coverage}=score;
+      rows.push({id,key:target.key,configVersion:target.configVersion,failureRate,p95,riskScore,timeoutRate,
+        samples,longestFailure,firstDetection,coverage,lastAt:score.lastDetection?.at});
+    }
+    return {basis,now,rows};
+  }finally{
+    if(store.db.isTransaction)store.db.exec('ROLLBACK');
+    if(chain)store.close();
+  }
 }
 
 export function poolRequest(rotation,scope,input,file=CHAIN_DB){

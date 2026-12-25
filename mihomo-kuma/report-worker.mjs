@@ -2,6 +2,7 @@ import {ruleReport} from './rule-reports.mjs';
 import {parentPort,workerData} from 'node:worker_threads';
 import {StabilityStore} from './stability-store.mjs';
 import {snapshot} from './stability-analysis.mjs';
+import {poolHistory} from './pool-management.mjs';
 import {Rotation} from './rotation.mjs';
 import {chainReport} from './chain-api.mjs';
 import {historyReport} from './report-history.mjs';
@@ -17,6 +18,7 @@ parentPort.on('message',({id,kind,options,cancel})=>{
     options={...options,check};
     let value;
     if(kind==='rules')value=ruleReport(store,workerData.chain,options);
+    else if(kind==='pool-history')value=poolHistory(rotation,options,workerData.chain,workerData.stability);
     else if(kind==='analysis')value=snapshot(store,options);
     else if(kind==='rotation')value=rotation.report(Date.now(),options);
     else if(kind==='chain')value=chainReport({...options,exclusionFile:workerData.stability},workerData.chain);

@@ -129,12 +129,14 @@ export const evictionOrder = nodes => nodes.filter(n=>!n.insufficient).sort((a,b
 
 // The node/time index bounds the scan. Look up each version only once and
 // keep unversioned rows for legacy profiles without a version filter.
-export function observationReader(db) {
+export function observationReader(db,{chain=false}={}) {
   const select = 'SELECT r.id,r.round_id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version FROM records r ';
   const range = ' ON v.id=r.id WHERE r.node_key=? AND r.detected_at>? AND r.detected_at<=? ';
-  const order = ' ORDER BY r.detected_at,r.id';
+  const order = (chain?" AND EXISTS (SELECT 1 FROM chain_observations c WHERE c.id=r.id AND c.purpose='sample')":'')+
+    ' ORDER BY r.detected_at,r.id';
   const all = db.prepare(select+'LEFT JOIN record_versions v'+range+order);
-  const filtered = db.prepare(select+'CROSS JOIN record_versions v'+range+'AND v.config_version IN (SELECT value FROM json_each(?))'+order);
+  const filtered = db.prepare(select+'CROSS JOIN record_versions v'+(chain?' INDEXED BY record_versions_config':'')+
+    range+'AND v.config_version IN (SELECT value FROM json_each(?))'+order);
   return (key,since,end,filter)=>filter==null?all.all(key,since,end):filtered.all(key,since,end,filter);
 }
 

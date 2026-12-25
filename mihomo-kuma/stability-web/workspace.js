@@ -1,7 +1,7 @@
 import {openPool} from './pool.mjs';
 import {reportLabel,sourceLabel} from './report-labels.mjs';
 import {msg,locale,number} from './i18n.mjs';
-import {poolFilters,poolTags,initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
+import {poolQuality,poolFilters,poolTags,initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
 import {ViewRefresh,loadOrdinary,WindowPreview} from './view-refresh.mjs';
 import {initializeAppearance,tableColumns,exitReputation} from './presentation.mjs';
 import {createComparison} from './subscription-comparison.mjs';
@@ -305,6 +305,7 @@ function render(){
  $('help-title').textContent=labels[state.view]+' · '+($('scope').selectedOptions?.[0]?.textContent??msg('workspace.currentView'));
  $('tree-help').hidden=!useTree;
 
+ $('pool-manage').textContent=state.selected.size&&!useTree?msg('pool.manage')+' · '+state.selected.size:msg('pool.manage');
  $('tree-board').hidden=!useTree;$('table-wrap').hidden=useTree;$('columns').hidden=false;
  if(useTree){
   $('clear-selection').hidden=true;
@@ -459,9 +460,14 @@ function details(n){
 }
 const {load:loadComparison,render:renderComparison,stop:stopComparison}=createComparison({$,E,state,json,date,readPreferences});
 
-const snapshots=new Map(),viewPreferences=new Map();
+const snapshots=new Map(),viewPreferences=new Map(),reading=new Map();
 const snapshotKey=(view,period)=>['ordinary','chain'].includes(view)?view+'/'+period:view;
-async function loadView(key,signal,rotation){
+function loadView(key,signal,rotation){
+ const job=readView(key,signal,rotation).finally(()=>{if(reading.get(key)===job)reading.delete(key);});
+ reading.set(key,job);
+ return job;
+}
+async function readView(key,signal,rotation){
  const [view,window]=key.split('/'),payload={},started=Date.now();
  const reputation=['ordinary','chain'].includes(view)?json('/api/reputation',undefined,signal).catch(()=>null):null;
  if(view==='ordinary')Object.assign(payload,await loadOrdinary(url=>json(url,undefined,signal),window,rotation));
@@ -478,7 +484,7 @@ function stopPreview(){clearTimeout(previewTimer);preview.stop();}
 function prepareWindows(){
  clearTimeout(previewTimer);
  const view=state.view;
- if(!['ordinary','chain'].includes(view)||preview.pending||state.busy||document.hidden||state.paused||!$('detail').hidden)return;
+ if(!['ordinary','chain'].includes(view)||preview.pending||document.querySelector('.pool-dialog[open]')||state.busy||document.hidden||state.paused||!$('detail').hidden)return;
  // One background read per alternative window per sample period at most.
  const key=['6h','24h','1week'].filter(w=>w!==$('window').value).map(w=>snapshotKey(view,w))
   .find(k=>!snapshots.has(k)||Date.now()-snapshots.get(k).started>=60000);
@@ -573,14 +579,24 @@ function showBackChoices(r,scope){
  if(keys.includes(key))picker.value=key;
 }
 $('back-choice').onchange=()=>{state.selected.clear();state.sort=null;build();};
+async function poolSnapshot(view,period,signal){
+ const key=snapshotKey(view,period);
+ const cached=snapshots.get(key);
+ if(cached&&Date.now()-cached.started<15000)return cached.payload;
+ const pending=preview.take(key,signal)??reading.get(key);
+ const result=await (pending??loadView(key,signal,view==='ordinary'?state.rotation:null));
+ if(!signal.aborted)snapshots.set(key,result);
+ return result.payload;
+}
 function managePool(keys){
  const scope=state.view;
  openPool(scope,json,keys,()=>{
   snapshots.clear();
   if(state.view===scope){state.selected.clear();closePanel();void refresh();}
- });
+ },{period:$('window').value,back:$('scope').value==='combinations'?$('back-choice').value:'',
+   snapshot:poolSnapshot,quality:poolQuality,ip:state.reputation?.enabled,paused:()=>state.paused});
 }
-$('pool-manage').onclick=()=>managePool([...state.selected]);
+$('pool-manage').onclick=()=>managePool($('scope').value==='tree'?[]:[...state.selected]);
 if(['ordinary','chain'].includes(state.view)&&new URLSearchParams(location.search).get('pool')==='1'){
  history.replaceState(history.state,'',location.pathname);
  managePool([]);

@@ -6,6 +6,13 @@
 
 Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) page. You can also select active rows or queued nodes on the dashboard first. The full FlClash Monitor 3.2 client opens the same dialog from the page title menu.
 
+Dashboard selections open in a focused view. Use **Show all** to see the rest. Each exit keeps its own selection. Batch actions affect only checked matches in the visible group.
+
+- Each row shows uptime, successful P95 latency and average download speed. Select the metrics for risk, streaks, coverage, observation progress and test quality. An asterisk indicates few speed samples. A dash means a measurement is unavailable. Missing checks, collection errors and service stops do not count as recent outages.
+- Current and observing scores come from the dashboard. Past results cover retained checks of inactive identities within the chosen window and can span admissions. Previous single-hop rotation summaries are separate. Draft moves preserve these labels. Chains use the selected entry–exit pair. Expand the entry reference for the separate single-hop report.
+- **Filters** combines presets, conditions and sorting, with missing values last. Choose 6 hours, 24 hours or a week and a separate 1, 7, 30, 90 or 365-day speed window. Excellent uses your browser’s excellence criteria and their required speed window. Poor means below those criteria with over 10% failures. Both require ranking eligibility. High P95 exceeds 200 ms. Slow means an effective average under 30 Mbps with at least two valid tests.
+- Select the timestamp to refresh. Idle views refresh about once a minute. Selecting members or opening details pauses automatic reordering. Filtering and sorting never start probes, change the queue or modify publication rules.
+
 1. Active members are on the left. The right pane shows subscription inventory, the queue or inactive members. Search and filter, then use the center arrows or drag between panes. Select all includes matches beyond the visible rows.
 2. Manual additions are pinned immediately in the draft. Removing members reduces the roster. In chains, choose an exit, edit its entries, and switch groups without losing changes. **More options** lets you pin an exit, follow a client or merge a copy into another exit without overwriting existing members or holds.
 3. Select rows to pin, unpin, pause, exclude or restore them. Review the live counts and impact. Undo or Ctrl+Z steps back. Cancel discards the draft. Save applies all groups together. **Activity** keeps 50 recent operations and supports successive undo while the roster and versions are compatible.

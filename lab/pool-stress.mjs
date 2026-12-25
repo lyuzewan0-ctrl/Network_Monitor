@@ -6,6 +6,7 @@ import {ChainCampaign} from '../mihomo-kuma/chain-campaign.mjs';
 import {ChainPool} from '../mihomo-kuma/chain-pool.mjs';
 import {Rotation} from '../mihomo-kuma/rotation.mjs';
 import {managePool} from '../mihomo-kuma/pool-management.mjs';
+import {insight,compareRows,matches,scoreIndex} from '../mihomo-kuma/stability-web/pool-insights.mjs';
 import {round} from '../mihomo-kuma/service.mjs';
 
 const size=Number(process.argv[2]??2000);
@@ -55,7 +56,15 @@ for(const chain of [false,true]){
   assert.equal(count.n,size);assert.equal(count.ids,size);
   const report=chain?engine.evaluation(engine.batch(),Date.now()):engine.report();
   assert.equal((chain?report.targets:report.active).length,size);
-  console.log({chain,size,saveMs:saved-start,roundMs:done-saved,reportMs:t()-done,
+  const reported=t();
+  const rows=chain?report.targets:report.active;
+  const index=scoreIndex(chain?{chain:{ranking:report,exits:[],batch:{id:'fixture'},now:Date.now()}}:
+    {analysis:{ranked:rows,insufficient:[],unstable:[],now:Date.now()}});
+  const measured=rows.map(n=>insight({scope:chain?'chain':'ordinary',id:n.key,key:n.key,front:n,current:true,live:index}));
+  const filter={conditions:[{key:'failureRate',max:1},{key:'p95',max:200}]};
+  const filtered=measured.filter(r=>matches(r,'',filter)).sort((a,b)=>compareRows(a,b,'p95',1));
+  assert.equal(filtered.length,size);
+  console.log({chain,size,saveMs:saved-start,roundMs:done-saved,reportMs:reported-done,joinFilterSortMs:t()-reported,
     rssMiB:Math.round(process.memoryUsage().rss/1048576),dbMiB:Math.round(store.db.prepare('PRAGMA page_count').get().page_count/256)});
   store.close();
 }

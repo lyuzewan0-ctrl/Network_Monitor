@@ -2597,14 +2597,9 @@ export default {
   "quality.current": "当前",
   "quality.singleHopNodes": "普通节点",
   "quality.version": "版本 ",
-  "quality.downloadTrends": "下载趋势 ·",
-  "quality.daysMbps": "天 · Mbps",
   "quality.averageOnSuccess": "· 成功均速",
   "quality.variation": "· 波动",
   "quality.eveningPeak": "· 晚高峰",
-  "quality.qualityP20AndDownsideDeviationCountValid": "下载质量分、P20 和下行波动率将有效失败计零。趋势仅连成功值。晚高峰",
-  "quality.included": "时计入",
-  "quality.recordsVariationRequiresAtLeastTwoSelected": "条。波动需要至少两条入选样本且均速大于零。不同站点会影响总均速和波动，请对照分站结果。旧记录仅能核实域名。",
   "quality.compatibleHistory": "兼容继承 · ",
   "quality.excludedFromTotals": "不计入",
   "quality.taskRunning": "任务未结束",
@@ -4141,5 +4136,8 @@ export default {
   "response.regionFallback": "最终出口地区 {{region}} 无有效匹配；回退到{{target}}",
   "response.emptyGroup": "空组回退到{{target}}",
   "response.assess": "{{reason}}，期满复评",
-  "response.correction": "{{name}} · 已验证"
+  "response.correction": "{{name}} · 已验证",
+  "quality.trendTitle": "下载趋势 · {{days}} 天 · Mbps",
+  "quality.trendDay": "下载趋势 · 1 天 · Mbps",
+  "quality.trendHint": "下载质量分、P20 和下行波动率将有效失败计为零。折线仅连接成功样本。晚高峰 {{start}}–{{end}} 共 {{count}} 条记录。波动率至少需要两个选中样本且均值为正。测速站点会影响整体速度和波动率，请按站点比较。较早记录只能确认主机名。"
 };

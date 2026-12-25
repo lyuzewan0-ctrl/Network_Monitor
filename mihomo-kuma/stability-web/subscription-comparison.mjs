@@ -1,4 +1,4 @@
-import {msg,locale} from './i18n.mjs';
+import {msg,locale,number} from './i18n.mjs';
 import {compareSubscriptions,subscriptionTrend,regionLabel,needsSpeed} from './presentation.mjs';
 
 import {filterEditor,savedFilter,storeFilter} from './filter-editor.mjs';
@@ -41,12 +41,12 @@ function criteriaEditor({$},apply){
 const colors=['#126db6','#008575','#9753bb','#c06314','#bf3e64','#576599'];
 const grades=[msg('subscription_comparison.excellent3199'),msg('subscription_comparison.good'),msg('subscription_comparison.fair'),msg('subscription_comparison.poor')];
 const gradeColors=['#008575','#549fd6','#d69a38','#bd4b51'];
-const percent=x=>x==null?'—':(100*x).toFixed(2)+'%';
+const percent=x=>x==null?'—':number(100*x,2)+'%';
 const metrics={
  reliable:{format:v=>v+msg('app.nodes1395'),hint:msg('subscription_comparison.comparesExcellentNodeCountsPoolQuotasAnd')},
  failureRate:{format:percent,hint:msg('subscription_comparison.failuresDividedByValidSamplesLowerIs')},
  latency:{format:v=>Number(v.toFixed(1))+' ms',hint:msg('subscription_comparison.medianOfEachNodeSP95Latency')},
- risk:{format:v=>v.toFixed(2),hint:msg('subscription_comparison.equalWeightAverageOfNodeRiskScores')}
+ risk:{format:v=>number(v,2),hint:msg('subscription_comparison.equalWeightAverageOfNodeRiskScores')}
 };
 function dot(E,color){
  const d=E('i');d.style.backgroundColor=color;return d;
@@ -63,7 +63,7 @@ function contribution(root,groups,E){
   if(share)stops.push(g.color+' '+offset+'% '+(offset+share)+'%');
   offset+=share;
   const item=E('div');
-  item.append(dot(E,g.color),E('span',g.name),E('b',g.reliable??'—'),E('small',total&&g.reliable!=null?share.toFixed(1)+'%':'—'));
+  item.append(dot(E,g.color),E('span',g.name),E('b',g.reliable??'—'),E('small',total&&g.reliable!=null?number(share,1)+'%':'—'));
   legend.append(item);
  }
  if(total)ring.style.backgroundImage='conic-gradient('+stops.join(',')+')';
@@ -173,17 +173,17 @@ function historicalCharts(root,groups,history,criteria,E,prices,savePrice){
  lineChart(dailyPlot,series.map(s=>({...s,values:s.daily.map(d=>d.tested?d.count:null),
   tips:s.daily.map(d=>d.tested?d.count+msg('subscription_comparison.excellent')+d.tested+msg('subscription_comparison.sufficientlyObserved'):msg('subscription_comparison.insufficientObservation'))})),history.dates.map(dayText),false,E);
  lineChart(retentionPlot,series.map(s=>({...s,values:s.retention.map(p=>p.known?100*p.kept/p.known:null),
-  tips:s.retention.map(p=>(p.known?(100*p.kept/p.known).toFixed(1)+'%（'+p.kept+'/'+p.known+msg('punctuation.close'):'—')+msg('subscription_comparison.due')+p.due+msg('subscription_comparison.missing')+(p.due-p.known))})),[msg('subscription_comparison.1Day'),msg('subscription_comparison.3Days'),msg('workspace.7Days')],true,E);
+  tips:s.retention.map(p=>(p.known?number(100*p.kept/p.known,1)+'%（'+p.kept+'/'+p.known+msg('punctuation.close'):'—')+msg('subscription_comparison.due')+p.due+msg('subscription_comparison.missing')+(p.due-p.known))})),[msg('subscription_comparison.1Day'),msg('subscription_comparison.3Days'),msg('workspace.7Days')],true,E);
  const wrap=E('div'),table=E('table'),head=E('tr'),body=E('tbody');
  wrap.className='value-table';wrap.append(table);table.createTHead().append(head);table.append(body);
  for(const label of [msg('node_filter.source'),msg('subscription_comparison.everExcellentSufficientlyObserved'),msg('subscription_comparison.newNodeDiscoveryRate'),msg('subscription_comparison.7DayRetention'),msg('subscription_comparison.consistentlyExcellent'),msg('subscription_comparison.monthlyFeeCny3172'),msg('subscription_comparison.monthlyCostPerConsistentNode')])head.append(E('th',label));
- const share=(a,b)=>b?(100*a/b).toFixed(1)+'%（'+a+'/'+b+msg('punctuation.close'):'—';
+ const share=(a,b)=>b?number(100*a/b,1)+'%（'+a+'/'+b+msg('punctuation.close'):'—';
  for(const g of series){
   const row=E('tr'),fee=E('input'),cost=E('td'),field=E('td'),p=g.retention[2];
   fee.type='number';fee.min='0';fee.step='0.01';fee.placeholder=msg('subscription_comparison.optional');
   fee.setAttribute('aria-label',g.name+msg('subscription_comparison.monthlyFeeCny'));
   fee.value=prices[g.id]??'';
-  const update=()=>{cost.textContent=g.stable&&fee.value!==''&&fee.validity.valid?'¥'+(fee.valueAsNumber/g.stable).toFixed(2):'—';};
+  const update=()=>{cost.textContent=g.stable&&fee.value!==''&&fee.validity.valid?'¥'+number(fee.valueAsNumber/g.stable,2):'—';};
   fee.oninput=()=>{update();if(fee.validity.valid)savePrice(g.id,fee.value);};
   update();field.append(fee);
   row.append(E('td',g.name),E('td',g.tested?g.discovered+' / '+g.tested:'—'),E('td',share(g.newExcellent,g.newTested)),E('td',share(p.kept,p.known)),E('td',g.weekTested?g.stable:'—'),field,cost);
@@ -286,7 +286,7 @@ export function createComparison({$,E,state,json,date,readPreferences}){
     bar.style.height=share+'%';
     bar.style.backgroundColor=g.color;
     bin.append(bar);
-    values.push(g.name+' '+count+' / '+g.participants+msg('subscription_comparison.nodes')+share.toFixed(1)+'%）');
+    values.push(g.name+' '+count+' / '+g.participants+msg('subscription_comparison.nodes')+number(share,1)+'%）');
    }
    bin.title=msg('subscription_comparison.failureRate')+band+'\n'+values.join('\n');
    bin.setAttribute('aria-pressed',String(selectedBand===i));

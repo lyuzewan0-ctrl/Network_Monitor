@@ -136,10 +136,17 @@ export class SubscriptionManager{
   if(target!==await this.readKernel())throw Error('SUBSCRIPTION_PROBE_CHANGED');
  }
  async configure(input){
-  if(!input||Object.keys(input).some(k=>!['id','url','enabled','intervalMinutes'].includes(k))||typeof input.id!=='string'||!Object.hasOwn(this.data.sources,input.id)||typeof input.enabled!=='boolean'||!Number.isInteger(input.intervalMinutes)||input.intervalMinutes<1||input.intervalMinutes>10080)throw Error('INVALID_SUBSCRIPTION_SETTINGS');
+  if(!input||Object.keys(input).some(k=>!['id','url','enabled','intervalMinutes','emptyKind'].includes(k))||typeof input.id!=='string'||!Object.hasOwn(this.data.sources,input.id)||typeof input.enabled!=='boolean'||!Number.isInteger(input.intervalMinutes)||input.intervalMinutes<1||input.intervalMinutes>10080)throw Error('INVALID_SUBSCRIPTION_SETTINGS');
   if(input.url!==undefined&&(typeof input.url!=='string'||input.url&& !checkedURL(input.url)))throw Error('INVALID_SUBSCRIPTION_URL');
+  if(input.emptyKind!==undefined){
+   if(!['front','back'].includes(input.emptyKind)||!input.url)throw Error('INVALID_SUBSCRIPTION_SETTINGS');
+   const url=new URL(input.url);
+   if(url.protocol!=='https:'||url.username||url.password||url.hash||
+    /\/(?:ordinary-)?(?:concord|mihomo|chain)\.yaml$/i.test(decodeURIComponent(url.pathname)))throw Error('INVALID_SUBSCRIPTION_URL');
+  }
   await this.commit(async d=>{
    const s=d.sources[input.id],membership=s.enabled!==input.enabled&&s.nodes.length>0;
+   if(input.emptyKind!==undefined&&(s.kind!==input.emptyKind||s.url||s.pendingURL||s.nodes.length||s.refreshing||s.doc))throw Error('INVALID_SUBSCRIPTION_SETTINGS');
    const changed=input.url!==undefined&&requestURL(input.url)!==requestURL(s.url);
    s.enabled=input.enabled;s.intervalMs=input.intervalMinutes*60000;if(input.url!==undefined)s.url=input.url;
    s.settingsRevision=(s.settingsRevision??0)+1;s.nextAt=this.clock();

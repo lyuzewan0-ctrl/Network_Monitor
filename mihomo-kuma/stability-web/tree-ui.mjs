@@ -1,4 +1,4 @@
-import {msg,locale} from './i18n.mjs';
+import {msg,locale,number} from './i18n.mjs';
 import {treeExitSummary,exitReputation} from './presentation.mjs';
 import {startingPlan,assigned,donors,retain,movable,groupFloor,omitted} from './tree-plan.mjs';
 
@@ -29,7 +29,7 @@ function pop(title,fill){
 function showMessage(text,error=false){
  const box=$(error?'error':'message');box.hidden=false;box.textContent=text;
 }
-const fmt=(v,d=1)=>Number.isFinite(v)?v.toFixed(d):'—';
+const fmt=(v,d=1)=>Number.isFinite(v)?number(v,d):'—';
 const expanded=new Set();
 let editing=false;
 let draft=null,sortBy='riskScore',dir=1,writing=false;

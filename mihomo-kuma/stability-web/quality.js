@@ -1,10 +1,10 @@
-import {msg,locale} from './i18n.mjs';
+import {msg,locale,number} from './i18n.mjs';
 import {categoryCode,facts,evaluate,label,emptyFilter} from './node-filter.mjs';
 import {filterEditor,savedFilter,storeFilter} from './filter-editor.mjs';
 import {medianSpeed} from './presentation.mjs';
 const $=id=>document.getElementById(id);
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const fmt=(x,d=1)=>x==null?'—':x.toFixed(d);
+const fmt=(x,d=1)=>x==null?'—':number(x,d);
 const pct=x=>x==null?'—':fmt(x*100,0)+'%';
 const date=x=>new Date(x).toLocaleString(locale,{hour12:false});
 const mib=x=>fmt(x/1048576,2);
@@ -605,6 +605,7 @@ function edit(t){
   };
 }
 
+const axisTime=new Intl.DateTimeFormat(locale,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function plot(rows){
   const valid=rows.filter(r=>r.outcome==='success');
   if(!valid.length)return ("<p class=\"hint\">"+msg('quality.noSuccessfulSamplesInThisWindow')+"</p>");
@@ -615,7 +616,7 @@ function plot(rows){
     ${[0,.5,1].map(k=>`<path d="M50 ${162-138*k} h510" stroke="#dde4ee"/><text x="42" y="${166-138*k}" text-anchor="end">${fmt(k*max)}</text>`).join('')}
     <polyline points="${points.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#0f6cbd" stroke-width="2"/>
     ${points.map(([x,y],i)=>`<circle cx="${x}" cy="${y}" r="3.5" fill="#0f6cbd"><title>${date(valid[i].at)} · ${fmt(valid[i].mbps,2)} Mbps</title></circle>`).join('')}
-    <text x="50" y="188">${date(first)}</text><text x="560" y="188" text-anchor="end">${span?date(first+span):''}</text></svg>`;
+    <text x="50" y="188">${axisTime.format(first)}</text><text x="560" y="188" text-anchor="end">${span?axisTime.format(first+span):''}</text></svg>`;
 }
 function table(head,rows){
   return '<div class="compact-table"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
@@ -627,11 +628,11 @@ async function historyChart(content,n,days,c,policy=n.archived?n.policy:null){
     if(!content.isConnected)return;
     content.insertAdjacentHTML('beforeend',`<p><b>${esc(n.name)}</b> ${badge(n.kind==='chain'?msg('exclusions.chainPair'):msg('quality.singleHopNodes'))} ${badge(msg('quality.version')+(n.configVersion??msg('workspace.unknown')).slice(0,8))}</p>
     <div id="policySelector"></div>
-    <h3>${msg('quality.downloadTrends')} ${days} ${msg('quality.daysMbps')}</h3>
+    <h3>${days===1?msg('quality.trendDay'):msg('quality.trendTitle',{days})}</h3>
     <p class="metric">${esc(summaryText(s))}</p>
     <p>${msg('node_filter.effectiveAverage')} ${fmt(s.effectiveAvg,2)} ${msg('quality.averageOnSuccess')} ${fmt(s.successAvg,2)} ${msg('quality.variation')} ${pct(s.cv)} ${msg('quality.eveningPeak')} ${fmt(s.peak,2)}</p>
     ${plot(rows)}
-    <p class="hint">${msg('quality.qualityP20AndDownsideDeviationCountValid')} ${c.peakStart}–${c.peakEnd} ${msg('quality.included')} ${s.peakCount} ${msg('quality.recordsVariationRequiresAtLeastTwoSelected')}</p>
+    <p class="hint">${msg('quality.trendHint',{start:c.peakStart,end:c.peakEnd,count:s.peakCount})}</p>
     ${rows.length?("<h3>"+msg('quality.speedTestUrls')+"</h3>")+table([msg('presentation.address'),msg('node_filter.effectiveAverage'),msg('node_filter.averageOnSuccess'),msg('quality.successfulValid'),msg('quality.successRate'),msg('quality.variation2624'),msg('quality.invalid')],addresses.map(a=>[a.address+(a.hostOnly?msg('quality.hostnameOnly'):''),fmt(a.effectiveAvg,2),fmt(a.successAvg,2),a.count+' / '+a.tests,pct(a.successRate),pct(a.cv),a.invalid]))+
     ("<details><summary>"+msg('quality.timeOfDayServerLocalTime')+"</summary>")+table([msg('quality.period'),msg('quality.successfulValid'),msg('presentation.averageMbps'),msg('quality.variation2624')],hourly.flatMap((h,i)=>h.attempts?[[i+'–'+(i+1)+msg('quality.h'),h.count+' / '+h.tests,fmt(h.avg,2),pct(h.cv)]]:[]))+'</details>'+
     ("<h3>"+msg('quality.allRecordsInWindow')+" ")+rows.length+(" "+msg('quality.records')+"</h3>")+table([msg('presentation.time'),msg('quality.verdict'),msg('quality.rawMbps'),'MiB',msg('quality.s2618'),msg('quality.endReason'),msg('quality.attributionEvidence'),msg('quality.downloadUrl'),msg('presentation.configurationVersion')],rows.reverse().map(r=>[date(r.at),{success:msg('presentation.success'),failure:msg('exclusions.validFailures'),invalid:msg('quality.invalid')}[r.outcome],fmt(r.mbps,2),mib(r.bytes),fmt(r.elapsed/1000,2),

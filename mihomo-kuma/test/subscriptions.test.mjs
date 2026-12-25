@@ -18,6 +18,17 @@ const raw=proxies=>Buffer.from(yaml.stringify({proxies}));
 const doc=async proxies=>resolveDocument(raw(proxies),()=>{throw Error('UNEXPECTED_DOWNLOAD');});
 const source=(id='s')=>({id,slug:id,name:id,kind:'front',enabled:true,url:'https://example.test/private-token',intervalMs:3600000,nextAt:0,nodes:[],settingsRevision:0});
 function vault(value){return {data:structuredClone(value),async read(){return structuredClone(this.data);},async write(d){this.data=structuredClone(d);}};}
+test('native binding checks role and vacancy inside the serialized source transaction',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'binding-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+ const s={...source(),url:''},v=vault({sources:{s},revision:1});
+ const m=await new SubscriptionManager(root,{vault:v,validate:async()=>{}}).init();
+ const input={id:'s',enabled:true,emptyKind:'front',intervalMinutes:30,url:'https://example.test/feed'};
+ await assert.rejects(m.configure({...input,emptyKind:'back'}),/SETTINGS/);
+ await assert.rejects(m.configure({...input,url:'https://example.test/ordinary-concord.yaml?token=x'}),/URL/);
+ const results=await Promise.allSettled([m.configure(input),m.configure({...input,url:'https://example.test/other'})]);
+ assert.deepEqual(results.map(r=>r.status),['fulfilled','rejected']);
+ assert.equal(v.data.sources.s.url,input.url);
+});
 test('deterministic Clash YAML/JSON and providers resolve fully; incomplete, unknown, cyclic and empty input fail',async()=>{
  const d=await resolveDocument(Buffer.from(JSON.stringify({'proxy-providers':{a:{type:'http',url:'https://a.test/feed',override:{'additional-prefix':'A '}}}})),async()=>raw([p()]));assert.equal(d.proxies[0].name,'A 日本 A');assert.deepEqual(d['proxy-providers'],{});
  await assert.rejects(resolveDocument(Buffer.from('not a subscription'),async()=>raw([p()])),/FORMAT/);

@@ -96,7 +96,7 @@ export async function createSubscriptionService(root=ROOT,{subscriptions={},evid
     sourceIssues:manager.report().sources.filter(s=>(!ordinary||s.kind==='front')&&s.enabled&&(s.error||s.pendingURL))
      .map(({name,error,lastSuccessAt,pendingURL})=>({name,error:pendingURL?'等待新地址验证':error,lastSuccessAt}))});
    if(req.method==='GET'){
-    if(route==='/status')return send(200,{...manager.report(),exportAt:exporter?.state.last?.at??null});
+    if(route==='/status')return send(200,{...manager.report(),emptySlotBinding:true,exportAt:exporter?.state.last?.at??null});
     if(route==='/publication-state')return send(200,await publication.status());
     if(route==='/export-download')return download(exporter.publishedLast?.output,target,exporter.publishedLast?.settings.format);
     if(route==='/export-state')return await state();

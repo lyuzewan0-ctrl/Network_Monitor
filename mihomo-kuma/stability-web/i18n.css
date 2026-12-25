@@ -38,3 +38,9 @@
   .app-header .density-control { white-space: normal; }
   #grid :is(td, th) { overflow-wrap: anywhere; }
 }
+
+:lang(en) .quality-data .compact-table th { min-inline-size: 105px; overflow-wrap: normal; }
+:lang(en) .quality-data .compact-table td:first-child { min-inline-size: 146px; }
+@media (max-width: 600px) {
+  .quality-data svg[role="img"] { font-size: 19px; }
+}

@@ -2597,14 +2597,9 @@ export default {
   "quality.current": "Current",
   "quality.singleHopNodes": "Single-hop nodes",
   "quality.version": "Version ",
-  "quality.downloadTrends": "Download trends ·",
-  "quality.daysMbps": " days · Mbps",
   "quality.averageOnSuccess": "· Average on success",
   "quality.variation": "· Variation",
   "quality.eveningPeak": "· Evening peak",
-  "quality.qualityP20AndDownsideDeviationCountValid": "Quality, P20 and downside deviation count valid failures as zero. The line connects successful tests only. Evening peak ",
-  "quality.included": " included",
-  "quality.recordsVariationRequiresAtLeastTwoSelected": " records. Variation requires at least two selected samples and a positive mean. Compare individual sites because site choice affects overall speed and variation. Older records confirm only the hostname.",
   "quality.compatibleHistory": "Compatible history · ",
   "quality.excludedFromTotals": "Excluded from totals",
   "quality.taskRunning": "Task running",
@@ -4141,5 +4136,8 @@ export default {
   "response.regionFallback": "No valid paths for exit region {{region}}. Falling back to {{target}}.",
   "response.emptyGroup": "Empty group. Falling back to {{target}}.",
   "response.assess": "{{reason}}. Reassess at the end of the window.",
-  "response.correction": "{{name}} · Verified"
+  "response.correction": "{{name}} · Verified",
+  "quality.trendTitle": "Download trends · {{days}} days · Mbps",
+  "quality.trendDay": "Download trends · 1 day · Mbps",
+  "quality.trendHint": "The download score, P20 and downside deviation treat valid failures as zero. The line connects successful tests only. Evening peak ({{start}}–{{end}}) · Samples {{count}}. Variation requires at least two samples and a positive mean. Compare sites separately because the choice of site affects speed and variation. Older records identify only the host."
 };

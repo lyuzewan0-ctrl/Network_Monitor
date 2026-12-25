@@ -34,6 +34,30 @@ test('download controls, statistics, filters and address history on narrow layou
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
   page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());
   await page.goto(origin+'/');await page.waitForSelector('#grid tbody tr');
+  // The chart must keep the same samples and coordinates across languages.
+  let reference;
+  for(const locale of ['en','zh-CN']){
+    const chartPage=await browser.newPage({locale,viewport:{width:390,height:844}});
+    chartPage.setDefaultTimeout(10000);
+    await chartPage.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+    chartPage.on('pageerror',e=>errors.push(e.message));
+    await chartPage.goto(origin+'/');
+    await chartPage.locator('#grid .name-button').first().click();
+    const svg=chartPage.locator('.quality-data svg[role=img]');
+    await svg.waitFor();
+    assert.equal(await svg.locator('circle').count(),9);
+    const points=await svg.locator('polyline').getAttribute('points');
+    assert.ok(points);
+    assert.equal(points,reference??points);reference=points;
+    assert.equal(/\p{Script=Han}/u.test(await svg.getAttribute('aria-label')),locale==='zh-CN');
+    for(const width of [320,390,1440]){
+      await chartPage.setViewportSize({width,height:844});
+      await svg.scrollIntoViewIfNeeded();
+      assert.equal(await chartPage.evaluate(()=>document.documentElement.scrollWidth),width);
+      if(process.env.NM_CHART_SCREENSHOTS)await chartPage.screenshot({path:path.join(process.env.NM_CHART_SCREENSHOTS,locale+'-'+width+'.png')});
+    }
+    await chartPage.close();
+  }
   await page.click('#settings');
   await page.getByRole('button',{name:/^下载测速/}).click();
   assert.equal(await page.locator('#siteScope').isVisible(),false);

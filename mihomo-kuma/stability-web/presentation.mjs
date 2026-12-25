@@ -1,5 +1,5 @@
 import {reportLabel} from './report-labels.mjs';
-import {msg,locale} from './i18n.mjs';
+import {msg,locale,number} from './i18n.mjs';
 // Shared, read-only presentation helpers; no scheduling or scoring decisions.
 // Use the ordinary table report's existing eligibility and exclusion policy.
 // Snapshot size and currently monitored membership change at different times.
@@ -108,11 +108,11 @@ export const time=v=>v?new Date(v).toLocaleString(locale,{hour12:false}):'—';
 export const textValue=(key,value)=>{
   if(value==null)return '—';if(typeof value==='boolean')return value?msg('node_filter.yes'):msg('node_filter.no');
   if(typeof value==='number'&&(/(?:At|Until|Since)$/.test(key)||['at','since','heartbeat','detected_at','started_at','ended_at','windowStart','windowEnd','scoreStart','firstDetection','nextDue'].includes(key)))return time(value);
-  if(typeof value==='number'&&/Ms$/.test(key))return value>=3600000?msg('presentation.hours', {v0: (value/3600000).toFixed(1)}):value>=60000?msg('presentation.minutes', {v0: (value/60000).toFixed(1)}):msg('presentation.seconds', {v0: (value/1000).toFixed(1)});
-  if(typeof value==='number'&&(/Rate$|Ratio$/.test(key)||['ratio','spanRatio','coverage'].includes(key)))return (value*100).toFixed(1)+'%';
+  if(typeof value==='number'&&/Ms$/.test(key))return value>=3600000?msg('presentation.hours', {v0: number(value/3600000,1)}):value>=60000?msg('presentation.minutes', {v0: (value/60000).toFixed(1)}):msg('presentation.seconds', {v0: (value/1000).toFixed(1)});
+  if(typeof value==='number'&&(/Rate$|Ratio$/.test(key)||['ratio','spanRatio','coverage'].includes(key)))return number(value*100,1)+'%';
   if(['name','source','sourceName','node','key','id','profile','tag'].includes(key))return String(value);
   if(typeof value==='string'&&['reason','detail','message','decision','status','waitingReason'].includes(key))return valueNames[value]??reportLabel(value);
-  return valueNames[value]??(typeof value==='number'&&!Number.isInteger(value)?value.toFixed(2):String(value));
+  return valueNames[value]??(typeof value==='number'&&!Number.isInteger(value)?number(value,2):String(value));
 };
 Object.assign(fieldNames,{adaptiveConcurrency:msg('presentation.adaptiveConcurrency'),concurrency:msg('presentation.probeConcurrency'),nextLimit:msg('presentation.plannedConcurrency'),peak:msg('presentation.actualPeakConcurrency'),slowRounds:msg('presentation.consecutiveSlowRounds'),fastRounds:msg('presentation.consecutiveFastRounds'),adaptive:msg('presentation.adaptive'),generation:msg('presentation.settingsVersion')});
 fieldNames.probeInterface=msg('presentation.probeAdapter');

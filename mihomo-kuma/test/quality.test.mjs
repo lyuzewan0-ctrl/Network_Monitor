@@ -232,7 +232,8 @@ test('Web API uses same-origin controls and read-only views never dispatch probe
     if(path==='/quality.js'){
       assert.match(script,/msg\('quality\.scheduledPoolSpeedTests'\)/);
       assert.match(script,/msg\('quality\.customTestTasks'\)/);
-      assert.match(script,/msg\('quality\.downloadTrends'\)/);
+      assert.match(script,/msg\('quality\.trendTitle',\{days\}\)/);
+      assert.match(script,/msg\('quality\.trendDay'\)/);
     }
   }
   const invalid=await post({action:'measure',revision:0,scope:'ordinary',targets:[]});

@@ -54,9 +54,13 @@ export function msg(key, values) {
 export function translator(preference, candidates = [Intl.DateTimeFormat().resolvedOptions().locale]) {
   return instance.getFixedT(resolveLanguage(preference, candidates));
 }
-export const number = (value, digits = 0) => new Intl.NumberFormat(locale, {
-  minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false,
-}).format(value);
+const formats = new Map();
+export function number(value, digits = 0) {
+  if (!formats.has(digits)) formats.set(digits, new Intl.NumberFormat(locale, {
+    minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false,
+  }));
+  return formats.get(digits).format(value);
+}
 
 const token = /\[\[([\w.-]+)\]\]/g;
 export const translateMarkup = text => text.replace(token, (_, key) => msg(key));

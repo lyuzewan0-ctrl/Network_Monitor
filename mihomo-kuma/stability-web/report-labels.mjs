@@ -24,6 +24,7 @@ export function reportLabel(value) {
     const fields = pattern.exec(value)?.groups;
     if (!fields) continue;
     if (fields.reason) fields.reason = aliases.has(fields.reason) ? msg(aliases.get(fields.reason)) : fields.reason;
+    if (fields.target === zh['export.rejectConnections']) fields.target = msg('export.rejectConnections');
     if (fields.role) {
       const [protocol, role] = fields.role.split(' ');
       fields.role = protocol + ' ' + reportLabel(role);
@@ -35,7 +36,7 @@ export function reportLabel(value) {
 }
 
 export function sourceLabel(row) {
-  if (!row.statusCode) return reportLabel(row.status);
+  if (!row.statusCode || !Object.hasOwn(zh, 'source.' + row.statusCode)) return reportLabel(row.status);
   const suffix = row.status?.match(/ · HTTP \d{3}$/)?.[0] ?? '';
   return msg('source.' + row.statusCode) + suffix;
 }

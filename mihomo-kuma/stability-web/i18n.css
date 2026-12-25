@@ -44,3 +44,32 @@
 @media (max-width: 600px) {
   .quality-data svg[role="img"] { font-size: 19px; }
 }
+
+/* Keep labels above wide selects and reserve space for the disclosure marker. */
+.comparison-controls label { min-inline-size: 0; flex-wrap: wrap; }
+#subscription-comparison .comparison-controls select { max-inline-size: 100%; min-inline-size: 0; }
+.category > summary::after {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  block-size: 24px;
+  line-height: 1;
+  margin-inline-start: 4px;
+}
+@media (max-width: 540px) {
+  .comparison-controls label:has(#comparison-cohort) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: .3rem;
+    flex-basis: 100%;
+  }
+  #comparison-cohort { inline-size: 100%; }
+  .category > summary { flex-wrap: wrap; }
+  .category > summary small { max-inline-size: 58%; }
+}
+@media (max-width: 380px) {
+  #nodes .pick-windows, #nodes .pick-filters { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #nodes #publishFilters .filter-bar:has(select) { grid-template-columns: minmax(0, 1fr); }
+  .category > summary small { order: 2; flex-basis: 100%; max-inline-size: 100%; text-align: start; padding: 0; }
+  .category > summary::after { margin-inline-start: auto; }
+}

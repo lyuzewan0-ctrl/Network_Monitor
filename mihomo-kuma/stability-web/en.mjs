@@ -840,7 +840,7 @@ export default {
   "workspace.preferredExits838": "★ Preferred exits",
   "workspace.manageGroups": "Manage groups",
   "workspace.savedChangesTakeEffectAtTheNext": "Saved. Changes take effect at the next scheduling boundary.",
-  "workspace.readAt841": "Read at ",
+  "workspace.readAt841": "Last updated ",
   "workspace.keeping": ", keeping ",
   "workspace.updateFailed": "Update failed",
   "workspace.loading844": "Loading",
@@ -4139,5 +4139,12 @@ export default {
   "response.correction": "{{name}} · Verified",
   "quality.trendTitle": "Download trends · {{days}} days · Mbps",
   "quality.trendDay": "Download trends · 1 day · Mbps",
-  "quality.trendHint": "The download score, P20 and downside deviation treat valid failures as zero. The line connects successful tests only. Evening peak ({{start}}–{{end}}) · Samples {{count}}. Variation requires at least two samples and a positive mean. Compare sites separately because the choice of site affects speed and variation. Older records identify only the host."
+  "quality.trendHint": "The download score, P20 and downside deviation treat valid failures as zero. The line connects successful tests only. Evening peak ({{start}}–{{end}}) · Samples {{count}}. Variation requires at least two samples and a positive mean. Compare sites separately because the choice of site affects speed and variation. Older records identify only the host.",
+  "response.excludedNode": "An export exclusion rule blocks the selected node — {{name}}",
+  "response.unavailableNode": "The selected or pinned node is unavailable, excluded or depends on another dialer — {{name}}",
+  "response.regionNode": "Select the region for the pinned node — {{name}}",
+  "response.missingNodes": "Missing selected or pinned nodes — {{count}}. Clear these selections.",
+  "response.waitNodes": "Eligible nodes added since the last round and held until the next rotation — {{count}}.",
+  "response.regionField": "{{name}} · Region criteria",
+  "request.unreachable": "Cannot reach the local service. Check that it is running and try again."
 };

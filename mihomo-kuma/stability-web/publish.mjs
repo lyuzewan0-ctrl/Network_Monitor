@@ -20,7 +20,7 @@ let target=params.get('target')??'mihomo',ordinary=params.get('kind')!=='chain'&
  (params.has('kind')||!params.has('target')||params.has('new'));
 let clients,items,editor,loading,busy=false;
 function fail(error){
- $('error').textContent=error.message;
+ $('error').textContent=error instanceof TypeError?msg('request.unreachable'):error.message;
  $('error').scrollIntoView({block:'nearest'});
 }
 async function request(p,route,body){
@@ -139,7 +139,7 @@ function command(text,fn){
   button.closest('details')?.removeAttribute('open');
   busy=true;button.disabled=true;$('manageStatus').textContent='';
   try{await fn();}
-  catch(e){$('manageStatus').textContent=e.message;}
+  catch(e){$('manageStatus').textContent=e instanceof TypeError?msg('request.unreachable'):e.message;}
   finally{busy=false;button.disabled=false;}
  };
  return button;

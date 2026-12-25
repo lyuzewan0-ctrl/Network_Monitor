@@ -4139,5 +4139,12 @@ export default {
   "response.correction": "{{name}} · 已验证",
   "quality.trendTitle": "下载趋势 · {{days}} 天 · Mbps",
   "quality.trendDay": "下载趋势 · 1 天 · Mbps",
-  "quality.trendHint": "下载质量分、P20 和下行波动率将有效失败计为零。折线仅连接成功样本。晚高峰 {{start}}–{{end}} 共 {{count}} 条记录。波动率至少需要两个选中样本且均值为正。测速站点会影响整体速度和波动率，请按站点比较。较早记录只能确认主机名。"
+  "quality.trendHint": "下载质量分、P20 和下行波动率将有效失败计为零。折线仅连接成功样本。晚高峰 {{start}}–{{end}} 共 {{count}} 条记录。波动率至少需要两个选中样本且均值为正。测速站点会影响整体速度和波动率，请按站点比较。较早记录只能确认主机名。",
+  "response.excludedNode": "指定节点命中导出排除规则：{{name}}",
+  "response.unavailableNode": "指定或固定节点不可用、已排除或依赖其他拨号节点：{{name}}",
+  "response.regionNode": "固定节点所在地区未勾选：{{name}}",
+  "response.missingNodes": "有 {{count}} 个指定或固定节点已缺失，请解除选择。",
+  "response.waitNodes": "已跳过 {{count}} 个上轮起新入监的达标节点，等待下次常规轮换。",
+  "response.regionField": "{{name}}.地区依据",
+  "request.unreachable": "无法连接本机服务，请检查服务状态并重试。"
 };

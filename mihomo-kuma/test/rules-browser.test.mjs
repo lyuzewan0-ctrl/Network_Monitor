@@ -43,6 +43,16 @@ test('isolated desktop and narrow rules editor, simulation, replay, persistence,
   const language=async (tab,id)=>tab.waitForSelector('html[lang="'+id+'"] #language');
   await page.selectOption('#language','en');
   await Promise.all([language(page,'en'),language(sibling,'en')]);
+  const translated=await sibling.evaluate(async()=>{
+    const {reportLabel,sourceLabel}=await import('/report-labels.mjs');
+    return [reportLabel('指定节点命中导出排除规则：在线 {{name}} [[literal]]'),
+      reportLabel('已跳过 12 个上轮起新入监的达标节点，等待下次常规轮换。'),
+      sourceLabel({statusCode:'verified',status:'已验证 · HTTP 200'}),
+      sourceLabel({statusCode:'future',status:'custom'})];
+  });
+  assert.deepEqual(translated,['An export exclusion rule blocks the selected node — 在线 {{name}} [[literal]]',
+    'Eligible nodes added since the last round and held until the next rotation — 12.',
+    'Verified · HTTP 200','custom']);
   await sibling.click('#simulate');
   await sibling.waitForSelector('#decisions tbody tr');
   assert.equal(await sibling.locator('#decisions tbody tr').count(),5);

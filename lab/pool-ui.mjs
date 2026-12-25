@@ -49,6 +49,8 @@ const speed=(kind,n,i)=>({kind,id:kind+':'+n.key,configVersion:n.configVersion,n
   tests:3,count:3,attempts:3,avg:18+i*4,effectiveAvg:18+i*4,downloadScore:75,successRate:1,zeroFailures:true});
 const quality={read:()=>({now:Date.now(),config:{dailyMiB:100},schedule:[],runs:[],used:0,
   nodes:[...fronts.slice(0,11).map((n,i)=>speed('ordinary',n,i)),...pairs.map((n,i)=>speed('chain',n,i))]})};
+quality.rules=()=>null;
+quality.store={settings:()=>({config:{}}),ranking:()=>quality.read().nodes};
 const server=createServer(store,{poolChainFile:file,chainReader:o=>chainReport(o,file),quality});
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
 let browser;

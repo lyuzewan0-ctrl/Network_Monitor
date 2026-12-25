@@ -341,6 +341,45 @@ export function managePool(engine,chain,input=null,now=Date.now(),dependencies=(
   try{return run();}finally{store.db.exec('ROLLBACK');}
 }
 
+// A download summary needs configuration and exclusion identities, never a
+// second 24-hour stability analysis of both pools. Only pass allowlisted keys.
+export function poolDownloads(rotation,quality,days,file=CHAIN_DB,now=Date.now()){
+  requirePool([1,7,30,90,365].includes(days));
+  const nodes=[];
+  const add=(kind,n,policy={})=>{
+    const {key,configVersion,observationVersions,observationVersion,sourceId,frontKey,backKey,backSourceId}=n;
+    nodes.push({id:kind+':'+key,kind,key,configVersion,observationVersions,observationVersion,
+      sourceId,frontKey,backKey,backSourceId,...policy});
+  };
+  const {store}=rotation;
+  store.db.exec('BEGIN');
+  try{
+    const s=rotation.state(),profile=s?.profiles[s.currentProfile],catalog=store.meta('sources')?.nodes??{};
+    for(const key of Object.keys(profile?.active??{})){
+      const n=profile.nodes[key],source=catalog[key];
+      if(n)add('ordinary',source?{...source,key}:n);
+    }
+  }finally{store.db.exec('ROLLBACK');}
+  if(existsSync(file)){
+    const chain=new ChainStore(file,{readOnly:true});
+    try{
+      chain.db.exec('BEGIN');
+      const campaign=new ChainCampaign(chain),s=campaign.state();
+      const fronts=new Map(s?.fronts.map(n=>[n.key,n])),backs=new Map(s?.backs.map(n=>[n.key,n]));
+      for(const t of s?.batchId?campaign.batch(s.batchId)?.targets??[]:[]){
+        if(!t.backKey)continue;
+        const {sourceIds,nodeKeys,backSourceId}=campaign.policyNode(t,{fronts:[fronts.get(t.frontKey)].filter(Boolean),
+          backs:[backs.get(t.backKey)].filter(Boolean)});
+        add('chain',t,{sourceIds,nodeKeys,backSourceId});
+      }
+    }finally{chain.close();}
+  }
+  const {config}=quality.store.settings();
+  const results=quality.store.ranking(nodes,days,now,config,quality.rules()?.quality);
+  // Combined scores are deliberately absent without a stability window.
+  return {now,nodes:results.map(({name,region,parts,score,coverage,online,p95,riskScore,samples,excluded,...speed})=>speed)};
+}
+
 // Read only inactive identities for one group. Active scores are already supplied
 // by the dashboard. Never project a previous admission onto a new live member.
 export function poolHistory(rotation,{scope,window,back,check,now=Date.now()},file=CHAIN_DB,exclusionFile){

@@ -138,11 +138,17 @@ function install(data){
     qualityDetails(pending.root,pending.row);
   }
 }
-// The dashboard and a pool dialog can request the same download window at
-// startup. Share one in-flight read, without installing dialog-only preferences.
+// Prefer the dashboard's indexed window or pending full request. A cold
+// dialog only needs download statistics, not both pools' stability rankings.
 const downloads=new Map();
-export async function poolQuality(windowDays,fresh=false){
-  if(!fresh&&state?.days===windowDays&&Date.now()-refreshed<60000)return state;
+export async function poolQuality(windowDays){
+  if(state?.days===windowDays&&Date.now()-refreshed<60000)return state;
+  if(downloads.has(windowDays))return downloads.get(windowDays);
+  const key='pool:'+windowDays;
+  if(!downloads.has(key))downloads.set(key,ui.json('/api/pool-speed?days='+windowDays).finally(()=>downloads.delete(key)));
+  return downloads.get(key);
+}
+function dashboardQuality(windowDays){
   if(!downloads.has(windowDays)){
     const job=ui.json('/api/quality?days='+windowDays).finally(()=>downloads.delete(windowDays));
     downloads.set(windowDays,job);
@@ -150,7 +156,7 @@ export async function poolQuality(windowDays,fresh=false){
   return downloads.get(windowDays);
 }
 export async function syncQuality(force=false){
-  if(!ui||ui.view()==='subscriptions'||!force&&(document.hidden||ui.paused()||loading))return;
+  if(!ui||ui.view()==='subscriptions'||!force&&(document.hidden||ui.paused()||loading||document.querySelector('.pool-dialog[open]')))return;
   const seq=++generation;
   loading=true;
   const windowDays=days();
@@ -162,7 +168,7 @@ export async function syncQuality(force=false){
         status(brief);return;
       }
     }
-    const data=await poolQuality(windowDays,true);
+    const data=await dashboardQuality(windowDays);
     if(seq===generation)install({...data,days:windowDays});
   }catch{
     if(seq!==generation)return;

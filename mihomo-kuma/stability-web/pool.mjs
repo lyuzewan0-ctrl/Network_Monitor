@@ -350,7 +350,7 @@ export function openPool(scope,json,initial,onChange,options){
   };
   document.addEventListener('keydown',onKey);
   dialog.oncancel=e=>{if(saving)e.preventDefault();};
-  dialog.onclose=()=>{stopMetrics();document.removeEventListener('keydown',onKey);clearTimeout(timer);revision++;dialog.remove();};
+  dialog.onclose=()=>{stopMetrics();document.removeEventListener('keydown',onKey);clearTimeout(timer);revision++;dialog.remove();options.closed();};
   function preview(){
     const id=++revision;
     clearTimeout(timer);error.replaceChildren();

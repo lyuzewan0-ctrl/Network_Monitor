@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { StabilityStore, DB_FILE } from './stability-store.mjs';
 import { snapshot, csv, WINDOWS } from './stability-analysis.mjs';
-import {poolRequest,poolHistory} from './pool-management.mjs';
+import {poolRequest,poolHistory,poolDownloads} from './pool-management.mjs';
 import { Rotation } from './rotation.mjs';
 import { Geolocation } from './geolocation.mjs';
 import {campaignReport} from './geo-campaign.mjs';
@@ -92,6 +92,11 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       const url = new URL(req.url, 'http://127.0.0.1');
       if(req.method==='GET'&&url.pathname==='/api/connectivity')return send(200,JSON.stringify(await connectivityReport(url)),{'Content-Type':'application/json; charset=utf-8'});
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
+      if(req.method==='GET'&&url.pathname==='/api/pool-speed'){
+        if(!server.quality)return send(503,'QUALITY_UNAVAILABLE');
+        const result=poolDownloads(rotation,server.quality,Number(url.searchParams.get('days')),poolChainFile);
+        return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
+      }
       if(req.method==='GET'&&url.pathname==='/api/pool-history'){
         const scope=url.searchParams.get('scope'),window=url.searchParams.get('window');
         const back=scope==='chain'?url.searchParams.get('back'):null;

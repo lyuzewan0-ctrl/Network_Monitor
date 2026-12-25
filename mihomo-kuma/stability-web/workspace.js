@@ -500,7 +500,7 @@ function displayedTime(){
  return report?.now?({'6h':msg('presentation.6Hours'),'24h':msg('presentation.24Hours'),'1week':msg('presentation.1Week')}[period]??'')+' · '+date(report.now):msg('workspace.previousData');
 }
 const refreshLoop=new ViewRefresh({
- enabled:()=>!state.paused&&!document.hidden,
+ enabled:()=>!state.paused&&!document.hidden&&!document.querySelector('.pool-dialog[open]'),
  onBusy:busy=>{
   state.busy=busy;$('refresh').disabled=busy;$('grid').setAttribute('aria-busy',String(busy));
   if(busy)$('updated').textContent=state.rows.length?msg('workspace.updatingShowing')+displayedTime():msg('workspace.loading844');
@@ -590,11 +590,13 @@ async function poolSnapshot(view,period,signal){
 }
 function managePool(keys){
  const scope=state.view;
+ refreshLoop.pause();
  openPool(scope,json,keys,()=>{
   snapshots.clear();
   if(state.view===scope){state.selected.clear();closePanel();void refresh();}
  },{period:$('window').value,back:$('scope').value==='combinations'?$('back-choice').value:'',
-   snapshot:poolSnapshot,quality:poolQuality,ip:state.reputation?.enabled,paused:()=>state.paused});
+   snapshot:poolSnapshot,quality:poolQuality,ip:state.reputation?.enabled,paused:()=>state.paused,
+   closed:()=>{if(!state.paused&&!state.busy&&!document.hidden)void refresh();}});
 }
 $('pool-manage').onclick=()=>managePool($('scope').value==='tree'?[]:[...state.selected]);
 if(['ordinary','chain'].includes(state.view)&&new URLSearchParams(location.search).get('pool')==='1'){

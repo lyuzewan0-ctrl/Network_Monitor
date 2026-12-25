@@ -3,9 +3,13 @@ import {isIP} from 'node:net';
 import {createHash} from 'node:crypto';
 
 export const DAY=86400000, MiB=1048576;
+export const cloudflare='https://speed.cloudflare.com/__down?bytes=4194304';
+export const ovh='https://proof.ovh.net/files/10Mb.dat';
+export function sites(...urls){
+  return {url:urls[0],endpoints:urls.map(url=>({url,enabled:true})),cross:urls.length>1};
+}
 export const defaults=()=>({
-  url:'https://speed.cloudflare.com/__down?bytes=4194304',
-  endpoints:[],cross:false,zeroFailures:true,
+  ...sites(cloudflare,ovh),overrides:[],zeroFailures:true,
   seconds:6, sampleMiB:4, dailyMiB:1152, concurrency:1, perRun:4,
   pool:{enabled:true,minutes:15,perRun:3},
   weights:{risk:45,delay:20,speed:25,variation:10},
@@ -36,10 +40,9 @@ function validateURL(value){
     !/\.(local|localhost|internal|lan|home|arpa)$/.test(url.hostname),'INVALID_URL');
   return url.href;
 }
-export function validate(c){
-  shape(c,Object.keys(defaults()));
+function validateSites(c){
   const single=validateURL(c.url);
-  check(typeof c.cross==='boolean'&&typeof c.zeroFailures==='boolean'&&Array.isArray(c.endpoints)&&c.endpoints.length<=32);
+  check(typeof c.cross==='boolean'&&Array.isArray(c.endpoints)&&c.endpoints.length<=32);
   const seen=new Set(),active=[];
   for(const e of c.endpoints){
     shape(e,['url','enabled']);
@@ -49,6 +52,27 @@ export function validate(c){
     if(e.enabled)active.push(url);
   }
   check((!seen.size||active.includes(single))&&(!c.cross||active.length>=2),'INVALID_ENDPOINTS');
+}
+export function exitSource(n){
+  return n.kind==='chain'||n.backKey||String(n.id).startsWith('chain:')?
+    n.backSourceId??n.sourceIds?.[2]:n.sourceId;
+}
+export function forSource(config,id){
+  const local=config.overrides?.find(o=>o.id===id);
+  return !local||local.inherit?config:{...config,url:local.url,cross:local.cross,endpoints:local.endpoints};
+}
+export function validate(c){
+  shape(c,Object.keys(defaults()));
+  validateSites(c);
+  check(typeof c.zeroFailures==='boolean'&&Array.isArray(c.overrides)&&c.overrides.length<=256);
+  const sources=new Set();
+  for(const o of c.overrides){
+    shape(o,['id','inherit','url','cross','endpoints']);
+    check(typeof o.id==='string'&&/^[\w-]{1,128}$/.test(o.id)&&!sources.has(o.id)&&typeof o.inherit==='boolean');
+    sources.add(o.id);
+    validateSites(o);
+    check(o.endpoints.length>0,'INVALID_ENDPOINTS');
+  }
   range(c.seconds,1,30);range(c.sampleMiB,0.25,128,false);range(c.dailyMiB,0.25,4096,false);
   check(c.dailyMiB>=c.sampleMiB,'INVALID_BUDGET');
   range(c.concurrency,1,4);range(c.perRun,1,40);
@@ -99,12 +123,18 @@ export function validate(c){
 }
 
 // Upstream outputs are bound to their entire pipeline and concrete node versions.
-export function signature(config,task){
+export function signature(config,task,policyVersion=0){
   const lineage=[];
+  let usesSpeed=false;
   for(let t=task;t;t=config.tasks.find(v=>v.id===t.from)){
     lineage.push([t.id,t.scope,t.targets,t.steps]);
+    if(t.steps.some(s=>s.type==='history'||s.type==='speed'))usesSpeed=true;
     if(t.steps.some(s=>s.type==='history'))lineage.push([config.zeroFailures,addresses(config)]);
     if(t.steps.some(s=>s.type==='speed'))lineage.push([config.cross?addresses(config):config.url,config.sampleMiB,config.seconds,config.perRun]);
+  }
+  if(usesSpeed){
+    lineage.push([policyVersion,config.seconds,config.sampleMiB,config.overrides.filter(o=>!o.inherit)
+      .map(o=>[o.id,addresses(o)]).sort(([a],[b])=>a.localeCompare(b))]);
   }
   return createHash('sha256').update(JSON.stringify(lineage)).digest('hex');
 }

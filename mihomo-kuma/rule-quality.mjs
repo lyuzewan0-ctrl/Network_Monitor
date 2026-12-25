@@ -1,7 +1,7 @@
 import {compareAction} from './rule-batch.mjs';
 import {ruleFacts} from './rule-facts.mjs';
 import {downloads,balanced,addressStats} from './quality-data.mjs';
-import {stats as summarize,addresses} from './quality-model.mjs';
+import {stats as summarize,addresses,forSource,exitSource} from './quality-model.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
@@ -50,7 +50,7 @@ export function measurements(store,pool,rows,c,now,score,custom=false){
       const attempts=data.forNode(pool+':'+n.key,n,from,now)
         .filter(r=>!excludedAt(exclusions,n,r.at));
       if(!exact){
-        stats.set(n.key,metrics(attempts,c,now,config,score));
+        stats.set(n.key,metrics(attempts,c,now,forSource(config,exitSource(n)),score));
         continue;
       }
       // Only pre-existing fields use the old rule's success-only scope.

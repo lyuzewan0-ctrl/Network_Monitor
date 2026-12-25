@@ -21,7 +21,7 @@ export async function loadCandidates(reports,scope='all'){
   const rows=[];
   function add(n,kind,region){
     const {key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,p95,samples,riskScore}=n;
-    rows.push({observationVersion:n.observationVersion,observationVersions:n.observationVersions,id:kind+':'+key,kind,key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,
+    rows.push({sourceName:n.sourceName,backSourceId:n.backSourceId,observationVersion:n.observationVersion,observationVersions:n.observationVersions,id:kind+':'+key,kind,key,name,configVersion,frontKey,backKey,batchId,sourceId,sourceIds,nodeKeys,
       region,p95,samples,riskScore,online:n.currentState==='success',excluded:n.exclusionActive});
   }
   if(scope!=='chain'){

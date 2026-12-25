@@ -1,4 +1,4 @@
-import {check,passes,signature,MiB} from './quality-model.mjs';
+import {check,passes,exitSource,MiB} from './quality-model.mjs';
 import {identity} from './quality-store.mjs';
 import {loadCandidates,measure} from './quality-probe.mjs';
 
@@ -19,8 +19,8 @@ function ordered(tasks){
 }
 
 export class QualityService{
-  constructor(store,reports,{clock=Date.now,rules=()=>null,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
-    Object.assign(this,{store,clock,sample,candidates,rules});
+  constructor(store,reports,{clock=Date.now,sources=()=>[],catalog=async()=>[],rules=()=>null,sample=measure,candidates=scope=>loadCandidates(reports,scope)}={}){
+    Object.assign(this,{store,clock,sample,candidates,rules,sources,catalog});
   }
   start(){
     this.timer=setInterval(()=>this.tick(),30000);
@@ -35,6 +35,7 @@ export class QualityService{
   tick(){
     if(this.running||this.closed)return;
     try{
+      this.store.register(this.sources(),this.clock());
       const {config}=this.store.settings();
       // Prefer the most overdue root, but first refresh any due ancestors.
       const due=new Map(ordered(scheduled(config)).filter(t=>t.enabled)
@@ -64,11 +65,18 @@ export class QualityService{
       check(typeof id==='string'&&typeof version==='string');
       const nodes=await this.candidates(id.startsWith('chain:')?'chain':'ordinary');
       const node=nodes.find(n=>n.id===id&&n.configVersion===version);
-      return this.store.history(id,version,days,this.clock(),this.store.settings().config,node,this.rules()?.quality);
+      return this.store.history(id,version,days,this.clock(),this.store.settings().config,node,this.rules()?.quality,q.has('policy')?Number(q.get('policy')):undefined);
     }
     check(!view);
-    const nodes=await this.candidates('all'),{config}=this.store.settings();
-    return {...this.status(),config,nodes:this.store.ranking(nodes,days,this.clock(),config,this.rules()?.quality)};
+    const [nodes,known]=await Promise.all([this.candidates('all'),this.catalog().catch(()=>[])]);
+    const sources=new Map();
+    for(const n of nodes){
+      const back=n.kind==='chain',id=exitSource(n);
+      if(id)sources.set(id,{id,kind:back?'back':'front',name:back?'后置来源':n.sourceName??'普通来源'});
+    }
+    for(const {id,name,kind} of [...this.sources(),...known])sources.set(id,{id,name,kind});
+    const {config}=this.store.settings();
+    return {...this.status(),config,sources:[...sources.values()],nodes:this.store.ranking(nodes,days,this.clock(),config,this.rules()?.quality)};
   }
   action(input){
     if(input?.action==='cancel'){
@@ -76,8 +84,9 @@ export class QualityService{
       this.controller.abort();
     }else{
       check(!this.running&&!this.closed,'BUSY');
-      if(input?.action==='save')this.store.save(input.config,input.revision);
+      if(input?.action==='save')this.store.save(input.config,input.revision,this.clock());
       else{
+        this.store.register(this.sources(),this.clock());
         const {config,revision}=this.store.settings();
         check(input?.revision===revision,'CHANGED');
         if(input.action==='measure'){
@@ -117,7 +126,7 @@ export class QualityService{
       let upstream=null;
       if(t.from){
         const source=c.tasks.find(v=>v.id===t.from),last=this.store.latest(t.from);
-        check(last?.status==='ok'&&last.signature===signature(c,source)&&
+        check(last?.status==='ok'&&last.signature===this.store.signature(c,source)&&
           this.clock()-last.ended<=source.minutes*minutes,'UPSTREAM');
         upstream=new Set(last.passed);
       }

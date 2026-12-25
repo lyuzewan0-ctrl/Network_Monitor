@@ -27,7 +27,7 @@ export function targetsFor(state,frontKeys,backKeys=[]){
     const front=state.fronts.find(n=>n.key===f);
     return backKeys.length?backKeys.map(b=>{const back=state.backs.find(n=>n.key===b);return {key:linkKey(front,back),frontKey:f,backKey:b,
       sourceName:[front.sourceName,back.sourceName].filter(Boolean).join(' → ')||undefined,
-      sourceId:digest([front.sourceId,back.sourceId]),configVersion:digest([front.configVersion,back.configVersion]),observationVersion:digest([front.observationVersion??front.configVersion,back.observationVersion??back.configVersion]),versionSince:Math.max(front.versionSince??0,back.versionSince??0),name:front.name+' → '+back.name};}):
+      backSourceId:back.sourceId,sourceId:digest([front.sourceId,back.sourceId]),configVersion:digest([front.configVersion,back.configVersion]),observationVersion:digest([front.observationVersion??front.configVersion,back.observationVersion??back.configVersion]),versionSince:Math.max(front.versionSince??0,back.versionSince??0),name:front.name+' → '+back.name};}):
       [{key:digest(['chain-direct-v1',front.sourceId,f]),frontKey:f,backKey:null,sourceId:front.sourceId,configVersion:front.configVersion,observationVersion:front.observationVersion??front.configVersion,versionSince:front.versionSince??0,name:front.name}];
   });
 }
@@ -144,7 +144,7 @@ export class ChainCampaign{
       this.save(s);
     });
   }
-  policyNode(t,s=this.state()){const front=s.fronts.find(n=>n.key===t.frontKey),back=s.backs.find(n=>n.key===t.backKey);return {...t,sourceIds:[front?.sourceId,front?.ordinarySourceId,back?.sourceId],nodeKeys:[front?.ordinaryKey,back?.ordinaryKey]};}
+  policyNode(t,s=this.state()){const front=s.fronts.find(n=>n.key===t.frontKey),back=s.backs.find(n=>n.key===t.backKey);return {...t,backSourceId:back?.sourceId??t.backSourceId,sourceIds:[front?.sourceId,front?.ordinarySourceId,back?.sourceId],nodeKeys:[front?.ordinaryKey,back?.ordinaryKey]};}
   allowed(t,at,now=this.clock(),state){const r=activeRules(this.store),n=this.policyNode(t,state);return !blocksEvaluation(this.store,at,at)&&proofAllowed(r,n,at,now);}
   matrixAllowed(s,front,backs,now){
     if(!s.quality?.cooldown)return true;

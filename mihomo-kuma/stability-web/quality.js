@@ -241,8 +241,8 @@ export function qualityColumns(s,scope,c){
   }
   const archive=view==='history'&&scope==='archive';
   if(archive){
-    s.rows=(state?.nodes??[]).filter(n=>n.archived).map(n=>({...n,key:identity(n)}));
-    s.columns=[c('name','历史对象'),c('kind','类型',r=>r.kind==='chain'?'链式':'普通'),c('configVersion','配置版本')];
+    s.rows=(state?.nodes??[]).filter(n=>n.archived).map(n=>({...n,key:identity(n)+'#'+n.policy}));
+    s.columns=[c('name','历史对象'),c('kind','类型',r=>r.kind==='chain'?'链式':'普通'),c('configVersion','配置版本'),c('policy','测速策略',r=>'v'+r.policy)];
     $('summary').textContent='所选测速窗口内已轮出或变更版本的对象';
   }
   if(view==='chain'&&['fronts','backs'].includes(scope)){
@@ -299,7 +299,7 @@ export function qualitySettings(root){
 function runDetails(root,r){
   const steps=r.steps.map(s=>[labels[s.type],s.input,s.output,s.type==='speed'?resultText(r):'—']);
   root.innerHTML=`<p>${date(r.started)} · ${esc(explain(r.status))}</p>${table(['步骤','输入','通过','说明'],steps)}`;
-  const picks=state.nodes.filter(n=>r.passed.includes(identity(n)));
+  const picks=state.nodes.filter(n=>!n.archived&&r.passed.includes(identity(n)));
   root.insertAdjacentHTML('beforeend',`<h3>通过名单 · ${r.passed.length} 项</h3>${table(['对象','类型','配置版本'],picks.map(n=>[n.name,n.kind==='ordinary'?'普通':'链式',n.configVersion]))}`);
   if(picks.length<r.passed.length)root.append('部分对象已轮出或不在当前测速窗口内。');
   for(const kind of ['ordinary','chain']){
@@ -328,6 +328,111 @@ export function qualityDetails(root,row){
   }
   void historyChart(block,item,state.days,state.config);
 }
+function activeSites(c,id){
+  const o=c.overrides.find(item=>item.id===id&&!item.inherit)??c;
+  const urls=o.cross?o.endpoints.filter(e=>e.enabled).map(e=>e.url):[o.url];
+  return JSON.stringify(urls.map(u=>URL.canParse(u)?new URL(u).href:u));
+}
+
+function siteEditor(c,sources){
+  const scope=$('siteScope'),inherit=$('inherit'),cross=$('cross'),list=$('endpoints');
+  const draft=structuredClone(c);
+  const candidates=[
+    ['Cloudflare','https://speed.cloudflare.com/__down?bytes=4194304'],
+    ['OVH','https://proof.ovh.net/files/10Mb.dat'],
+    ['Init7','https://speedtest.init7.net/1GB.dd'],
+    ['wilhelm.tel','https://speedtest.wtnet.de/files/1000mb.rbin']
+  ];
+  const global={url:draft.url,cross:draft.cross,endpoints:draft.endpoints};
+  if(!global.endpoints.length)global.endpoints.push({url:draft.url,enabled:true});
+  const drafts=new Map([['',global],...draft.overrides.map(o=>[o.id,o])]);
+  const names=new Map(sources.map(s=>[s.id,s.name+' · '+(s.kind==='back'?'链式出口':'普通')]));
+  for(const o of draft.overrides)if(!names.has(o.id))names.set(o.id,'未连接来源 · '+o.id.slice(0,8));
+  for(const [id,name] of names)scope.add(new Option(name,id));
+  const canonical=url=>URL.canParse(url)?new URL(url).href:url;
+  function summary(){
+    const local=drafts.get(scope.value);
+    const current=local&&!local.inherit?local:global;
+    const urls=current.cross?current.endpoints.filter(e=>e.enabled).map(e=>e.url):[current.url];
+    $('siteSummary').textContent=(current===global?'全局':'独立')+' · '+(current.cross?'交叉':'单址')+' · '+
+      (urls.map(url=>URL.canParse(url)?new URL(url).hostname:'待填写').join(' → ')||'请启用地址');
+    for(const opt of scope.options)if(opt.value)opt.textContent=names.get(opt.value)+
+      (drafts.get(opt.value)?.inherit===false?' · 独立':' · 继承');
+  }
+  function draw(){
+    const id=scope.value,o=drafts.get(id);
+    $('inheritRow').hidden=!id;
+    inherit.checked=!!id&&(!o||o.inherit);
+    $('siteEditor').hidden=inherit.checked;
+    list.replaceChildren();
+    summary();
+    if(inherit.checked)return;
+    cross.checked=o.cross;
+    cross.onchange=()=>{o.cross=cross.checked;summary();};
+    const endpoints=o.endpoints;
+    let single=endpoints.find(e=>e.enabled&&canonical(e.url)===canonical(o.url))??endpoints.find(e=>e.enabled);
+    o.url=single?.url??'';
+    for(const [i,e] of endpoints.entries()){
+      const box=document.createElement('div');box.className='endpoint';
+      box.innerHTML='<input type="url" placeholder="https://…" maxlength="1024" required aria-label="测速地址 '+(i+1)+'">'+
+        '<div class="actions"><label><input type="checkbox">启用</label><label><input type="radio" name="single">单址</label>'+
+        '<button type="button" aria-label="上移">↑</button><button type="button" aria-label="下移">↓</button><button type="button">删除</button></div>';
+      const [url,enabled,pick]=box.querySelectorAll('input');
+      url.value=e.url;
+      url.oninput=()=>{e.url=url.value.trim();if(single===e)o.url=e.url;summary();};
+      enabled.checked=e.enabled;enabled.onchange=()=>{e.enabled=enabled.checked;draw();};
+      pick.checked=single===e;pick.disabled=!e.enabled;
+      pick.onchange=()=>{single=e;o.url=e.url;summary();};
+      const [up,down,remove]=box.querySelectorAll('button');
+      up.disabled=!i;down.disabled=i===endpoints.length-1;remove.disabled=endpoints.length===1;
+      function move(offset){
+        endpoints.splice(i,1);
+        if(offset)endpoints.splice(i+offset,0,e);
+        draw();
+      }
+      up.onclick=()=>move(-1);down.onclick=()=>move(1);remove.onclick=()=>move(0);
+      list.append(box);
+    }
+    const add=url=>{endpoints.push({url,enabled:true});draw();list.lastChild.firstChild.focus();};
+    $('addEndpoint').disabled=endpoints.length>=32;
+    $('addEndpoint').onclick=()=>add('');
+    $('siteCandidates').replaceChildren();
+    for(const [name,url] of candidates){
+      const button=document.createElement('button');
+      button.type='button';button.textContent=name;button.title=url;
+      button.disabled=endpoints.length>=32||endpoints.some(e=>canonical(e.url)===url);
+      button.onclick=()=>add(url);
+      $('siteCandidates').append(button);
+    }
+    summary();
+  }
+  scope.onchange=draw;
+  inherit.onchange=()=>{
+    if(!drafts.has(scope.value))drafts.set(scope.value,{...structuredClone(global),id:scope.value});
+    drafts.get(scope.value).inherit=inherit.checked;
+    draw();
+  };
+  draw();
+  return next=>{
+    for(const [id,o] of drafts){
+      const urls=o.endpoints.map(e=>canonical(e.url));
+      const active=o.endpoints.filter(e=>e.enabled);
+      const badURL=urls.some(url=>!URL.canParse(url)||new URL(url).protocol!=='https:');
+      if(badURL||!active.length||o.cross&&active.length<2||new Set(urls).size!==urls.length){
+        if(o.inherit){
+          // Discard incomplete edits when the user switches back to inheritance.
+          drafts.set(id,{...(c.overrides.find(x=>x.id===id)??structuredClone(global)),id,inherit:true});
+          continue;
+        }
+        scope.value=id;scope.closest('details').open=true;draw();
+        error(Error(badURL?'INVALID_URL':'INVALID_ENDPOINTS'));
+        return false;
+      }
+    }
+    Object.assign(next,global,{overrides:[...drafts.values()].slice(1)});
+    return true;
+  };
+}
 function settingsForm(){
   const c=state.config;
   const nextPool=state.schedule.find(t=>t.id==='@pool')?.next;
@@ -340,12 +445,20 @@ function settingsForm(){
   ${nextPool!=null?'<div class="hint">当前计划 · '+(nextPool>state.now?'下次 '+date(nextPool):'等待调度')+'</div>':''}
   ${num('dailyMiB','滚动 24 小时预算（MiB）',c.dailyMiB,0.25,4096,'any')}
   <details><summary>测速地址与统计 · ${c.cross?'交叉':'单址'} · ${basis(c)}</summary>
+  <p class="hint">每次只测一站，交叉时按启用顺序轮流测速。链式组合只看最终出口。建议保留共同站点，便于横向比较。</p>
+  <label>应用范围<select id="siteScope"><option value="">全局设置</option></select></label>
+  <label id="inheritRow">继承全局设置<input id="inherit" type="checkbox"></label>
+  <p class="hint" id="siteSummary" aria-live="polite"></p>
+  <div id="siteEditor">
   <label>交叉测速<input id="cross" type="checkbox" ${c.cross?'checked':''}></label>
-  <label>有效失败按 0 Mbps 计算<input id="zeroFailures" type="checkbox" ${c.zeroFailures?'checked':''}></label>
-  <p class="hint">每次只测一个地址。交叉时按启用顺序循环，关闭时使用选中的单址。此选项影响显示均速和 CV。下载质量分、P20 和下行波动率始终计入有效失败。</p>
   <div id="endpoints"></div>
   <button type="button" id="addEndpoint">添加测速地址</button>
-  <div class="hint">使用公开二进制文件或测速端点。地址保存在本机，请勿填写凭据。默认端口 443，不跟随重定向。</div>
+  <details class="siteCandidates"><summary>公共测速站候选</summary>
+  <div class="actions" id="siteCandidates"></div>
+  <div class="hint">点击添加，仍需保存。仅使用不含凭据的公开 HTTPS 文件，默认端口 443，不跟随重定向。完整地址会保留在本机历史中。</div></details>
+  </div>
+  <label>有效失败按 0 Mbps 计算<input id="zeroFailures" type="checkbox" ${c.zeroFailures?'checked':''}></label>
+  <div class="hint">所有来源共用此统计选项。下载质量分、P20 和下行波动率始终计入有效失败。</div>
   </details><details><summary>高级下载设置与晚高峰时段</summary>
   ${num('seconds','下载时长上限（1–30 秒）',c.seconds,1,30)}
   ${num('sampleMiB','单次上限（0.25–128 MiB）',c.sampleMiB,0.25,128,'any')}
@@ -357,34 +470,7 @@ function settingsForm(){
   </details><div class="actions sticky"><button type="button" id="back">监控设置</button><button class="primary">保存设置</button></div></form>`,'settings');
   $('back').onclick=ui.settings;
   const form=$('form'),fields=form.elements;
-  const endpoints=structuredClone(c.endpoints?.length?c.endpoints:[{url:c.url,enabled:true}]);
-  let single=endpoints.find(e=>new URL(e.url).href===new URL(c.url).href);
-  function draw(){
-    if(!single?.enabled||!endpoints.includes(single))single=endpoints.find(e=>e.enabled);
-    const list=$('endpoints');list.replaceChildren();
-    for(const [i,e] of endpoints.entries()){
-      const box=document.createElement('div');box.className='endpoint';
-      box.innerHTML='<input type="url" placeholder="https://…" maxlength="1024" required aria-label="测速地址 '+(i+1)+'">'+
-        '<div class="actions"><label><input type="checkbox">启用</label><label><input type="radio" name="single">单址</label>'+
-        '<button type="button" aria-label="上移">↑</button><button type="button" aria-label="下移">↓</button><button type="button">删除</button></div>';
-      const [url,enabled,pick]=box.querySelectorAll('input');
-      url.value=e.url;url.oninput=()=>e.url=url.value.trim();
-      enabled.checked=e.enabled;enabled.onchange=()=>{e.enabled=enabled.checked;draw();};
-      pick.checked=single===e;pick.disabled=!e.enabled;pick.onchange=()=>single=e;
-      const [up,down,remove]=box.querySelectorAll('button');
-      up.disabled=!i;down.disabled=i===endpoints.length-1;remove.disabled=endpoints.length===1;
-      function move(offset){
-        endpoints.splice(i,1);
-        if(offset)endpoints.splice(i+offset,0,e);
-        draw();
-      }
-      up.onclick=()=>move(-1);down.onclick=()=>move(1);remove.onclick=()=>move(0);
-      list.append(box);
-    }
-    $('addEndpoint').disabled=endpoints.length>=32;
-  }
-  $('addEndpoint').onclick=()=>{endpoints.push({url:'',enabled:true});draw();$('endpoints').lastChild.firstChild.focus();};
-  draw();
+  const collect=siteEditor(c,state.sources??[]);
   form.addEventListener('invalid',event=>{
     const section=event.target.closest('details');
     if(section)section.open=true;
@@ -406,10 +492,8 @@ function settingsForm(){
   form.oninput=estimate;estimate();
   form.onsubmit=e=>{
     e.preventDefault();const next=structuredClone(c);
-    if(!single)return error(Error('INVALID_ENDPOINTS'));
-    Object.assign(next,{endpoints,url:single.url,cross:$('cross').checked,zeroFailures:$('zeroFailures').checked});
-    if((next.zeroFailures!==c.zeroFailures||next.cross!==c.cross||next.url!==c.url||
-      next.cross&&JSON.stringify(next.endpoints)!==JSON.stringify(c.endpoints))&&!confirm('统计和采样设置会影响跟随设置的规则与后续自动优选。确认保存？'))return;
+    if(!collect(next))return;
+    next.zeroFailures=$('zeroFailures').checked;
     next.pool.enabled=e.target.elements.poolEnabled.checked;
     for(const [k,v] of new FormData(e.target)){
       if(k==='poolEnabled'||k==='single')continue;
@@ -417,6 +501,10 @@ function settingsForm(){
       else if(k==='poolPerRun')next.pool.perRun=Number(v);
       else next[k]=Number(v);
     }
+    const changed=next.seconds!==c.seconds||next.sampleMiB!==c.sampleMiB||
+      ['',...new Set(next.overrides.map(o=>o.id))].some(id=>activeSites(next,id)!==activeSites(c,id));
+    if(changed&&!confirm('采样条件已改变。受影响的来源将从保存时重新计算测速指标，旧记录可在详情中查看。确认保存？'))return;
+    if(!changed&&next.zeroFailures!==c.zeroFailures&&!confirm('显示均速、波动和跟随设置的规则将按新口径计算。确认保存？'))return;
     act('save',{config:next});
   };
 };
@@ -532,11 +620,12 @@ function table(head,rows){
   return '<div class="compact-table"><table><thead><tr>'+head.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
     rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
-async function historyChart(content,n,days,c){
+async function historyChart(content,n,days,c,policy=n.archived?n.policy:null){
   try{
-    const {rows,summary:s,hourly,addresses}=await ui.json('/api/quality?'+new URLSearchParams({view:'history',id:n.id,version:n.configVersion??'',days}));
+    const {rows,summary:s,hourly,addresses,versions,current,selected}=await ui.json('/api/quality?'+new URLSearchParams({view:'history',id:n.id,version:n.configVersion??'',days,...(policy?{policy}:{})}));
     if(!content.isConnected)return;
     content.insertAdjacentHTML('beforeend',`<p><b>${esc(n.name)}</b> ${badge(n.kind==='chain'?'链式组合':'普通节点')} ${badge('版本 '+(n.configVersion??'未知').slice(0,8))}</p>
+    <div id="policySelector"></div>
     <h3>下载趋势 · ${days} 天 · Mbps</h3>
     <p class="metric">${esc(summaryText(s))}</p>
     <p>有效均速 ${fmt(s.effectiveAvg,2)} · 成功均速 ${fmt(s.successAvg,2)} · 波动 ${pct(s.cv)} · 晚高峰 ${fmt(s.peak,2)}</p>
@@ -547,5 +636,18 @@ async function historyChart(content,n,days,c){
     '<h3>窗口内全部记录 · '+rows.length+' 条</h3>'+table(['时间','判定','原始 Mbps','MiB','秒','结束原因','归因依据','下载地址','配置版本'],rows.reverse().map(r=>[date(r.at),{success:'成功',failure:'有效失败',invalid:'无效'}[r.outcome],fmt(r.mbps,2),mib(r.bytes),fmt(r.elapsed/1000,2),
       [explain(r.reason),r.reason,r.detail].filter(Boolean).join(' '),{shared:'疑似共同故障',uncertain:'证据不足',control:'同站对照成功',isolated:'孤立故障推定',download:'下载完成',manual:'手动排除',pending:'任务未结束',excluded:'不计入'}[r.basis],
       r.endpoint??r.host,(r.inherited?'兼容继承 · ':'')+r.version])):''}`);
+    const selector=content.querySelector('#policySelector'),chosen=versions.find(v=>v.version===selected);
+    const info=v=>'v'+v.version+' · '+(v.version===current?'当前':'历史')+' · '+v.count+' 条';
+    selector.innerHTML=(versions.length>1?'<label>测速策略<select>'+versions.slice().reverse().map(v=>option(v.version,info(v),v.version===selected)).join('')+'</select></label>':'')+
+      '<p class="hint">'+(selected===current?'当前策略':'仅供回看，不参与当前排名')+' v'+selected+' · '+(chosen.at?date(chosen.at)+' 生效':'初始记录')+
+      ' · '+chosen.seconds+' 秒 / '+chosen.sampleMiB+' MiB · '+esc(chosen.urls.map(u=>new URL(u).hostname).join(' → '))+'</p>'+
+      '<details><summary>策略地址与顺序</summary>'+chosen.urls.map(u=>'<p class="hint">'+esc(u)+'</p>').join('')+
+      '<p class="hint">历史分数按当前公式复算。升级前仅存域名的记录以原始证据为准。</p></details>';
+    const select=selector.querySelector('select');
+    if(select)select.onchange=()=>{
+      const version=Number(select.value);
+      content.replaceChildren();
+      void historyChart(content,n,days,c,version);
+    };
   }catch{content.append('读取速度历史失败。');}
 }

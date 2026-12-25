@@ -225,7 +225,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     // Only the Web port owner schedules tests. Failure of the optional database
     // must not take down existing monitoring or subscription management.
     try{
-      server.quality=new QualityService(new QualityStore(undefined,()=>downloadExclusions(store)),reports,{rules:()=>currentRules(store)});
+      const sources=()=>Object.values(store.meta('sources')?.sources??{}).map(({id,name})=>({id,name,kind:'front'}));
+      let last=0,known=[];
+      const catalog=async()=>{
+        if(Date.now()-last>60000){
+          last=Date.now();
+          const response=await subscriptionRequest('/status');
+          known=JSON.parse(response.body).sources.map(({id,name,kind})=>({id,name,kind}));
+        }
+        return known;
+      };
+      const quality=new QualityStore(undefined,()=>downloadExclusions(store),sources());
+      server.quality=new QualityService(quality,reports,{sources,catalog,rules:()=>currentRules(store)});
       server.quality.start();
     }catch{console.error('QUALITY_UNAVAILABLE');}
   });

@@ -1,12 +1,18 @@
 import {StabilityStore} from '../stability-store.mjs';
 import {Rotation} from '../rotation.mjs';
+import {addresses,defaults} from '../quality-model.mjs';
 import {QualityStore} from '../quality-store.mjs';
 import {DAY,defaultBook} from '../rule-model.mjs';
 
 export function addSpeeds(store,pool,rows,now){
   const insert=store.qualityDb.prepare("INSERT INTO samples(target,version,at,mbps,bytes,elapsed,reason) VALUES(?,?,?,?,1024,4,'LIMIT')");
+  const urls=addresses(defaults());
+  const details=store.qualityDb.prepare('INSERT INTO sample_details(sample,endpoint) VALUES(?,?)');
   rows.forEach((n,i)=>{
-    for(let j=0;j<9;j++)insert.run(pool+':'+n.key,n.configVersion,now-j*DAY/2,(i===0?1:15)+j/4);
+    for(let j=0;j<9;j++){
+      const {lastInsertRowid}=insert.run(pool+':'+n.key,n.configVersion,now-j*DAY/2,(i===0?1:15)+j/4);
+      details.run(lastInsertRowid,urls[j%urls.length]);
+    }
   });
 }
 export async function ordinaryFixture(t,{now=Date.now(),mode='preview',file=':memory:',qualityFile=':memory:'}={}){

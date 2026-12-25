@@ -31,7 +31,7 @@ function speedReader(store){
    if(!snapshots.has(until))snapshots.set(until,downloads(quality,until-30*DAY+1,until));
    // Today's compatible version list can contain changes made after this day.
    // Only use the configuration proven by that day's own observations.
-   const data=snapshots.get(until),n={configVersion:version};
+   const data=snapshots.get(until),n={sourceId,configVersion:version};
    const rows=data.forNode('ordinary:'+key,n).filter(r=>!excludedAt(rules,{key,sourceId},r.at));
    return Object.fromEntries([1,7,30].map(days=>{
     const {avg,cv,count,tests,successRate,effectiveAvg,successAvg,p20,downsideCV,downloadScore,lastTestAt,

@@ -123,7 +123,7 @@ export function selectExport(data,evidence={},input={},now=Date.now(),reviewedId
    let exclusion;
    if(decision?.ruleFlags?.blockExport||!fixed&&!pinned&&decision?.ruleFlags?.blockSelect){exclusion='rule';excluded.rule??=0;}
    else if(r?.exclusionActive||o?.exclusionActive||!available(f)||!available(b))exclusion='disabled';
-   else if(excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
+   else if(Object.hasOwn(chain.poolHolds??{},ck+'::'+b.key)||excludedAt(rules,subject,now)||excludeFronts.has(f.key)||excludeBacks.has(b.key)||excludePairs.has(id))exclusion='manual';
    else if(!inScope)exclusion='scope';
    else if(s.verifiedOnly&&!verified)exclusion='verification';
    if(exclusion){

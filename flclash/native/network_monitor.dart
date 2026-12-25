@@ -407,6 +407,18 @@ class _MonitorViewState extends ConsumerState<NetworkMonitorView> {
               onSearch: (v) => setState(() => query = v.trim()),
             )
           : null,
+      titleMenuItems: [
+        if (routes && !readOnlyMonitor && !ref.watch(monitorApiProvider).preview)
+          PopupMenuItem(
+            glyph: AppGlyphs.settings,
+            label: l.nmManagePool,
+            onPressed: () {
+              final port = ref.read(monitorApiProvider).port;
+              final route = tab == _MonitorTab.chain ? '/chain' : '/';
+              unawaited(dialogs.openUrl('http://127.0.0.1:$port$route?pool=1'));
+            },
+          ),
+      ],
       iconActions: [
         if (MediaQuery.sizeOf(context).width < 760)
           monitorOptimizeAction(context),

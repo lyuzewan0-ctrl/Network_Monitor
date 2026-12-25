@@ -49,7 +49,7 @@ function forecast(store,book,scope,now){
     const normal=r.candidatePlan(s,now,{kind:'normal',scored});
     const early=r.candidatePlan(s,now,{kind:'early',scored});
     review.normal={percent:normal.normalPercent,quota:normal.quota,out:normal.outgoing.map(n=>n.name),into:normal.incoming.map(k=>s.profiles[s.currentProfile].nodes[k].name),
-      early:early.outgoing.map(n=>n.name),next:s.nextDue,enabled:s.enabled&&rules.plan.normal};
+      early:early.outgoing.map(n=>n.name),next:s.nextDue,enabled:s.pool?.mode!=='manual'&&s.enabled&&rules.plan.normal};
     return annotate(review,s.quality);
   }
   const campaign=new ChainCampaign(view),s=campaign.state();

@@ -80,8 +80,14 @@ export async function undoOrdinary(rotation,onProgress=()=>{},now=Date.now()){
     store.transaction(()=>{
       const latest=store.meta('exclusionUndo')??{};if(latest[rule.id])return;
       const s=rotation.state(),p=s.profiles[s.currentProfile];if(s.pending)return;
-      const decisions=affectedDecisions(ordinaryDecisions(store),rule),before=new Set(Object.keys(p?.active??{})),restored=[],removed=[],unavailable=[];
-      for(const d of [...decisions].reverse()){
+      const affected=affectedDecisions(ordinaryDecisions(store),rule),decisions=[],before=new Set(Object.keys(p?.active??{})),restored=[],removed=[],unavailable=[];
+      for(const d of [...affected].reverse()){
+        if(s.pool?.mode==='manual'||[...d.incoming,...d.outgoing].some(k=>d.at<=s.pool?.touched?.[k])||
+          d.incoming.some(k=>p?.active[k]?.pinned)||
+          d.outgoing.some(k=>Object.hasOwn(s.pool?.holds??{},k))){
+          unavailable.push({decision:d.id,reason:'manual_pool_change'});continue;
+        }
+        decisions.unshift(d);
         if(!p||d.data.profile!==s.currentProfile){unavailable.push({decision:d.id,reason:'profile_changed'});continue;}
         for(const k of d.incoming){if(p.active[k]){delete p.active[k];removed.push(k);}if(p.nodes[k]&&!p.queue.includes(k))p.queue.unshift(k);}
         for(const k of d.outgoing){
@@ -118,7 +124,8 @@ export function undoChain(campaign,now=campaign.clock()){
   const store=campaign.store;let changed=false;
   for(const rule of undoRules(store))store.transaction(()=>{
     const results=store.meta('exclusionUndo')??{};if(results[rule.id])return;
-    const decisions=affectedDecisions(chainDecisions(store),rule),s=campaign.state();if(!s)return;
+    const s=campaign.state();if(!s)return;
+    const decisions=affectedDecisions(chainDecisions(store),rule).filter(d=>s.pool?.mode!=='manual'&&!(d.at<=s.pool?.changedAt));
     const b=campaign.batch(),fronts=new Set(b.fronts),backs=new Set(b.backs),unavailable=[];
     for(const d of [...decisions].reverse())for(const [axis,set]of [['front',fronts],['back',backs]]){
       for(const k of d[axis].incoming)set.delete(k);

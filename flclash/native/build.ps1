@@ -10,7 +10,7 @@ $root=(Resolve-Path "$PSScriptRoot/../..").Path
 Set-Location $root
 $mode=if($Preview){'preview'}else{'win-x64'}
 if ($WithConnectivity) { $mode += '-connectivity' }
-$out=Join-Path $root "flclash\dist\Monitor-3.1.0-$mode"
+$out=Join-Path $root "flclash\dist\Monitor-3.2.0-$mode"
 $hostDir=Join-Path $out 'Monitor'
 $engine=Join-Path $Sdk 'bin/cache/artifacts/engine/windows-x64-release'
 function Confirm-Artifact($file,$expected) {

@@ -1,3 +1,4 @@
+import {reservedExit} from './pool-policy.mjs';
 import {fillInitial,explorationView} from './chain-exploration.mjs';
 import {followGroup} from './chain-follow.mjs';
 import {digest} from './core.mjs';
@@ -48,8 +49,9 @@ export function exactPlan(s,available,now){
  const current=new Set(rows.map(g=>g.key));
  const recent=(f.follow?.recent??[]).filter(n=>available.includes(n.key))
    .sort((a,b)=>Number(b.key===f.follow.lastActive)-Number(a.key===f.follow.lastActive));
- const slots=rows.filter(movable).length;
- const protectedKeys=new Set(rows.filter(g=>!movable(g)).map(g=>g.key));
+ const canMove=g=>movable(g)&&!reservedExit(s,g.key,now);
+ const slots=rows.filter(canMove).length;
+ const protectedKeys=new Set(rows.filter(g=>!canMove(g)).map(g=>g.key));
  const wanted=recent.filter(n=>!protectedKeys.has(n.key)).slice(0,slots);
  const choices=new Set(wanted.map(n=>n.key));
  const replace=(g,k)=>{current.delete(g.key);g.key=k;current.add(k);};
@@ -57,13 +59,13 @@ export function exactPlan(s,available,now){
  // configured capacity and all manual reservations intact.
  for(const {key} of wanted){
   if(current.has(key))continue;
-  const g=rows.find(n=>movable(n)&&!choices.has(n.key));
+  const g=rows.find(n=>canMove(n)&&!choices.has(n.key));
   if(g)replace(g,key);
  }
  for(const g of rows)if(!g.pinned&&choices.has(g.key))g.kind='client';
  // A vanished source cannot earn observation time. Repair at most one
  // unreserved group per refresh, without touching manual reservations.
- const missing=rows.find(g=>movable(g)&&!available.includes(g.key));
+ const missing=rows.find(g=>canMove(g)&&!available.includes(g.key));
  const spare=available.find(k=>!current.has(k)&&(s.cooldown.back[k]??0)<=now);
  if(missing&&spare)replace(missing,spare);
  return rows;

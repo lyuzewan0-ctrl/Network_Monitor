@@ -72,7 +72,7 @@ export class ChainPool{
   }
   async runRound(){
     if(this.running)throw Error('CHAIN_ROUND_OVERLAP');this.running=true;
-    const started=this.clock(),wall=performance.now(),id=randomUUID(),s=this.campaign.state(),batch=this.campaign.batch(),focused=s.pending?.kind==='focus',growing=focused||s.pending?.kind==='grow',purpose=growing?'sample_and_recheck':s.pending?'recheck':'sample';
+    const started=this.clock(),wall=performance.now(),id=randomUUID(),s=this.campaign.state(),batch=this.campaign.batch(s.batchId),focused=s.pending?.kind==='focus',growing=focused||s.pending?.kind==='grow',purpose=growing?'sample_and_recheck':s.pending?'recheck':'sample';
     // Expansion keeps every admitted path sampling. One free slot is used for
     // a direct front recheck, never exceeding the effective matrix budget.
     const checksForFocus=focused?this.campaign.recheckTargets():[];
@@ -144,14 +144,14 @@ export class ChainPool{
         this.store.db.prepare('INSERT INTO chain_rounds VALUES (?,?,?,?,?)').run(id,batch.id,started,ended,JSON.stringify(status));this.store.meta('chainRound',status);
         const next=this.campaign.state();next.roundNumber++;
         if(error&&next.focus)delete next.focus.early;
-        if(!error&&next.focus)this.campaign.withPolicySnapshot(c=>{
+        if(!error&&next.focus&&next.batchId===batch.id)this.campaign.withPolicySnapshot(c=>{
           recordChainFailures(c,next,batch,results,started);
           recordExploration(c,next,batch,results,started);
         });
         this.campaign.save(next);this.store.touch(ended);
       });this.running=false;
     }
-    if(!error){if(purpose==='recheck'||growing){await this.beforeRecheckCommit();const pending=this.campaign.state().pending;
+    if(!error&&this.campaign.state().batchId===batch.id){if(purpose==='recheck'||growing){await this.beforeRecheckCommit();const pending=this.campaign.state().pending;
       if(focused||pending?.kind==='focus'){
         if(!focused||pending?.kind!=='focus'||pending.fromBatch!==batch.id||pending.backs[0]!==s.pending.backs[0]||
           pending.ruleRevision!==s.pending.ruleRevision||JSON.stringify(pending.quality)!==JSON.stringify(s.pending.quality)||pending.revision!==s.pending.revision||pending.outgoing!==s.pending.outgoing||pending.exclusionRevision!==s.pending.exclusionRevision)return this.store.meta('chainRound');

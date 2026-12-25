@@ -5,8 +5,8 @@ $dist=(Resolve-Path 'flclash/dist').Path
 $suffix=if($WithConnectivity){'-connectivity'}else{''}
 $mode=if($Preview){'preview'}else{'win-x64'}
 $platform=if($Preview){'preview-x64'}else{'windows-x64'}
-$client=Join-Path $dist "Monitor-3.1.0-$mode$suffix"
-$archive=Join-Path $dist "FlClash-Monitor-3.1.0-$platform$suffix.zip"
+$client=Join-Path $dist "Monitor-3.2.0-$mode$suffix"
+$archive=Join-Path $dist "FlClash-Monitor-3.2.0-$platform$suffix.zip"
 if (Test-Path -LiteralPath $archive){throw 'Archive already exists. Preserve it before repackaging.'}
 $feature=node -e "const b=require('node:fs').readFileSync(process.argv[1]); console.log(b.includes('connectivity?id=')?'enabled':'disabled')" "$client/data/app.so"
 if ($LASTEXITCODE -ne 0 -or (($feature -eq 'enabled') -ne [bool]$WithConnectivity)) {

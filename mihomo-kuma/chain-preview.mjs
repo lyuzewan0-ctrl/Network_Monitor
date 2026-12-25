@@ -34,7 +34,7 @@ export function chainPreview({state:s,batch:b,evaluation:e,exits,now,eligibleFro
   const name=s.backs.find(n=>n.key===p?.backs[0])?.name;
   view.fronts.retained=b.fronts.filter(k=>k!==outgoing?.frontKey).map(k=>row('fronts',k,'继续采样'));
   view.backs.retained=b.backs.map(k=>row('backs',k,'按后置独立分配名额'));
-  const x=explorationView(s,s.focus?.plan??[],eligibleFronts,now,e);
+  const x=s.pool?.mode!=='manual'&&explorationView(s,s.focus?.plan??[],eligibleFronts,now,e);
   if(x){
    view.backs.note='每个后置独立探索。固定、跟随和保护中的组保留，成熟组按综合分复评。';
    view.backs.candidates=x.pending.map(n=>row('backs',n.key,n.coolingUntil?'冷却中':n.seen?'历史已测':'尚未测试'));

@@ -94,6 +94,7 @@ function normalPaths(c,s,b,now,rules,evaluate,groups,candidates,commit=false){
 }
 
 export function forecastFocus(c,s,b,now,rules,report){
+  if(s.pool?.mode==='manual')return {...focusQuota(s,rules.plan,now),enabled:false,out:[],into:[]};
   const groups=s.focus.plan.map(g=>({...g,rows:pairsFor(b.targets,g.key)}));
   const candidates=chainFailures(c,s,b,now).shared?[]:c.candidateFronts(s,now)
     .filter(k=>(s.cooldown.front[k]??0)<=now&&retriable(s,k,now));
@@ -104,7 +105,10 @@ export function forecastFocus(c,s,b,now,rules,report){
 
 function schedule(c,s,b,now,eligible,initialEvaluation){
   const f=s.focus;
-  const groups=f.plan.map(n=>({...n,rows:pairsFor(b.targets,n.key)}));
+  const groups=f.plan.map(n=>{
+    const reserved=Object.entries(s.pool?.holds??{}).filter(([id,h])=>h.reserve&&id.split('::')[1]===n.key).map(([id])=>id.split('::')[0]);
+    return {...n,locked:[...new Set([...(n.locked??[]),...reserved])],rows:pairsFor(b.targets,n.key)};
+  });
   const failures=chainFailures(c,s,b,now);
   const rules=currentRules(c.store);
   let evaluation=initialEvaluation;

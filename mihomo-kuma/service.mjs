@@ -94,15 +94,18 @@ export async function round({ get, binding, previous, discoverLive = () => disco
       throw fail('PROFILE_CHANGED');
     }
     recorder?.confirm(roundId, results.filter(r => !after.nodes.some(n => n.key === r.key && n.id === r.id)).map(r => r.key));
-    recorder?.syncNodes(after.profile, selected.filter(n => stillPresent.has(n.key)));
+    recorder?.syncNodes(after.profile, rotation ? rotation.selected(after) : selected.filter(n => stillPresent.has(n.key)));
     await mapLimit(results, plan.limit, async result => {
       const current = after.nodes.find(p => p.key === result.key);
       if (!current) { result.code = 'NODE_REMOVED'; result.up = false; return; }
       if (current.id !== result.id) { result.up = false; result.ping = null; result.code = 'NODE_CHANGED'; }
       await progress(completed, selected.length);
     });
-    if (!selected.length) throw fail('NO_ELIGIBLE_NODES');
+    const policy=selected.length?null:rotation?.state?.()?.pool;
+    const idle=!selected.length&&(policy?.mode==='manual'||Object.keys(policy?.holds??{}).length>0);
+    if(!selected.length&&!idle)throw fail('NO_ELIGIBLE_NODES');
     const collection={...roundHealth(results,{session:recorder?.session,roundId}),probeInterface:live.probeInterface??null};
+    if(idle)collection.idle=true;
     const healthy=recorder?collectionHealth(recorder,Date.now(),collection).ok:collection.total>0&&collection.errors===0;
     const durationMs=collection.completedAt-started;
     collection.concurrency=finishConcurrency(plan,durationMs,peakConcurrency,healthy);

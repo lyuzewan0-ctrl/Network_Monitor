@@ -1,7 +1,7 @@
 param([switch]$WithConnectivity, [ValidateSet('en','zh-CN','auto')][string]$Language='auto')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../..").Path
-$dir=Join-Path $root 'flclash/dist/Monitor-3.1.0-preview'
+$dir=Join-Path $root 'flclash/dist/Monitor-3.2.0-preview'
 if ($WithConnectivity) { $dir += '-connectivity' }
 $exe=Join-Path $dir 'FlClash.exe'
 if(Get-Process -Name FlClash -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }){throw 'Preview already open'}

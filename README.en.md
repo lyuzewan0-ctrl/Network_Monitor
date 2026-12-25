@@ -4,6 +4,8 @@
 
 Compare proxy reliability, latency and download speeds on your Windows PC. Open a node to inspect its history, exit IP and speed trends. Compare a single hop with an entry–exit pair before publishing a client profile.
 
+Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) dashboard. Mixed mode keeps your pins and rotates the remaining slots. [Managing members, pauses and undo](docs/USAGE.en.md#manage-a-pool)
+
 ## Get started
 
 Install Node.js 24 or later and the pinned Windows x64 core as described in the [installation guide](docs/INSTALL.en.md). In the project root run the following commands.

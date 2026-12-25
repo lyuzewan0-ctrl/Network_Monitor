@@ -1,3 +1,4 @@
+import {held,pairId} from './pool-policy.mjs';
 import {targetFronts} from './pool-capacity.mjs';
 import {pendingJobs,jobRun,tickJobs} from './rule-schedule.mjs';
 import {omitted} from './stability-web/tree-plan.mjs';
@@ -9,7 +10,7 @@ import {qualityPlan,archiveReview,due,filterEntries,markReview,recordExchange} f
 
 export function frontQueue(c,s,g,keys,now,rules){
   const reserved=(g.locked??[]).filter(k=>!g.rows.some(t=>t.frontKey===k));
-  const queue=keys.filter(k=>!omitted(s.settings.preferences.omit,g.key,k)&&
+  const queue=keys.filter(k=>!held(s,pairId(k,g.key))&&!omitted(s.settings.preferences.omit,g.key,k)&&
     (reserved.includes(k)||g.rows.length+reserved.length<g.count||g.rows.length===g.count)&&
     !g.rows.some(t=>t.frontKey===k)&&(s.focus.cooldown[g.key+'::'+k]??0)<=now&&
     (s.quality?.cooldown?.[c.pair(s,k,g.key).key]??0)<=now&&c.allowed(c.pair(s,k,g.key),now,now,s));
@@ -25,7 +26,7 @@ function safe(c,s,b,now){
     last.successes>=.8*last.targets;
 }
 export function chainReview(c,s,b,now,rules,report=c.evaluation(b,now),run){
-  const f=s.focus,hold=!b.focus?'均衡矩阵只显示建议':!safe(c,s,b,now)?'采集或健康对照不足':
+  const f=s.focus,hold=s.pool?.mode==='manual'?'轮换已暂停':!b.focus?'均衡矩阵只显示建议':!safe(c,s,b,now)?'采集或健康对照不足':
     chainFailures(c,s,b,now).shared?'多个后置同时异常':report.decisionExclusionHold?'评价窗口含排除时段':null;
   const rows=report.targets.filter(n=>n.backKey).map(n=>{
     const g=f?.plan.find(g=>g.key===n.backKey);

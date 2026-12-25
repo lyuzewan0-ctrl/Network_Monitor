@@ -19,6 +19,7 @@ import {chainPreview} from './chain-preview.mjs';
 import {indexRounds,partnerEvidence,correctPartners,partnerPolicy,rotationPlan} from './chain-partner-risk.mjs';
 import {chainRegionReport} from './chain-regions.mjs';
 
+import {managedPaths} from './pool-policy.mjs';
 export const DAY=86400000;
 export const DEFAULTS=Object.freeze({periodMs:60000,stageMs:DAY,rotationMs:DAY,cooldownMs:2*DAY,recheckFreshMs:3600000,exitEveryMs:6*3600000});
 export const linkKey=(front,back)=>digest(['chain-link-v1',front.sourceId,front.key,back.sourceId,back.key]);
@@ -77,7 +78,9 @@ export class ChainCampaign{
   save(s){
     // UI settings are written by another process. Never overwrite a newer
     // setting with a state snapshot captured before that UI transaction.
-    const write=()=>{const current=this.store.meta('chain');if(current)s.settings=current.settings;this.store.meta('chain',s);};
+    const write=()=>{const current=this.store.meta('chain');
+      if((current?.pool?.serial??0)!==(s.pool?.serial??0))throw Error('POOL_STALE');
+      if(current)s.settings=current.settings;this.store.meta('chain',s);};
     if(this.store.db.isTransaction)write();else this.store.transaction(write);
   }
   log(kind,body,now=this.clock()){this.store.db.prepare('INSERT INTO chain_log VALUES (?,?,?,?)').run(randomUUID(),now,kind,JSON.stringify(body));}
@@ -171,10 +174,19 @@ export class ChainCampaign{
     return fn(view);
   }
   updateUnified(metadata){
+    // Read the batch and the pool policy under the same writer lock as
+    // reconciliation. A web edit cannot split a source refresh in two.
+    if(!this.store.db.isTransaction)return this.store.transaction(()=>this.updateUnified(metadata));
     const s=this.state();if(!s)return;const b=this.batch(),now=this.clock();
     s.unified=true;s.qualified=metadata.qualified??[];s.frontQueue=metadata.frontQueue??s.qualified.map(n=>({key:n.key}));s.fronts=metadata.fronts;s.backs=metadata.backs;
     if(s.settings.preferences?.enabled){
-      this.withPolicySnapshot(c=>this.store.transaction(()=>{updateFocus(c,s,b,now,metadata.clientChoice);this.save(s);}));return;
+      this.withPolicySnapshot(c=>{
+        const current=b.focus&&(s.pool||s.focus?.plan.some(g=>g.locked?.length))?managedPaths(c,s,b,now):b;
+        if(s.pool?.mode==='manual'){s.pending=null;s.reason='pool_manual';}
+        else updateFocus(c,s,current,now,metadata.clientChoice);
+        this.save(s);
+      });
+      return;
     }
     if(b.focus||s.focus){
       // Rebuild a common matrix only from fronts already admitted. Preserve
@@ -364,7 +376,7 @@ export class ChainCampaign{
   undoExclusions(){return undoChain(this);}
   advance(){
     if(this.undoExclusions())return;
-    if(this.state().focus||this.batch().focus||this.state().settings.preferences?.enabled)return;
+    if(this.state().pool?.mode==='manual'||this.state().focus||this.batch().focus||this.state().settings.preferences?.enabled)return;
     if(this.applyCapacity())return;
     const s=this.state();if(s.pending||s.repair&&!(s.unified&&s.phase==='back_screen'))return;
     const b=this.batch(),report=this.evaluation(b),now=this.clock();
@@ -431,7 +443,11 @@ export class ChainCampaign{
   finishRechecks(results){
     if(this.undoExclusions())return;
     const s=this.state(),p=s.pending;if(!p)return;
-    const now=this.clock();if(p.kind==='focus')return this.withPolicySnapshot(c=>this.store.transaction(()=>finishFocus(c,s,p,results,now)));
+    const now=this.clock();if(p.kind==='focus')return this.withPolicySnapshot(c=>this.store.transaction(()=>{
+      const latest=this.state();
+      if(latest.batchId!==s.batchId||latest.pool?.serial!==s.pool?.serial||latest.pool?.mode==='manual')return;
+      return finishFocus(c,latest,p,results,now);
+    }));
     if(p.report&&blocksEvaluation(this.store,p.report.windowStart,p.report.windowEnd)){s.pending=null;s.reason='评价引用已排除时段，取消待执行轮换';this.save(s);return;}if(['rotate','promote'].includes(p.kind)&&(p.exclusionRevision??0)!==readPolicy(this.store).revision){s.pending=null;s.reason='排除规则已变化，重新评价';this.save(s);return;}
     if(p.backs.some(k=>!this.allowed(s.backs.find(n=>n.key===k),now))){s.reason='手动排除期间等待成员恢复';this.save(s);return;}
     for(const r of results){
@@ -515,12 +531,15 @@ export class ChainCampaign{
       const s=this.state();
       if('preferences' in input){
         if(!s.unified)throw Error('INVALID_CHAIN_SETTINGS');
+        if(s.pool?.mode==='manual'||Object.values(s.pool?.holds??{}).some(h=>h.reserve)||
+          (!input.preferences?.groups&&Object.keys(s.pool?.holds??{}).length))throw Error('CHAIN_TRANSITION_PENDING');
         if(input.preferences?.basis!==undefined&&input.preferences.basis!==treeBasis(s))throw Error('CHAIN_TREE_CHANGED');
         if(input.preferences?.mode==='independent'){
           if(!input.preferences.basis||s.settings.preferences?.groups||this.batch(s.batchId).backs.length)throw Error('INVALID_CHAIN_SETTINGS');
           s.settings.preferences=independentDefaults(s,this.batch(s.batchId));
         }else s.settings.preferences=input.preferences?.groups!==undefined?treeSettings(input.preferences,s):
           preferences(input.preferences,s.backs,s.settings.preferences);
+        if(s.pool?.mode==='auto'&&s.settings.preferences?.groups?.some(g=>g.pinned||g.locked.length))s.pool.mode='mixed';
         s.settings.preferenceRevision=(s.settings.preferenceRevision??0)+1;
         input={...input,preferences:s.settings.preferences};
       }
@@ -561,7 +580,7 @@ export class ChainCampaign{
     if(exportOnly){
       const producer=this.store.meta('producer'),round=this.store.meta('chainRound');
       const ranking=this.ranking(batch,now,window,undefined,true);
-      return {batch,ranking,round,producer,sourceError:s.sourceError,settings:s.settings,
+      return {batch,ranking,round,producer,poolHolds:s.pool?.holds,sourceError:s.sourceError,settings:s.settings,
         state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',
         ruleRevision:currentRules(this.store).revision,tree:s.unified?{groups:groupsFor(s)}:null,
         exits:this.latestExits({state:s})};
@@ -579,7 +598,7 @@ export class ChainCampaign{
     const round=this.store.meta('chainRound'),current=batch.id===s.batchId?batch:this.batch();
     const plan=chainPlan(s.settings,current,round,producer?.session,now);
     const policy=currentRules(this.store);
-    return {ruleNotice:basicNotice(policy,'chain'),ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
+    return {poolMode:s.pool?.mode??'mixed',ruleNotice:basicNotice(policy,'chain'),ruleRevision:policy.revision,state:producer?.state==='running'&&now-producer.heartbeat<70000?'running':'stopped',now,producer,phase:s.phase,reason:s.reason?.replace(/(^|补齐|扩容至)9×5/g,(_,prefix)=>prefix+targetFronts(s)+'×5'),
       tree:s.unified?treeReport(s,eligibleFrontSet,now,evaluation):null,
       backOptions:s.backs.map(({key,name,sourceId})=>({key,name,sourceId})),
       focus:s.focus?{normal:focusQuota(s,policy.plan,now),plan:s.focus.plan,client:s.focus.follow?.client,status:s.focus.follow?.status,

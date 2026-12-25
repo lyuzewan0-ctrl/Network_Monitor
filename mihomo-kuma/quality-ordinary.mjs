@@ -15,7 +15,7 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
   const producer=store.meta('producer'),sources=store.meta('sources');
   const ready=n=>!sources||!sources.error&&sources.sources?.[n.sourceId]?.status==='synced'&&
     sources.nodes?.[n.key]?.present&&sources.nodes[n.key].configVersion===n.configVersion;
-  const hold=!s.enabled?'轮换已暂停':s.pending||s.roundAdmissions||rows.length!==ordinaryCapacity(s)?'等待名单稳定':
+  const hold=s.pool?.mode==='manual'||!s.enabled?'轮换已暂停':s.pending||s.roundAdmissions||rows.length!==ordinaryCapacity(s)?'等待名单稳定':
     producer?.state!=='running'||!(now-producer.heartbeat<=70000&&producer.heartbeat<=now)||
     !rows.every(n=>healthy.has(n.key)&&ready(n))||rows.filter(n=>n.currentState==='success').length<.8*rows.length?'采集或健康对照不足':null;
   const review=qualityPlan(store,'ordinary',rows,rules,now,s.quality,hold,run,ordinaryCapacity(s));
@@ -36,7 +36,7 @@ export function ordinaryReview(rotation,s,now,rules,healthyKeys,run){
 // production sample. Any change during I/O invalidates the complete exchange.
 export async function finishQuality(rotation,{now,healthyKeys,verify,onProgress,clock=Date.now}){
   const store=rotation.store,s=rotation.state(),rules=currentRules(store),c=rules.plan.ordinary;
-  if(!s.currentProfile||s.pending||!s.enabled||s.roundAdmissions)return false;
+  if(!s.currentProfile||s.pending||s.pool?.mode==='manual'||!s.enabled||s.roundAdmissions)return false;
   const pending=pendingJobs(store,'ordinary',rules,s.quality,now);
   const run=due(s.quality,c,now)?undefined:jobRun(pending);
   if(!run&&!due(s.quality,c,now)){

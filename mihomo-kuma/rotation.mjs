@@ -1,3 +1,4 @@
+import {held,rememberMissing,reservations,returnReady} from './pool-policy.mjs';
 import {basicNotice} from './rule-model.mjs';
 import {finishQuality} from './quality-ordinary.mjs';
 import {currentRules} from './rule-store.mjs';
@@ -19,7 +20,7 @@ import {EARLY,earlyThresholds,earlyState,resetEarly,candidateQueue,recordEarlyRo
 
 export {DEFAULT_CAPACITY as CAPACITY} from './pool-capacity.mjs';
 const normalCount=(s,plan)=>rotationCount(ordinaryCapacity(s),plan.normalPercent);
-export const MAX_PINNED = 5;
+
 const labelRegion=n=>n.region??'OTHER';
 const RETRY_MS = 60000;
 // Slow, healthy rounds can exceed 90 seconds. This freshness limit does not
@@ -188,7 +189,7 @@ export class Rotation {
       if('capacity' in input){
         if(s.pending)throw Error('ROTATION_APPLYING');
         const fixed=Object.values(s.profiles[s.currentProfile]?.active??{}).filter(n=>n.pinned).length;
-        if(input.capacity<fixed)throw Error('CAPACITY_BELOW_PINNED');
+        if(input.capacity<fixed+reservations(s)||s.pool?.mode==='manual'&&input.capacity<Object.keys(s.profiles[s.currentProfile].active).length+reservations(s))throw Error('CAPACITY_BELOW_PINNED');
         s.capacity=input.capacity;s.retryAt=null;
       }
       if('adaptiveConcurrency' in input && input.adaptiveConcurrency!==(s.adaptiveConcurrency??false)){
@@ -202,7 +203,7 @@ export class Rotation {
         const p=s.profiles[s.currentProfile];
         if (s.pending) throw new Error('ROTATION_APPLYING');
         if (typeof key!=='string' || typeof pinned!=='boolean' || !p || !Object.hasOwn(p.active,key)) throw new Error('INVALID_PIN');
-        if (pinned && !p.active[key].pinned && Object.values(p.active).filter(n=>n.pinned).length>=MAX_PINNED) throw new Error('PIN_LIMIT');
+        if(pinned&&s.pool?.mode==='auto')s.pool.mode='mixed';
         p.active[key].pinned=pinned;
       } else if ('pin' in input) throw new Error('INVALID_PIN');
       if (input.period && input.period!==s.period) {
@@ -241,7 +242,7 @@ export class Rotation {
     let changed=false;
     this.store.transaction(()=>{
       const s=this.state(),p=s.profiles[s.currentProfile];
-      if(!p||s.pending||Object.keys(p.active).length<=ordinaryCapacity(s))return;
+      if(!p||s.pending||s.pool?.mode==='manual'||Object.keys(p.active).length<=ordinaryCapacity(s))return;
       const plan=this.capacityPreview(ordinaryCapacity(s),now,s);
       s.lastRoundAt=now;
       if(!plan.ready){this.save(s);return;}
@@ -294,8 +295,16 @@ export class Rotation {
       const scores=switched?oldScores:outgoing.length?this.scores(s,now):[];
       s.currentProfile=live.profile;
       for(const n of unique){const entry=p.active[n.key],old=p.nodes[n.key];if(entry&&old?.configVersion&&n.configVersion&&!sameObservation(old,n)){entry.enteredAt=now;entry.observeUntil=now+WINDOWS[s.period];entry.preserveHistory=false;this.store.event('config_change',now,n.key);}}
+      for(const key of Object.keys(p.active))if(!keys.has(key)){
+        rememberMissing(s,key,p.nodes[key]?.name,p.active[key].pinned);
+        delete p.active[key];
+      }
       p.nodes=Object.fromEntries(unique.map(n=>[n.key,n]));
-      for(const key of Object.keys(p.active))if(!keys.has(key))delete p.active[key];
+      const returned=[];
+      returnReady(s,now,k=>keys.has(k),(key,h)=>{
+        p.active[key]={enteredAt:now,observeUntil:now+WINDOWS[s.period],pinned:h.pinned};
+        returned.push(key);
+      });
       if(first) {
         for(const key of [...new Set(initialKeys)].filter(k=>keys.has(k)).slice(0,ordinaryCapacity(s)))
           p.active[key]={enteredAt:null,observeUntil:null,pinned:false,preserveHistory:true};
@@ -316,7 +325,7 @@ export class Rotation {
       // Vacancies use labels on both sides of the quota. Newly discovered
       // nodes may fill them before this same round takes its probe snapshot.
       const counts=regionCounts(Object.keys(p.active).map(k=>p.nodes[k]),labelRegion);
-      const slots=Math.max(0,ordinaryCapacity(s)-Object.keys(p.active).length);
+      const slots=Math.max(0,ordinaryCapacity(s)-Object.keys(p.active).length-reservations(s));
       const {incoming,skipped}=takeCandidates(this.queue(s,p,now,true),p.nodes,counts,s.regionRules,new Set(),slots,labelRegion);
       s.admissionQueueBefore=[...p.queue];
       p.queue=p.queue.filter(k=>!incoming.includes(k));
@@ -333,6 +342,10 @@ export class Rotation {
       }
       if(inherited.length)s.nextDue=Math.max(...inherited.map(n=>n.observeUntil));
       const entering=Object.keys(p.active).filter(k=>first||p.active[k].enteredAt==null);
+      if(returned.length){
+        this.store.syncNodes(live.profile,Object.keys(p.active).map(k=>p.nodes[k]),now);
+        s.revision++;
+      }
       if(switched||outgoing.length||incoming.length) {
         this.prepare(s,first?'initialize':'configuration',outgoing,entering,scores,now,{skipped,resetSchedule:switched&&!inherited.length,inherited,
           reason:outgoing.some(k=>excludedKeys.has(k))?'persistent_exclusion':'inventory_change'});
@@ -425,17 +438,18 @@ export class Rotation {
   }
   queue(s,p,now,includeNew=false,custom=currentRules(this.store)){
     const rules=activeRules(this.store);
-    const keys=candidateQueue(s,p,now,includeNew).filter(k=>!excludedAt(rules,p.nodes[k],now)&&(s.quality?.cooldown?.[k]??0)<=now);
+    if(s.pool?.mode==='manual')return [];
+    const keys=candidateQueue(s,p,now,includeNew).filter(k=>!held(s,k)&&!excludedAt(rules,p.nodes[k],now)&&(s.quality?.cooldown?.[k]??0)<=now);
     if(!custom.filtersEntry)return keys;
     const geo=geoState(this.store);
     return filterEntries(custom,'ordinary',keys,k=>({...p.nodes[k],...regionDetails(p.nodes[k],geo,now)}),this.store,now);
   }
-  scores(s,now,check,custom=currentRules(this.store)) {
+  scores(s,now,check,custom=currentRules(this.store),only=null) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
     const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
     const read=observationReader(this.store.db),rules=activeRules(this.store);
     const producer=this.store.meta('producer');
-    const rows=Object.entries(p.active).map(([key,entry])=>{
+    const rows=Object.entries(p.active).filter(([key])=>!only||only.has(key)).map(([key,entry])=>{
       check?.();
       const node=this.store.db.prepare('SELECT * FROM nodes WHERE key=?').get(key)??{...p.nodes[key],active:1,first_seen:now};
       const start=evaluationStart(entry,now,WINDOWS[s.window]);
@@ -470,7 +484,7 @@ export class Rotation {
     const custom=currentRules(this.store).plan;
     const quota=normalCount(s,custom);
     const remaining=Math.max(0,quota-(s.roundAdmissions??0));
-    const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length;
+    const vacant=ordinaryCapacity(s)-Object.keys(p?.active??{}).length-reservations(s);
     if(vacant<0)return {kind:'capacity',quota,normalPercent:custom.normalPercent,count:0,incoming:[],outgoing:[],awards:{},deferred:[],blocked:[],skipped:[],enriched,worst:[]};
     if(kind==='auto'&&p&&vacant>0){
       const plan=takeCandidates(this.queue(s,p,now,true),nodes,regionCounts(Object.keys(p.active).map(k=>nodes[k]),labelRegion),s.regionRules,new Set(),vacant,labelRegion);
@@ -514,7 +528,7 @@ export class Rotation {
     const regions=[...new Set([...Object.keys(s.regionRules),...Object.values(p?.nodes??{}).map(regionOf)])].sort().map(region=>{
       const members=enriched.filter(n=>n.effectiveRegion===region),rule=s.regionRules[region];
       return {region,current:members.length,limit:rule?.enabled?rule.limit:null,fixed:members.filter(n=>n.pinned).length,
-        eligible:worst.filter(n=>n.effectiveRegion===region).length,candidates:(p?.queue??[]).filter(k=>regionOf(p.nodes[k])===region).length,
+        eligible:worst.filter(n=>n.effectiveRegion===region).length,candidates:(p?.queue??[]).filter(k=>!held(s,k)&&regionOf(p.nodes[k])===region).length,
         overLimit:Boolean(rule?.enabled&&members.length>rule.limit),blocked:plan.blocked.includes(region),lastOpportunity:s.fairness.last[region]??null};
     });
     return {scores:enriched,quota:plan.quota,normalPercent:plan.normalPercent,kind:plan.kind,ready,count:available&&ready?plan.count:0,plannedCount:plan.count,outgoing:available?plan.outgoing.map(summary):[],
@@ -524,6 +538,10 @@ export class Rotation {
   }
   async finishRound({now=Date.now(),onProgress=()=>{},healthyKeys=[],roundId=null,sampledKeys=[],verifyQuality}={}) {
     if(await this.undoExclusions(onProgress,now))return true;
+    if(this.state().pool?.mode==='manual'){
+      this.store.transaction(()=>{const s=this.state();s.lastRoundAt=now;this.save(s);});
+      return false;
+    }
     if(await this.finishCapacity(now,onProgress))return true;
     const capacityState=this.state();
     if(Object.keys(capacityState.profiles[capacityState.currentProfile]?.active??{}).length>ordinaryCapacity(capacityState))return false;
@@ -534,7 +552,7 @@ export class Rotation {
       natural=recordEarlyRound(this.store,s,{roundId,now,sampledKeys});
       const p0=s.profiles[s.currentProfile],g=geoState(this.store);
       startCounts=regionCounts(Object.keys(p0?.active??{}).map(k=>p0.nodes[k]),n=>regionDetails(n,g,now).effectiveRegion);
-      if(!s.enabled||s.pending||!s.nextDue||now<s.nextDue||now<(s.retryAt??0)||!currentRules(this.store).plan.normal){this.save(s);return;}
+      if(s.pool?.mode==='manual'||!s.enabled||s.pending||!s.nextDue||now<s.nextDue||now<(s.retryAt??0)||!currentRules(this.store).plan.normal){this.save(s);return;}
       const view=this.preview(s,now,healthyKeys,'normal');
       // Only nodes with valid observations in the just-completed round can go.
       const p=s.profiles[s.currentProfile];
@@ -568,7 +586,7 @@ export class Rotation {
     let apply=false;
     this.store.transaction(()=>{
       const s=this.state(),p=s.profiles[s.currentProfile];
-      if(!s.enabled||s.pending||!p||!earlyAllowance(s,now))return;
+      if(s.pool?.mode==='manual'||!s.enabled||s.pending||!p||!earlyAllowance(s,now))return;
       if(!Object.keys(p.active).some(k=>earlyEligible(s,k,now)))return;
       const g=geoState(this.store);
       const view=this.candidatePlan(s,now,{kind:'early',startCounts});
@@ -600,7 +618,7 @@ export class Rotation {
       const expected=this.expectedAdmission(s,now,{plan:execution,geolocation:g});
       if(table)for(const n of view.scores)delete n.timeline;
       const history=this.store.db.prepare('SELECT at,data FROM rotation_history WHERE node_key=? ORDER BY at DESC LIMIT 1');
-      const queue=(p?.queue??[]).map((key,index)=>{
+      const queue=(p?.queue??[]).filter(k=>!held(s,k)).map((key,index)=>{
         const row=history.get(key);
         const monitor=this.store.db.prepare('SELECT monitor_id FROM nodes WHERE key=?').get(key);
         return {...p.nodes[key],...regionDetails(p.nodes[key],g,now),...admissionStatus(p.nodes[key],g,now),position:index+1,cooldownUntil:Math.max(earlyState(s).cooldowns[key]??0,s.quality?.cooldown?.[key]??0)||null,monitorId:monitor?.monitor_id??null,
@@ -623,11 +641,11 @@ export class Rotation {
       const withCursor=logs.map(l=>({...l,cursor:this.store.db.prepare('SELECT rowid FROM rotation_log WHERE id=?').get(l.id).rowid,data:JSON.parse(l.data)}));
       const last=this.store.meta('collectionRound');
       const plan=concurrencyPlan(s,last,this.store.meta('producer')?.session,now);
-      return {now,ruleNotice:basicNotice(policy,'ordinary'),enabled:s.enabled,period:s.period,window:s.window,rankingPolicy:RANKING_POLICY,nextDue:s.nextDue,retryAt:s.retryAt,
+      return {now,ruleNotice:basicNotice(policy,'ordinary'),enabled:s.enabled&&s.pool?.mode!=='manual',period:s.period,window:s.window,rankingPolicy:RANKING_POLICY,nextDue:s.nextDue,retryAt:s.retryAt,
         maxCapacity:MAX_CAPACITY,adaptiveConcurrency:plan.adaptive,
         concurrency:{nextLimit:plan.limit,last:last?.concurrency??null,thresholds},
         pending:s.pending,lastAppliedAt:s.lastAppliedAt,lastRoundAt:s.lastRoundAt,recoveryAfter:s.recoveryAfter,
-        revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:normalCount(s,policy.plan),normalPercent:policy.plan.normalPercent,maxPinned:MAX_PINNED,profile:s.currentProfile,
+        revision:s.revision,capacity:ordinaryCapacity(s),capacityPlan:this.capacityPreview(ordinaryCapacity(s),now,s,execution.enriched),batch:normalCount(s,policy.plan),normalPercent:policy.plan.normalPercent,maxPinned:ordinaryCapacity(s),poolMode:s.pool?.mode??'mixed',profile:s.currentProfile,
         regionRules:s.regionRules,excludedNames:s.excludedNames,fairness:s.fairness,regions:view.regions,
         geolocation:{enabled:g.enabled,useLookup:g.useLookup,manualQueued:g.jobs.length,
           queued:g.jobs.length},

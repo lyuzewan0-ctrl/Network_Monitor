@@ -120,3 +120,17 @@ for(const ordinary of [true,false])test((ordinary?'ordinary':'chain')+' preview 
  await assert.rejects(m.run(),/PREVIEW_BLOCKED/);
  assert.equal(m.publishedLast,last);
 });
+
+test('pool holds veto even explicit publication pins and never cross pool boundaries',()=>{
+ const {data,evidence}=setup();
+ evidence.poolHolds={f1:{kind:'paused'}};
+ const pick=()=>selectExport(data,evidence,{guided:true,routingMode:'per-back',pinPairs:['f1::b1']},now);
+ const ordinary=()=>selectOrdinary(data,evidence,ordinarySettings('mihomo',{selectionMode:'manual',manualNodes:['f1']}),now);
+ assert.deepEqual(ids(pick()),['f1::b1']);
+ assert.ok(!ids(ordinary()).includes('f1'));
+ evidence.chain.poolHolds={'f1::b1':{kind:'excluded'}};
+ delete evidence.poolHolds.f1;
+ assert.deepEqual(ids(ordinary()),['f1']);
+ assert.deepEqual(ids(pick()),[]);
+ assert.ok(pick().errors.length);
+});

@@ -15,6 +15,8 @@ const patterns = Object.entries(zh).filter(([key]) => key.startsWith('response.'
   return [key, new RegExp('^' + source + '$', 'u')];
 });
 export function reportLabel(value) {
+  if(value==='pool_manual')return msg('pool.manual');
+  if(value==='pool_edit'||value==='pool_sync')return msg('pool.updated');
   if (locale === 'zh-CN' || typeof value !== 'string') return value;
   const exact = aliases.get(value);
   if (exact) return msg(exact);

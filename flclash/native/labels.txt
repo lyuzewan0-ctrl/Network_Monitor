@@ -1,4 +1,5 @@
 Monitor|线路监控|Monitor|回線監視|Suivi|Monitor|回선 모니터|Монитор
+ManagePool|管理监控池|Manage pool
 Ordinary|普通|Single-hop|通常|Nœuds|Nodos|일반|Узлы
 Chain|链式|Chains|チェーン|Chaînes|Cadenas|체인|Цепочки
 System|系统网络|Network|ネットワーク|Réseau|Red|네트워크|Сеть

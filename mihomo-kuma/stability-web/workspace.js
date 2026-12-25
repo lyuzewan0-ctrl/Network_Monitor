@@ -1,3 +1,4 @@
+import {openPool} from './pool.mjs';
 import {reportLabel,sourceLabel} from './report-labels.mjs';
 import {msg,locale,number} from './i18n.mjs';
 import {poolFilters,poolTags,initQuality,syncQuality,qualityColumns,qualityCell,qualityControls,qualityMatch,qualityDetails,qualitySettings,resetFilters} from './quality.js';
@@ -157,7 +158,7 @@ function setup(){
  for(const a of document.querySelectorAll('nav a')){a.removeAttribute('aria-current');if(a.dataset.view===state.view)a.setAttribute('aria-current','page');}
  $('settings').textContent=msg('workspace.monitorSettings');$('window').disabled=false;$('chain-rank-label').hidden=true;$('chain-window-note').hidden=true;$('more-history').hidden=true;
  $('title').textContent=labels[state.view];const ordinary=state.view==='ordinary',chain=state.view==='chain',history=state.view==='history';
- $('focus-settings').hidden=!chain;$('back-filter').hidden=true;
+ $('pool-manage').hidden=!ordinary&&!chain;$('focus-settings').hidden=!chain;$('back-filter').hidden=true;
  $('risk-help').hidden=!ordinary&&!chain;
  $('search').placeholder=history?msg('workspace.eventOrBatch'):state.view==='subscriptions'?msg('presentation.sourceName'):msg('workspace.nodeExitIpOrRegion');
  $('ordinary-command').hidden=!ordinary;$('window-label').hidden=!ordinary&&!chain;$('score-label').hidden=!ordinary;$('settings').hidden=!ordinary&&!chain;
@@ -194,12 +195,13 @@ function build(){
   options('region',[['all',msg('workspace.allRegions')],...[...new Set([...r.active,...r.queue].map(n=>n.effectiveRegion))].sort().map(v=>[v,v])]);
   state.columns=[c('name',msg('workspace.nodeName')),c('admission',msg('workspace.monitoringAdmission'),r=>r.admission,badge),c('source',msg('node_filter.source')),c('position',msg('workspace.queueOrder')),c('preparation',msg('presentation.automaticVerification'),n=>n.preparation?preparationText(n):r.geolocation.enabled?msg('presentation.verifyInTheBackgroundAfterAdmission'):msg('presentation.verificationDisabled'),badge),c('ip',msg('presentation.verifiedExitIp'),ordinaryExitIP),c('exitRegion',msg('presentation.verifiedExitRegion'),ordinaryRegion),c('effectiveRegion',msg('presentation.quotaRegion'),r=>regionLabel(r.effectiveRegion)),c('basis',msg('presentation.regionSource')),c('verification',msg('presentation.verificationStatus'),r=>r.lookup?.error?msg('workspace.lastFailure')+(r.verified?msg('workspace.validHistory'):msg('presentation.pendingVerification')):r.verified?msg('node_filter.verified'):r.lookup?.queued?msg('workspace.queuedForVerification'):msg('presentation.pendingVerification'),badge),c('rank',msg('workspace.eligibilityBadges'),r=>r.role==='queue'?msg('workspace.historyInDetails'):r.rankingEligible?msg('node_filter.ranked'):msg('workspace.observation'),badge),c('riskScore',msg('node_filter.riskScore'),r=>r.role==='queue'?null:r.riskScore,num),c('failureRate',msg('node_filter.failureRate'),'failureRate',pct),c('timeoutRate',msg('node_filter.timeoutRate'),'timeoutRate',pct),c('manualExcluded',msg('presentation.manuallyExcludedSamples')),c('exclusionActive',msg('workspace.ongoingExclusion'),r=>r.exclusionActive?msg('workspace.excluded'):'—'),c('samples',msg('presentation.validSamples')),c('coverage',msg('workspace.windowCoverage'),r=>r.coverage?.ratio,pct),c('currentState',msg('presentation.lastCheck'),r=>r.role==='queue'?'—':statusNames[r.currentState]??msg('workspace.noChecksYet'),badge),c('p95',msg('workspace.p95OnSuccessMs'),'p95',num),c('verifiedAt',msg('presentation.verifiedAt'),r=>r.lookup?.verifiedAt,date),c('enteredAt',msg('workspace.currentAdmission'),'enteredAt',date)];
   const order=scope==='queue'?['name','admission','position','preparation','ip','exitRegion','effectiveRegion','basis','verification']:['name','rank','riskScore','failureRate','p95','samples','coverage','ip','exitRegion','verification','effectiveRegion','basis'];state.columns.sort((a,b)=>(order.indexOf(a.key)<0?99:order.indexOf(a.key))-(order.indexOf(b.key)<0?99:order.indexOf(b.key)));
-  $('summary').textContent=msg('workspace.monitoringCandidates', {v0: r.active.length, v1: r.capacity, v2: r.queue.length, v3: r.enabled?msg('workspace.nextRotation1013')+date(r.nextDue):msg('presentation.rotationPaused')});
+  $('summary').textContent=msg('workspace.monitoringCandidates', {v0: r.active.length, v1: r.capacity, v2: r.queue.length, v3: r.poolMode==='manual'?msg('pool.manual'):r.enabled?msg('workspace.nextRotation1013')+date(r.nextDue):msg('presentation.rotationPaused')});
   if(a.collection?.ok===false)notice(msg('workspace.collectionErrorCheckDiagnostics'));
   $('note').textContent=preparationProgress(r)+msg('workspace.vacanciesFilledByAdvertisedRegionAndFifo')+(Object.entries(r.regionRules).filter(([,v])=>v.enabled).map(([k,v])=>k+' '+v.limit).join(' / ')||msg('workspace.unset'));
  }else if(state.view==='chain'&&ch?.batch){
   if(scope==='tree'&&!treeUI){$('scope').value='combinations';return build();}
   showBackChoices(ch,scope);
+  if(ch.poolMode==='manual')notice(msg('pool.manualHint'));
   const targets=ch.batch.targets,ev=ch.ranking??ch.evaluation;
   $('chain-rank-label').hidden=!['tree','combinations','fronts','backs'].includes(scope);$('window').disabled=['plan','fifo'].includes(scope);
   if(scope==='plan'){
@@ -414,8 +416,8 @@ function details(n){
    ...(v?.retryAt?{[msg('workspace.earliestRetry')]:date(v.retryAt)}:{})});
  }
  qualityDetails(root,n);
- if(ordinary&&n.role==='active'){
-  const b=action(n.pinned?msg('workspace.unpinFromMonitoring'):msg('presentation.pinnedMonitoring'),()=>write('/api/rotation/settings',{pin:{key:n.key,pinned:!n.pinned}}));root.append(b);
+ if((ordinary&&['active','queue'].includes(n.role))||(state.view==='chain'&&n.frontKey&&n.backKey)){
+  root.append(action(msg('pool.manage'),()=>managePool([n.key])));
  }
  if(n.plan)fields(section(root,msg('workspace.admissionVerification')),{[msg('workspace.admissionRecheck')]:n.plan.verification,[msg('presentation.verifiedAt')]:date(n.plan.verifiedAt),[msg('presentation.earliestRecheck')]:date(n.plan.retryAt),[msg('workspace.finalExitLookupSchedule')]:msg('workspace.verificationUsesTheActualChainAfterAdmission')});
  if(!ordinary&&n.windowStart!=null){
@@ -559,6 +561,18 @@ function showBackChoices(r,scope){
  if(keys.includes(key))picker.value=key;
 }
 $('back-choice').onchange=()=>{state.selected.clear();state.sort=null;build();};
+function managePool(keys){
+ const scope=state.view;
+ openPool(scope,json,keys,()=>{
+  snapshots.clear();
+  if(state.view===scope){state.selected.clear();closePanel();void refresh();}
+ });
+}
+$('pool-manage').onclick=()=>managePool([...state.selected]);
+if(['ordinary','chain'].includes(state.view)&&new URLSearchParams(location.search).get('pool')==='1'){
+ history.replaceState(history.state,'',location.pathname);
+ managePool([]);
+}
 $('focus-settings').onclick=()=>manageTree?manageTree():preferencePanel();
 function preferencePanel(addKey){
  const r=state.chain;
@@ -799,6 +813,7 @@ function rotationSettings(root){
  const r=state.rotation;capacitySettings(root,false,r);root.append(E('p',msg('workspace.pinsFullObservationPeriodsAndGradualReductions')));
  concurrencySettings(section(root,msg('workspace.advancedConcurrency')),r);
  root.append(E('h3',msg('workspace.singleHopRotation')),E('p',msg('workspace.routineRotationRemovesTheHighestRiskBy', {v0: r.normalPercent, v1: r.batch})));
+ if(r.poolMode==='manual'){root.append(E('p',msg('pool.manualHint')));return;}
  const f=E('form'),enabled=field(f,msg('workspace.enableRotation'),checkbox(r.enabled)),period=E('select');period.append(...[['6h',msg('presentation.6Hours')],['24h',msg('presentation.24Hours')],['1week',msg('presentation.1Week')]].map(([v,l])=>new Option(l,v)));period.value=r.period;field(f,msg('workspace.rotationIntervalEvaluationWindow'),period);f.append(action(msg('workspace.saveRotationSettings'),()=>write('/api/rotation/settings',{enabled:enabled.checked,period:period.value})));root.append(f);
 }
 function regionSettings(root,r){

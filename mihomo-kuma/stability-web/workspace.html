@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/quality.css"><script type="module" src="/workspace.js"></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Network Monitor</title><link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/quality.css"><link rel="stylesheet" href="/pool.css"><script type="module" src="/workspace.js"></script><link rel="stylesheet" href="/i18n.css"><script type="module" src="/i18n.mjs"></script></head><body>
 <a class="skip-link" href="#main">[[workspace.skipToContent]]</a>
 <header class="app-header"><a class="app-brand" href="/" aria-label="[[workspace.networkMonitorHome]]"><span class="app-brand-mark" aria-hidden="true">N</span><span><strong>Network Monitor</strong><small>[[workspace.localNetworkOverview]]</small></span></a><div class="header-tools"><span id="updated">[[workspace.loading844]]</span><details id="app-menu"><summary aria-label="[[workspace.moreToolsAndDisplayOptions]]" title="[[workspace.moreToolsAndDisplayOptions]]">•••</summary><div class="menu-panel"><a href="/exclusions">[[presentation.manualExclusions]]</a><label class="density-control">[[workspace.displayDensity]] <select id="ui-density"><option value="comfortable">[[workspace.comfortable]]</option><option value="compact">[[workspace.compact]]</option></select></label><details><summary>[[workspace.help]]</summary><p>[[workspace.addSourcesUnderSubscriptionsSelectANode]]</p></details></div></details></div></header>
 <nav class="app-nav" aria-label="[[workspace.mainNavigation]]"><a href="/" data-view="ordinary">[[workspace.singleHopMonitoring]]</a><a href="/chain" data-view="chain">[[workspace.chainMonitoring]]</a><a href="/subscriptions" data-view="subscriptions">[[workspace.subscriptions]]</a><a href="/connectivity">[[workspace.systemNetwork]]</a><a href="/history" data-view="history">[[workspace.history]]</a><a href="/chain-export">[[workspace.publishSubscription]]</a></nav>
@@ -19,7 +19,7 @@
 <div class="toolbar-actions">
  <button id="refresh" title="[[workspace.refreshExistingRecords]]" aria-label="[[workspace.refresh]]">↻</button>
 
- <button id="focus-settings" hidden>[[workspace.preferredExits837]]</button>
+ <button id="pool-manage" hidden>[[pool.manage]]</button>
  <button id="settings">[[workspace.monitorSettings]]</button>
  <details id="columns"><summary>[[workspace.displaySettings]]</summary><div class="menu-panel"><label id="score-label">[[presentation.score]] <select id="score"><option value="weighted">[[workspace.weightedRisk]]</option><option value="timeout">[[node_filter.timeoutRate]]</option><option value="failure">[[node_filter.failureRate]]</option></select></label><div id="column-options"></div><button id="reset-columns">[[workspace.resetColumns]]</button></div></details>
  <details id="explanation">
@@ -31,7 +31,7 @@
    <div id="tree-help" hidden></div>
   </div>
  </details>
-<details id="tools"><summary>[[workspace.more]]</summary><div class="menu-panel"><button id="pause">[[workspace.pauseUpdates]]</button><button id="export">[[workspace.exportCsv]]</button><a href="/rules">[[workspace.rulesAndSimulation]]</a><button id="diagnostics">[[workspace.collectorDiagnostics]]</button><button id="quality-runs" hidden>[[workspace.speedTestHistory]]</button><button id="stop" hidden>[[workspace.stopCurrentSpeedTest]]</button></div></details>
+<details id="tools"><summary>[[workspace.more]]</summary><div class="menu-panel"><button id="focus-settings" hidden>[[workspace.preferredExits837]]</button><button id="pause">[[workspace.pauseUpdates]]</button><button id="export">[[workspace.exportCsv]]</button><a href="/rules">[[workspace.rulesAndSimulation]]</a><button id="diagnostics">[[workspace.collectorDiagnostics]]</button><button id="quality-runs" hidden>[[workspace.speedTestHistory]]</button><button id="stop" hidden>[[workspace.stopCurrentSpeedTest]]</button></div></details>
 </div></div>
 <div class="selectionbar">
 

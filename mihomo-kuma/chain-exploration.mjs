@@ -1,3 +1,4 @@
+import {reservedExit} from './pool-policy.mjs';
 import {movable,omitted} from './stability-web/tree-plan.mjs';
 import {targetFronts} from './pool-capacity.mjs';
 import {VALID_TYPES} from './stability-store.mjs';
@@ -177,7 +178,7 @@ export function rotateExit(c,s,b,plan,now,eligible,evaluate,earlyExit){
    eligible.some(k=>!omitted(s.settings.preferences.omit,n.key,k)&&c.allowed(c.pair(s,k,n.key),now,now,s)));
  if(!view.out||!next){x.retryAt=now+15*60000;return;}
  const g=plan.find(n=>n.key===view.out);
- if(!movable(g)||g.kind==='client'||evaluation.targets.some(r=>r.backKey===g.key&&
+ if(!movable(g)||reservedExit(s,g.key,now)||g.kind==='client'||evaluation.targets.some(r=>r.backKey===g.key&&
    (r.ruleFlags?.holdExplore||earlyExit&&r.ruleFlags?.holdEarly)))return;
  const priorPlan=structuredClone(plan);
  rememberScores(s,evaluation.targets,now);

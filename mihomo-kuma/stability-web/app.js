@@ -177,7 +177,7 @@ async function saveRotation(input){
     const result=await response.json();if(!response.ok)throw new Error(result.error);
     if('period' in input)rotationDirty=false;
     $('rotation-message').textContent=msg('app.settingsSavedDueRotationsRunAfterA');await refresh();
-  }catch(e){$('rotation-message').textContent=e.message==='PIN_LIMIT'?msg('app.pinUpTo5Nodes'):e.message==='ROTATION_APPLYING'?msg('app.waitForMembershipChangesToFinishBefore'):msg('app.saveFailedCheckTheLocalCollector');}
+  }catch(e){$('rotation-message').textContent=e.message==='ROTATION_APPLYING'?msg('app.waitForMembershipChangesToFinishBefore'):msg('app.saveFailedCheckTheLocalCollector');}
   finally{rotationSaving=false;$('rotation-toggle').disabled=false;for(const button of $('rotation-active').querySelectorAll('button'))button.disabled=Boolean(rotationReport?.pending);}
 }
 $('rotation-toggle').onclick=()=>rotationReport&&saveRotation({enabled:!rotationReport.enabled});

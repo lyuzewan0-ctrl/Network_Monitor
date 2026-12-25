@@ -324,10 +324,11 @@ test('candidate shortage exchanges equal counts and prevents same-round reentry;
   f.set(f.at()+WINDOWS['24h']);assert.equal(await finish(f),false);assert.equal(f.r.state().deferReason,'queue_empty');
 });
 
-test('fixed nodes occupy slots and are exempt; max five; period shortening preserves initial observation',async t=>{
+test('fixed nodes occupy slots and are exempt; no separate pin limit; period shortening preserves initial observation',async t=>{
   const f=await setup(t);mature(f);
   for(const key of f.initial.slice(0,5))f.r.configure({pin:{key,pinned:true}});
-  assert.throws(()=>f.r.configure({pin:{key:'p-05',pinned:true}}),/PIN_LIMIT/);
+  f.r.configure({pin:{key:'p-05',pinned:true}});
+  assert.equal(f.r.state().profiles.p.active['p-05'].pinned,true);
   assert.throws(()=>f.r.configure({pin:{key:'__proto__',pinned:true}}),/INVALID_PIN/);
   await finish(f);assert.ok(f.initial.slice(0,5).every(k=>activeKeys(f.r).includes(k)));
   const entering=f.r.report().active.find(n=>n.key==='p-45');

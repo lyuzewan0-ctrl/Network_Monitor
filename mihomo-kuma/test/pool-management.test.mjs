@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {StabilityStore} from '../stability-store.mjs';
+import {ChainStore} from '../chain-store.mjs';
+import {ChainCampaign} from '../chain-campaign.mjs';
+import {Rotation} from '../rotation.mjs';
+import {managePool} from '../pool-management.mjs';
+import {createServer} from '../stability-server.mjs';
+
+const epoch=1800000000000;
+const nodes=(prefix,size)=>Array.from({length:size},(_,i)=>({
+  key:prefix+i,id:'id'+i,sourceId:prefix,sourceName:'Test',name:'Node '+i,region:i>6?'HK':'US',
+  configVersion:'v1',entryAddress:'private.test',config:{secret:'NEVER_DISPLAY'}
+}));
+function driver(engine,chain){
+  const read=()=>managePool(engine,chain,null,epoch);
+  const preview=input=>managePool(engine,chain,input,epoch);
+  const edit=(action,ids,opts={})=>{
+    const input={action,ids,...opts,basis:read().basis};
+    const {at,token}=preview(input);
+    return managePool(engine,chain,{...input,at,token},epoch+1).event;
+  };
+  return {engine,read,edit,preview,undo:()=>edit('undo',[],{id:read().undo})};
+}
+async function ordinary(t){
+  const store=new StabilityStore(':memory:');t.after(()=>store.close());
+  const r=new Rotation(store);r.configure({capacity:6,regionRules:{HK:{enabled:true,limit:0,slots:1,mode:'limit'}}});
+  const live={profile:'test',nodes:nodes('f',14),multiSource:true};
+  r.sync(live,[],epoch-50000);await r.apply(()=>{},()=>epoch-50000);
+  return {...driver(r,false),live,store};
+}
+function chain(t){
+  const store=new ChainStore(':memory:');t.after(()=>store.close());
+  const engine=new ChainCampaign(store,{clock:()=>epoch,settings:{frontCount:2}});
+  const meta={unified:true,fronts:nodes('f',14),backs:nodes('b',5),selected:[]};
+  engine.init(meta);engine.updateMetadata(meta);
+  return {...driver(engine,true),meta,store};
+}
+
+test('atomic preview, stale edits, full pinning, capacity and observation continuity',async t=>{
+  const {engine:r,edit,read,preview,undo,store}=await ordinary(t);
+  const active=()=>r.state().profiles.test.active;
+  const initial=active().f0;
+  const input={basis:read().basis,action:'add',ids:['f7','f8'],pin:true};
+  const plan=preview(input);
+  assert.equal(plan.capacity,8);assert.ok(plan.warnings.includes('quota'));
+  assert.equal(read().members.length,6);
+  assert.doesNotMatch(JSON.stringify(read()),/private.test|NEVER_DISPLAY/);
+  edit('pin',read().members);
+  assert.throws(()=>preview({...input,token:plan.token,at:epoch}),/STALE/);
+  assert.throws(()=>edit('add',['f7'],{strategy:'worst'}),/PROTECTED/);
+  edit('add',['f7','f8'],{pin:true});
+  assert.equal(read().pins.length,8);
+  edit('unpin',['f7']);
+  edit('add',['f9'],{strategy:'worst'});
+  assert.equal(active().f7,undefined);assert.ok(active().f9);
+  undo();assert.ok(active().f7);assert.equal(active().f9,undefined);
+  assert.equal(active().f0.enteredAt,initial.enteredAt);
+  assert.equal(store.db.prepare('SELECT COUNT(*) n FROM nodes WHERE active=1').get().n,8);
+  assert.throws(()=>edit('pin',['__proto__']),/STALE/);
+});
+test('manual freezes, holds reserve seats and subscriptions recover by ID',async t=>{
+  const {engine:r,edit,read,live}=await ordinary(t);
+  edit('mode',[],{mode:'manual'});
+  edit('remove',['f1']);
+  r.sync(live,[],epoch+500);
+  assert.equal(read().members.length,5);
+  edit('pin',['f2']);edit('pause',['f2'],{minutes:5});
+  r.sync({...live,nodes:live.nodes.filter(n=>n.key!=='f0')},[],epoch+1000);
+  await r.apply(()=>{},()=>epoch+1001);
+  assert.equal(read().reserved,2);
+  r.sync(live,[],epoch+301000);
+  assert.equal(read().reserved,0);
+  assert.deepEqual(read().pins,['f2']);
+  edit('mode',[],{mode:'auto'});assert.deepEqual(read().pins,[]);
+  edit('exclude',['f4','f10']);r.sync(live,[],epoch+700000);
+  assert.ok(!read().members.includes('f4'));assert.equal(read().holds.f10.kind,'excluded');
+  edit('restore',['f4','f10']);assert.equal(read().holds.f4,undefined);
+});
+test('explicit replacement, synchronous shrink, refill and undo',async t=>{
+  const {edit,read,undo}=await ordinary(t);
+  edit('add',['f7'],{strategy:'choose',replace:['f0']});
+  assert.ok(read().members.includes('f7'));assert.ok(!read().members.includes('f0'));
+  edit('remove',['f7'],{shrink:true});assert.equal(read().capacity,5);
+  undo();assert.equal(read().capacity,6);
+  edit('remove',['f7']);assert.ok(read().members.includes('f6'));
+  undo();assert.ok(read().members.includes('f7'));
+});
+test('sparse chains preserve compatible observations, cancel pending and restore pinned dependencies',t=>{
+  const {engine:c,edit,read,meta,undo}=chain(t);
+  edit('add',['f1::b1','f2::b1','f3::b2'],{pin:true});
+  const first=c.batch();
+  assert.equal(first.targets.length,3);
+  edit('add',['f6::b3'],{strategy:'choose',replace:['f2::b1']});
+  assert.equal(c.batch().targets.length,3);
+  assert.ok(c.batch().targets[0].observationBatches.includes(first.id));
+  undo();assert.deepEqual(read().pins.sort(),['f1::b1','f2::b1','f3::b2']);
+  c.updateMetadata({...meta,fronts:meta.fronts.filter(n=>n.key!=='f2')});
+  assert.equal(c.batch().targets.length,2);
+  c.updateMetadata(meta);assert.equal(c.batch().targets.length,3);
+  edit('mode',[],{mode:'manual'});
+  edit('pause',['f1::b1'],{minutes:1});
+  c.updateMetadata(meta);assert.equal(c.batch().targets.length,2);assert.equal(c.state().pending,null);
+  c.clock=()=>epoch+61000;c.updateMetadata(meta);assert.equal(c.batch().targets.length,3);
+  edit('exclude',['f3::b2']);assert.equal(c.batch().targets.length,2);
+  edit('restore',['f3::b2']);edit('add',['f3::b2']);
+  assert.equal(c.batch().targets.length,3);
+  assert.throws(()=>edit('add',['f3::bad']),/STALE/);
+});
+test('pool API enforces origin, control header, preview and read-only preview server',async t=>{
+  const {store,read}=await ordinary(t);
+  for(const readOnly of [false,true]){
+    const server=createServer(store,{readOnly});t.after(()=>server.close());
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const url='http://127.0.0.1:'+server.address().port+'/api/pool?scope=ordinary';
+    assert.equal((await fetch(url,{headers:{origin:'https://example.org'}})).status,403);
+    const body=JSON.stringify({basis:read().basis,action:'pin',ids:['f5']});
+    assert.equal((await fetch(url,{method:'POST',body})).status,readOnly?405:403);
+    const res=await fetch(url,{method:'POST',body,headers:{'Content-Type':'application/json','X-Rotation-Control':'1'}});
+    assert.equal(res.status,readOnly?405:200);
+    assert.deepEqual(read().pins,[]);
+  }
+});
+
+test('failed commit rolls the roster, SQL flags and audit trail back together',async t=>{
+  const {edit,store,read}=await ordinary(t);
+  const before=read();
+  store.db.exec("CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key='poolLedger' BEGIN SELECT RAISE(ABORT,'disk full'); END");
+  assert.throws(()=>edit('add',['f8'],{strategy:'choose',replace:['f0']}),/disk full/);
+  assert.deepEqual(read(),before);
+  assert.equal(store.db.prepare("SELECT active FROM nodes WHERE key='f0'").get().active,1);
+  assert.equal(store.db.prepare('SELECT count(*) n FROM rotation_history').get().n,0);
+});
+test('vacancies do not consume reserved seats, expiry restores and readmission starts fresh scoring',async t=>{
+  const {engine:r,live,edit,read,store}=await ordinary(t);
+  edit('pause',['f0'],{minutes:10});
+  r.sync(live,[],epoch+3000);
+  assert.equal(read().members.length,5);assert.equal(read().reserved,1);
+  r.sync(live,[],epoch+600001);
+  assert.equal(read().members.length,6);
+  const profile=r.state().profiles.test;
+  assert.equal(profile.active.f0.enteredAt,epoch+600001);
+  assert.equal(profile.active.f1.enteredAt,epoch-50000);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM rotation_history WHERE node_key='f0'").get().n,1);
+});
+test('chain group limits survive full pin, shrink and timed return without automatic removal',t=>{
+  const {engine:c,edit,meta,read}=chain(t);
+  const ids=Array.from({length:10},(_,i)=>'f'+i+'::b'+Math.floor(i/2));
+  edit('add',ids,{pin:true});c.updateMetadata(meta);
+  assert.equal(read().pins.length,10);
+  assert.throws(()=>edit('add',['f11::b0'],{strategy:'worst'}),/PROTECTED/);
+  edit('pause',['f1::b0'],{minutes:1});
+  c.updateMetadata(meta);
+  assert.equal(read().reserved,1);assert.equal(c.state().pending,null);
+  edit('remove',['f4::b2'],{shrink:true});
+  assert.equal(c.state().focus.plan.find(g=>g.key==='b2').count,1);
+  c.clock=()=>epoch+61000;c.updateMetadata(meta);
+  assert.equal(read().members.length,9);assert.equal(read().pins.length,9);
+  edit('mode',[],{mode:'auto'});assert.equal(read().pins.length,0);
+  assert.ok(c.state().focus.plan.every(g=>!g.locked.length));
+});
+test('stale chain checks and unknown duplicate pairs cannot overwrite a manual choice',t=>{
+  const {engine:c,edit,read,store}=chain(t);
+  const old=c.state();
+  old.pending={kind:'focus',backs:['b0'],fromBatch:old.batchId,outgoing:null};
+  store.meta('chain',old);
+  assert.ok(edit('add',['f2::b3']).warnings.includes('pending'));
+  assert.equal(c.state().pending,null);
+  c.finishRechecks([]);
+  assert.deepEqual(read().members,['f2::b3']);
+  assert.throws(()=>edit('add',['f3::b3','f3::b3']),/INVALID/);
+  assert.throws(()=>edit('add',['f2::b3']),/STALE/);
+});
+
+test('pausing all nodes leaves the ordinary collector alive without issuing probes',async t=>{
+  const {engine,store,live,edit,read}=await ordinary(t);
+  const {round}=await import('../service.mjs');
+  const {collectionHealth}=await import('../collection-health.mjs');
+  t.mock.method(Date,'now',()=>epoch+500);
+  store.start();
+  edit('pause',read().members,{minutes:30});
+  const status=await round({recorder:store,rotation:engine,previous:{profile:'test',selected:[]},
+    discoverLive:async()=>live,probeNode:async()=>assert.fail('paused node was sampled'),persist:async()=>{}});
+  assert.equal(status.service,'up');
+  assert.equal(collectionHealth(store).state,'idle');
+});

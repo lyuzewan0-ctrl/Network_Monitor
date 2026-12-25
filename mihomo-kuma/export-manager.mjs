@@ -56,8 +56,8 @@ export function chainIssue(chain,now,tree=false){
 export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
  const now=asOf??Date.now();
  const file=path.join(root,'runtime','stability.sqlite');
- const store=new StabilityStore(file,{readOnly:true});let report,exclusions,policy,reputation;
- try{policy=currentRules(store);reputation=store.meta('ipReputation');report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
+ const store=new StabilityStore(file,{readOnly:true});let report,exclusions,policy,reputation,poolHolds;
+ try{poolHolds=store.meta('rotation')?.pool?.holds;policy=currentRules(store);reputation=store.meta('ipReputation');report=snapshot(store,{window,now,table:true});exclusions=activeRules(store);}finally{store.close();}
  // Avoid sending thousands of per-minute timelines over worker IPC.
  const ordinary=['ranked','unstable','insufficient','paused'].flatMap(k=>report[k]??[]).map(
   n=>{
@@ -75,8 +75,8 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
   const lastRotationAt=report.lastRotationAt;
   if(days!==undefined)downloadEvidence(fileQuality,ordinary,'ordinary',days,now,exclusions,policy.quality.ordinary);
   else try{readSpeeds(path.join(root,'runtime','quality.sqlite'),ordinary,window,now,exclusions);}
-  catch{return {...ruleContext,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
-  return {...ruleContext,ordinary,exclusions,reputation,lastRotationAt,healthy:report.collection.ok,issue:collectionIssue(report.collection)};
+  catch{return {...ruleContext,poolHolds,ordinary,exclusions,lastRotationAt,healthy:report.collection.ok,speedError:true};}
+  return {...ruleContext,poolHolds,ordinary,exclusions,reputation,lastRotationAt,healthy:report.collection.ok,issue:collectionIssue(report.collection)};
  }
  // A week of history can take seconds to read. Date the independent chain
  // transaction when it starts so a recently completed round isn't in the future.

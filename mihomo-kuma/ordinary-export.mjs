@@ -82,7 +82,7 @@ export function selectOrdinary(data,evidence,s,now){
   const code=validRegion(area)?area:'OTHER';
   const decision=r?.ruleFlags?r:rules?.evaluate('ordinary',{key:id,name:n.name,region:code,sourceName:src.name});
   const denied=decision?.ruleFlags?.blockExport||!manual&&!wanted.has(id)&&decision?.ruleFlags?.blockSelect;
-  const available=!denied&&!!src.enabled&&n.present!==false&&!n.migrationOnly&&!n.config?.['dialer-proxy']&&
+  const available=!Object.hasOwn(evidence.poolHolds??{},id)&&!denied&&!!src.enabled&&n.present!==false&&!n.migrationOnly&&!n.config?.['dialer-proxy']&&
    !r?.exclusionActive&&!excludedAt(evidence.exclusions??[],{key:id,sourceId:src.id},now);
   const rated=active&&pathEvidence(r,n.configVersion,true,s.policy).policySource==='chain'&&r.failureRate!==1;
   const waiting=active&&awaitingRotation(r.enteredAt,evidence.lastRotationAt);

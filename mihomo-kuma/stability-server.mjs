@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { StabilityStore, DB_FILE } from './stability-store.mjs';
 import { snapshot, csv, WINDOWS } from './stability-analysis.mjs';
+import {poolRequest} from './pool-management.mjs';
 import { Rotation } from './rotation.mjs';
 import { Geolocation } from './geolocation.mjs';
 import {campaignReport} from './geo-campaign.mjs';
@@ -45,6 +46,8 @@ assets.set('/subscriptions.js',['subscriptions.js','text/javascript; charset=utf
 for(const route of ['/','/chain','/subscriptions','/history'])assets.set(route,['workspace.html','text/html; charset=utf-8']);
 for(const file of ['node-filter','filter-editor','selection-tree','selection-editor'])
  assets.set('/'+file+'.mjs',[file+'.mjs','text/javascript; charset=utf-8']);
+assets.set('/pool.mjs',['pool.mjs','text/javascript; charset=utf-8']);
+assets.set('/pool.css',['pool.css','text/css; charset=utf-8']);
 assets.set('/presentation.mjs',['presentation.mjs','text/javascript; charset=utf-8']);
 assets.set('/subscription-comparison.mjs',['subscription-comparison.mjs','text/javascript; charset=utf-8']);
 assets.set('/view-refresh.mjs',['view-refresh.mjs','text/javascript; charset=utf-8']);
@@ -65,7 +68,7 @@ assets.set('/publish.mjs',['publish.mjs','text/javascript; charset=utf-8']);
 assets.set('/export.js',['export.js','text/javascript; charset=utf-8']);
 assets.set('/export.css',['export.css','text/css; charset=utf-8']);
 for(const [url,file,type]of [['/exclusions','exclusions.html','text/html'],['/exclusions.js','exclusions.js','text/javascript'],['/exclusions.css','exclusions.css','text/css']])assets.set(url,[file,type+'; charset=utf-8']);
-export function createServer(store,{subscriptionClient=subscriptionRequest,chainReader=chainReport,reports=null,readOnly=false,quality=null}={}) {
+export function createServer(store,{subscriptionClient=subscriptionRequest,chainReader=chainReport,poolChainFile,reports=null,readOnly=false,quality=null}={}) {
   const rotation=new Rotation(store,{readOnly});
   const geo=new Geolocation(store);
   const sources=new SourceCatalog({store,root:ROOT});
@@ -86,6 +89,19 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       const url = new URL(req.url, 'http://127.0.0.1');
       if(req.method==='GET'&&url.pathname==='/api/connectivity')return send(200,JSON.stringify(await connectivityReport(url)),{'Content-Type':'application/json; charset=utf-8'});
       if(readOnly&&req.method!=='GET')return send(405,'READ_ONLY_PREVIEW');
+      if(url.pathname==='/api/pool'){
+        let input=null;
+        if(req.method==='POST'){
+          if(req.headers['content-type']!=='application/json'||req.headers['x-rotation-control']!=='1')return send(403,'SAME_ORIGIN_JSON_REQUIRED');
+          let body='';req.setEncoding('utf8');
+          for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>131072)return send(413,'TOO_LARGE');}
+          try{input=JSON.parse(body);}catch{throw Error('POOL_INVALID');}
+          if(!input||typeof input!=='object'||Array.isArray(input))throw Error('POOL_INVALID');
+        }else if(req.method!=='GET')return send(405,'METHOD_NOT_ALLOWED');
+        const result=poolRequest(rotation,url.searchParams.get('scope'),input,poolChainFile);
+        if(result.event)invalidate();
+        return send(200,JSON.stringify(result),{'Content-Type':'application/json; charset=utf-8'});
+      }
       if(url.pathname==='/api/reputation')return await reputationRequest(server.reputation,req,send);
       if(url.pathname==='/api/rules')return ruleRequest(store,req,url,send,reports?readReport:null,invalidate);
       if(url.pathname==='/api/quality')return qualityRequest(server.quality,req,url,send,invalidate);
@@ -213,7 +229,8 @@ export function createServer(store,{subscriptionClient=subscriptionRequest,chain
       if (url.pathname === '/export.csv') return send(200,csv(report), {'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename="node-stability.csv"'});
       return send(200,JSON.stringify(report), {'Content-Type':'application/json; charset=utf-8'});
     } catch (e) {
-      const known=['CHAIN_TREE_CHANGED','INVALID_POOL_CAPACITY','CAPACITY_BELOW_PINNED','INVALID_EXCLUSION','EXCLUSION_CHANGED','INVALID_CHAIN_SETTINGS','CHAIN_TRANSITION_PENDING','CHAIN_NOT_STARTED','INVALID_SOURCE_SETTINGS','INVALID_FILTER','INVALID_ROTATION_SETTINGS','INVALID_PIN','PIN_LIMIT','ROTATION_APPLYING','INVALID_REGION_RULES','INVALID_GEO_SETTINGS','INVALID_GEO_REQUEST','GEO_DISABLED','GEO_PREVIEW_CHANGED'].includes(e.message);
+      if(/^POOL_[A-Z_]+$/.test(e.message))return send(409,JSON.stringify({error:e.message}),{'Content-Type':'application/json'});
+      const known=['CHAIN_TREE_CHANGED','INVALID_POOL_CAPACITY','CAPACITY_BELOW_PINNED','INVALID_EXCLUSION','EXCLUSION_CHANGED','INVALID_CHAIN_SETTINGS','CHAIN_TRANSITION_PENDING','CHAIN_NOT_STARTED','INVALID_SOURCE_SETTINGS','INVALID_FILTER','INVALID_ROTATION_SETTINGS','INVALID_PIN','ROTATION_APPLYING','INVALID_REGION_RULES','INVALID_GEO_SETTINGS','INVALID_GEO_REQUEST','GEO_DISABLED','GEO_PREVIEW_CHANGED'].includes(e.message);
       return send(known?(['CHAIN_TREE_CHANGED','EXCLUSION_CHANGED','ROTATION_APPLYING','GEO_PREVIEW_CHANGED'].includes(e.message)?409:400):503,JSON.stringify({error:known?e.message:'ANALYSIS_UNAVAILABLE'}),{'Content-Type':'application/json'});
     }
   });

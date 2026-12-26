@@ -185,10 +185,10 @@ test('pausing all nodes leaves the ordinary collector alive without issuing prob
   assert.equal(collectionHealth(store).state,'idle');
 });
 
-test('one save spans multiple gestures, manual admissions pin and multiple undos survive reload',async t=>{
+test('one save spans multiple gestures, opt-in pins and multiple undos survive reload',async t=>{
   const {edit,read,undo,engine:r,store,live}=await ordinary(t);
   const before=read();
-  edit('edit',[],{steps:[{action:'add',ids:['f9','f8']},{action:'remove',ids:['f1']},
+  edit('edit',[],{steps:[{action:'add',ids:['f9','f8'],pin:true},{action:'remove',ids:['f1']},
     {action:'pause',ids:['f9'],minutes:65}]});
   assert.equal(read().capacity,7);
   assert.deepEqual(read().pins,['f8']);
@@ -203,19 +203,40 @@ test('one save spans multiple gestures, manual admissions pin and multiple undos
   assert.equal(read().capacity,0);
   assert.equal(read().members.length,0);
   edit('add',['f0']);
-  assert.deepEqual(read().pins,['f0']);
+  assert.deepEqual(read().pins,[]);
+  assert.equal(r.report().batch,1);
+  edit('pin',['f0']);
   assert.equal(r.report().batch,0);
 });
 
 test('a concrete multi-exit draft can merge, release and pin without disturbing peer observations',t=>{
   const {edit,read,engine:c,undo}=chain(t);
-  edit('edit',[],{steps:[{action:'add',ids:['f1::b1','f2::b1','f1::b2']},{action:'exit',key:'b2',fixed:true}]});
+  edit('edit',[],{steps:[{action:'add',ids:['f1::b1','f2::b1','f1::b2'],pin:true},{action:'exit',key:'b2',fixed:true}]});
   const first=c.batch().targets.find(n=>n.backKey==='b2');
   edit('edit',[],{steps:[{action:'remove',ids:['f1::b1']},{action:'add',ids:['f2::b2']}]});
-  assert.equal(read().pins.length,3);
+  assert.deepEqual(read().pins.sort(),['f1::b2','f2::b1']);
   assert.equal(c.batch().targets.find(n=>n.key===first.key).observationSince,first.observationSince);
   assert.deepEqual(read().exits,['b2']);
   undo();undo();assert.equal(read().members.length,0);
+});
+
+test('admissions stay unpinned in automatic mode and only explicit pins switch to mixed',async t=>{
+  for(const [pool,ids] of [[await ordinary(t),['f8','f9','f10']],[chain(t),['f1::b1','f2::b1','f1::b2']]]){
+    const {read,edit,undo}=pool;
+    edit('mode',[],{mode:'auto'});
+    const apply=steps=>edit('edit',[],{steps});
+    assert.throws(()=>apply([{action:'add',ids,pin:'false'}]),/POOL_INVALID/);
+    apply([{action:'add',ids:ids.slice(0,1)},{action:'add',ids:ids.slice(1,2),pin:false}]);
+    assert.equal(read().mode,'auto');
+    assert.deepEqual(read().pins,[]);
+    apply([{action:'add',ids:ids.slice(2),pin:true}]);
+    assert.equal(read().mode,'mixed');
+    assert.deepEqual(read().pins,[ids[2]]);
+    apply([{action:'pin',ids:ids.slice(0,2)},{action:'unpin',ids:[ids[1]]}]);
+    assert.deepEqual(read().pins.sort(),[ids[0],ids[2]].sort());
+    undo();assert.deepEqual(read().pins,[ids[2]]);
+    undo();assert.equal(read().mode,'auto');assert.deepEqual(read().pins,[]);
+  }
 });
 
 test('coverage discounts only confirmed work, never invents valid samples',async()=>{

@@ -32,7 +32,7 @@ for(const chain of [false,true]){
   const present=new Set(base.members);
   const ids=fronts.map((n,i)=>n.key+(chain?'::exit'+i%8:'')).filter(k=>!present.has(k));
   const start=t();
-  const steps=[{action:'add',ids}];
+  const steps=[{action:'add',ids,pin:true}];
   if(base.members.length)steps.push({action:'pin',ids:base.members});
   const input={action:'edit',steps,basis:base.basis};
   const {token,at}=managePool(engine,chain,input);

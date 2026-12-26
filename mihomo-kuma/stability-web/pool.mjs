@@ -275,6 +275,19 @@ export function openPool(scope,json,initial,onChange,options){
     actions.append(button(msg('pool.resetView'),()=>apply(true)),button(t.applyNow,()=>apply(false),'pool-primary'));
     panel.append(tools,advanced,el('small',msg('pool.scopeHint')),actions);
   }
+  const preference='network-monitor-pin-on-add:'+scope;
+  let pinOnAdd=false;
+  try{pinOnAdd=localStorage.getItem(preference)==='true';}catch{/* Storage is optional. */}
+  function setPinOnAdd(value){
+    pinOnAdd=value;
+    try{localStorage.setItem(preference,String(value));}
+    catch{error.textContent=msg('pool.sessionOnly');}
+  }
+  function star(pinned,label,run){
+    const b=button(pinned?'★':'☆',run,'pool-star');
+    b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(pinned));
+    return b;
+  }
   const idFor=(key,b=exit)=>chain?key+'::'+b:key;
   const available=id=>{
     const [f,b]=id.split('::');
@@ -324,12 +337,21 @@ export function openPool(scope,json,initial,onChange,options){
       if(saved)impact.prepend(el('strong',t.saved+' · '));
     }catch(e){fail(e);}
   }
-  function change(step){
+  function change(step,focus){
     if(saving)return;
     try{
+      // Capture the choice once so undo and server replay use the same intent.
+      if(step.action==='add')step={...step,pin:pinOnAdd};
       applyStep(d,step,env());
       const positions=[...body.querySelectorAll('.pool-list')].map(n=>n.scrollTop);
-      steps.push(step);selected.clear();focusSelection=false;render();preview();
+      steps.push(step);
+      if(step.action==='add'){
+        selected=new Set(step.ids);selectedGroups.set(exit,selected);focusSelection=false;
+        if(filter===(step.pin?'free':'pinned'))filter='';
+      }else if(!['pin','unpin','exit'].includes(step.action)){
+        selected.clear();focusSelection=false;
+      }
+      render(focus);preview();
       body.querySelectorAll('.pool-list').forEach((n,i)=>n.scrollTop=positions[i]??0);
     }catch(e){replay();fail(e);}
   }
@@ -351,10 +373,15 @@ export function openPool(scope,json,initial,onChange,options){
   document.addEventListener('keydown',onKey);
   dialog.oncancel=e=>{if(saving)e.preventDefault();};
   dialog.onclose=()=>{stopMetrics();document.removeEventListener('keydown',onKey);clearTimeout(timer);revision++;dialog.remove();options.closed();};
+  function pinsUnchanged(){
+    const same=(set,ids)=>set.size===ids.length&&ids.every(id=>set.has(id));
+    return d.mode===data.mode&&steps.every(s=>['pin','unpin','exit'].includes(s.action))&&
+      same(d.pins,data.pins)&&same(d.exits,data.exits);
+  }
   function preview(){
     const id=++revision;
     clearTimeout(timer);error.replaceChildren();
-    if(!steps.length)return;
+    if(!steps.length||pinsUnchanged())return;
     timer=setTimeout(async()=>{
       try{
         const plan=await json(url,request());
@@ -384,7 +411,7 @@ export function openPool(scope,json,initial,onChange,options){
     historyOpen=!historyOpen;render();
     if(!historyOpen&&steps.length)preview();
   }
-  function render(){
+  function render(focus){
     body.replaceChildren();impact.replaceChildren();foot.replaceChildren();
     history.textContent=historyOpen?t.back:t.history;
     const cancel=button(t.cancel,()=>dialog.close());
@@ -409,17 +436,23 @@ export function openPool(scope,json,initial,onChange,options){
     if(chain){
       const counts=new Map();
       for(const id of d.members){const k=id.split('::')[1];counts.set(k,(counts.get(k)??0)+1);}
-      const options=[...backs].map(([k,n])=>[k,(d.exits.has(k)?'★ ':'')+n.name+' · '+(counts.get(k)??0)+
-        (selectedGroups.get(k)?.size?'  ✓ '+selectedGroups.get(k).size:'')]);
+      const options=[...backs].map(([k,n])=>[k,(k!==exit&&d.exits.has(k)?'★ ':'')+n.name+' · '+(counts.get(k)??0)+
+        (k!==exit&&selectedGroups.get(k)?.size?'  ✓ '+selectedGroups.get(k).size:'')]);
       const group=picker(t.chooseBack,options,exit);
       group.className='pool-exit';group.onchange=()=>{
         selectedGroups.set(exit,selected);exit=group.value;selected=selectedGroups.get(exit)??new Set();
         past=null;metricRows.clear();focusSelection=selected.size>0;limit=[80,80];waiting=true;render();void loadMetrics();
       };
-      toolbar.append(group);
+      const fixed=d.exits.has(exit);
+      const toggle=star(fixed,fixed?msg('pool.unpinExit'):t.fixedExit,
+        ()=>change({action:'exit',key:exit,fixed:!fixed},'exit'));
+      toggle.classList.add('pool-exit-star');
+      toggle.disabled=!exit||backs.get(exit)?.missing||!fixed&&!counts.has(exit);
+      if(toggle.disabled)toggle.title=msg('pool.emptyExit');
+      toolbar.append(group,toggle);
     }
     const active=!!(source||region||filter||quick||sort||conditions.conditions.length);
-    toolbar.append(search,button(t.filters+(active?' •':''),filters,active?'pool-on':''));
+    toolbar.append(search,button(t.filters+(active?' •':''),filters,'pool-filter'+(active?' pool-on':'')));
     const strip=el('div',null,'pool-strip');
     statBar=button('',()=>loadMetrics(true),'pool-stamp');statBar.title=msg('pool.refreshStats');updateStats();
     strip.append(statBar,el('span',msg('pool.detailsHint')));
@@ -433,18 +466,20 @@ export function openPool(scope,json,initial,onChange,options){
     mode.onchange=()=>change({action:'mode',mode:mode.value});
     mode.title=t[d.mode==='auto'?'automaticHint':d.mode+'Hint'];
     const back=button('↶ '+t.undo,undo,'pool-undo');back.disabled=!steps.length;back.title='Ctrl+Z';
-    const submit=button(t.save,()=>save(),'pool-primary');submit.disabled=!steps.length;
+    const unchanged=steps.length>0&&pinsUnchanged();
+    const submit=button(t.save,()=>save(),'pool-primary');submit.disabled=!steps.length||unchanged;
     foot.append(mode,back,cancel,submit);
     const added=[...d.members].filter(k=>!original.has(k)).length;
     const removed=original.size+added-d.members.size;
     impact.append(el('span',t.net+' '+d.members.size+' · '+t.pinned+' '+d.pins.size+
-      (steps.length?'　+'+added+'  −'+removed+' · '+steps.length+' '+t.steps:'')));
+      (unchanged?' · '+t.same:steps.length?'　+'+added+'  −'+removed+' · '+steps.length+' '+t.steps:'')));
     if(d.mode!==data.mode)impact.append(el('small',mode.title));
     if(d.members.size>120)impact.append(el('small',t.loadHint));
+    const adv=el('details',null,'pool-extra'),row=el('div',null,'pool-tools');
+    const preferenceBox=box(msg('pool.pinOnAdd'),pinOnAdd,setPinOnAdd);
+    preferenceBox.className='pool-pin-preference';
+    adv.append(el('summary',t.advance),row);row.append(preferenceBox);body.append(adv);
     if(chain&&exit&&!backs.get(exit)?.missing){
-      const adv=el('details',null,'pool-extra'),row=el('div',null,'pool-tools');
-      adv.append(el('summary',t.advance),row);
-      row.append(box(t.fixedExit,d.exits.has(exit),fixed=>change({action:'exit',key:exit,fixed})));
       const copy=picker(t.copy,[['',t.copy],...[...backs].filter(([k,n])=>k!==exit&&!n.missing).map(([k,n])=>[k,n.name])],'');
       copy.title=t.copyHint;
       copy.onchange=()=>{
@@ -459,7 +494,7 @@ export function openPool(scope,json,initial,onChange,options){
       const group=el('input');group.type='text';group.placeholder=msg('workspace.followPolicyGroup');group.value=d.followGroup;group.maxLength=256;group.hidden=d.client==='manual';
       follow.onchange=()=>change({action:'follow',client:follow.value,followGroup:''});
       group.onchange=()=>change({action:'follow',client:d.client,followGroup:group.value});
-      row.append(copy,follow,group);body.append(adv);
+      row.append(copy,follow,group);
     }
     function draw(){
       const all=new Set([...nodes.keys()].map(k=>idFor(k)));
@@ -496,14 +531,20 @@ export function openPool(scope,json,initial,onChange,options){
           btn.title=label;btn.disabled=!count;btn.setAttribute('aria-label',label);
         }
         arrows.replaceChildren(add,out);actions.replaceChildren();
+        const free=a.filter(id=>!d.pins.has(id)),fixed=a.filter(id=>d.pins.has(id));
+        const mixed=free.length&&fixed.length;
+        const pinAction=(action,label,ids)=>{
+          const btn=button(label,()=>change({action,ids},'batch'),'pool-'+action);
+          btn.disabled=!ids.length;actions.append(btn);
+        };
+        if(free.length||!fixed.length)pinAction('pin','★ '+(mixed?msg('pool.pinAll'):t.pin),free);
+        if(fixed.length)pinAction('unpin','☆ '+(mixed?msg('pool.unpinAll'):t.unpin),fixed);
         if(!selected.size&&!focusSelection)return;
         const shown=a.length+b.length;
         actions.append(button(msg('pool.nSelected',{count:shown})+(selected.size>shown?' / '+selected.size:'')+' ×',()=>{focusSelection=false;reset();draw();}));
         actions.append(button(focusSelection?msg('pool.showAll'):msg('pool.activeView'),()=>{focusSelection=!focusSelection;draw();},focusSelection?'pool-on':''));
         if(!shown)return;
         const commands=[['',t.moreActions]];
-        if(a.some(k=>!d.pins.has(k)))commands.push(['pin',t.pin]);
-        if(a.some(k=>d.pins.has(k)))commands.push(['unpin',t.unpin]);
         if(a.length)commands.push(['pause',t.pause]);
         const restorable=held.filter(k=>!d.holds.get(k)?.reserve||available(k));
         if(restorable.length)commands.push(['restore',t.restore]);
@@ -540,7 +581,7 @@ export function openPool(scope,json,initial,onChange,options){
         for(const id of ids.slice(0,limit[side])){
           const f=id.split('::')[0],n=nodes.get(f),h=d.holds.get(id),title=n?.name??name(id);
           const row=box('',selected.has(id),checked=>{if(checked)selected.add(id);else selected.delete(id);update();controls();});
-          const info=el('span'),tag=d.pins.has(id)?'★ ':blocked(id)?t[kind(id)]+' · ':'';
+          const info=el('span'),tag=blocked(id)?t[kind(id)]+' · ':'';
           const sub=[side&&queue.has(f)&&!blocked(id)?'#'+queue.get(f):'',n?.sourceName,n?.region,h?.until?date(h.until):''].filter(Boolean).join(' · ');
           row.title=title+' · '+sub;info.append(el('strong',tag+title),el('small',sub));row.append(info);
           row.draggable=!blocked(id);
@@ -552,7 +593,14 @@ export function openPool(scope,json,initial,onChange,options){
           const line=el('div',null,'pool-line');
           const pending=waiting&&!(original.has(id)?live:past);
           const unavailable=stale||(!waiting&&(original.has(id)?!live:historyFailed));
-          line.append(row,summaryButton(performanceFor(id),title,()=>inspect(id,title),pending,unavailable));
+          line.append(row);
+          if(!side){
+            const pinned=d.pins.has(id),action=pinned?'unpin':'pin';
+            const toggle=star(pinned,t[action]+' · '+title,()=>change({action,ids:[id]},{id}));
+            line.append(toggle);
+            if(focus?.id===id)focus=toggle;
+          }
+          line.append(summaryButton(performanceFor(id),title,()=>inspect(id,title),pending,unavailable));
           list.append(line);
         }
         if(!ids.length)list.append(el('p',side||needle||active||focusSelection?t.none:t.emptyLeft));
@@ -569,6 +617,10 @@ export function openPool(scope,json,initial,onChange,options){
       controls();
     }
     redraw=draw;draw();
+    if(focus==='batch')focus=actions.querySelector('.pool-pin:enabled,.pool-unpin:enabled');
+    if(focus==='exit')focus=toolbar.querySelector('.pool-exit-star');
+    if(focus instanceof HTMLElement)focus.focus({preventScroll:true});
+    focus=null;
   }
   let original=new Set();
   load(initial);

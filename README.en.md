@@ -4,7 +4,7 @@
 
 Compare proxy reliability, latency and download speeds on your Windows PC. Open a node to inspect its history, exit IP and speed trends. Compare a single hop with an entry–exit pair before publishing a client profile.
 
-Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) dashboard. Move entries with the center arrows or drag them, then save once. New entries are pinned by default. Adaptive concurrency is enabled unless you opted out. [Managing members, pauses and undo](docs/USAGE.en.md#manage-a-pool)
+Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) dashboard. Move entries with the center arrows or drag them, then save once. New entries start unpinned. Click ☆ to pin or ★ to unpin, or select members to change them together. Adaptive concurrency is enabled unless you opted out. [Managing members, pauses and undo](docs/USAGE.en.md#manage-a-pool)
 
 ## Get started
 

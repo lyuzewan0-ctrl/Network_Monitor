@@ -34,6 +34,7 @@ export function applyStep(d,step,{now,available,name,backs}){
     return;
   }
   ensure(Array.isArray(ids)&&ids.length&&new Set(ids).size===ids.length);
+  if(action==='add')ensure(step.pin===undefined||typeof step.pin==='boolean');
   if(action==='pause')ensure(Number.isSafeInteger(minutes)&&minutes>=1&&minutes<=525600);
   for(const id of ids){
     ensure(typeof id==='string'&&id.length<=512);
@@ -44,7 +45,7 @@ export function applyStep(d,step,{now,available,name,backs}){
         ensure(exists&&!live&&!d.omit.has(id)&&(!hold||hold.kind==='removed'),'STALE');
         d.holds.delete(id);
         d.members.add(id);
-        d.pins.add(id);
+        if(step.pin===true)d.pins.add(id);
         break;
       case 'pin': case 'unpin':
         ensure(live,'STALE');

@@ -87,7 +87,7 @@ try{
       }
       await check('detail');
       await page.keyboard.press('Escape');
-      await dialog.locator('.pool-tools button').first().click();
+      await dialog.locator('.pool-filter').click();
       const popup=dialog.locator('.pool-popup');
       await popup.locator('.pool-options select').nth(1).selectOption('slow');
       await popup.locator('.pool-options select').nth(2).selectOption('avg');
@@ -95,8 +95,8 @@ try{
       await popup.locator('footer .pool-primary').click();
       await dialog.locator('.pool-strip .pool-on').waitFor();
       assert.equal(await panes.first().locator('label').count(),scope==='chain'?2:3);
-      assert.ok(await dialog.locator('footer .pool-primary').isDisabled());
-      await dialog.locator('.pool-tools button').first().click();
+      assert.ok(await dialog.locator(':scope > footer .pool-primary').isDisabled());
+      await dialog.locator('.pool-filter').click();
       await popup.locator('footer button').first().click();
       await dialog.locator('.pool-popup').waitFor({state:'detached'});
       if(scope==='chain'){
@@ -107,6 +107,29 @@ try{
         await group.selectOption('Exit0');
         await dialog.locator('.pool-metrics.history').first().waitFor();
       }
+      const pin=dialog.locator('.pool-pin'),unpin=dialog.locator('.pool-unpin');
+      const checked=panes.first().locator('.pool-line:has(input:checked)');
+      const pinned=panes.first().locator('.pool-star[aria-pressed=true]');
+      const undo=dialog.locator('.pool-undo'),pref=dialog.locator('.pool-pin-preference input');
+      assert.ok(await pin.isDisabled());
+      assert.equal(await pref.isChecked(),false);
+      if(scope==='chain'){
+        const groupStar=dialog.locator('.pool-exit-star');
+        await groupStar.click();
+        assert.equal(await groupStar.getAttribute('aria-pressed'),'true');
+        assert.equal(await pinned.count(),0);
+        await undo.click();
+        assert.equal(await groupStar.getAttribute('aria-pressed'),'false');
+      }
+      const firstStar=panes.first().locator('.pool-star').first();
+      await firstStar.click();
+      assert.equal(await checked.count(),0);
+      assert.ok(await firstStar.evaluate(b=>b===document.activeElement));
+      await page.keyboard.press('Enter');
+      assert.equal(await pinned.count(),0);
+      assert.ok(await dialog.locator(':scope > footer .pool-primary').isDisabled());
+      await undo.click();assert.equal(await pinned.count(),1);
+      await undo.click();
       if(fronts.length>200&&scope==='ordinary'){
         assert.equal(await panes.nth(1).locator('label').count(),80);
         await panes.nth(1).locator('.pool-bar input').check();
@@ -117,6 +140,21 @@ try{
       await panes.nth(1).locator('label').first().click();
       await dialog.locator('.pool-add').click();
       assert.match(await dialog.locator('.pool-impact').innerText(),/\+1/);
+      assert.equal(await checked.count(),1);
+      assert.equal(await pinned.count(),0);
+      await pin.click();assert.equal(await pinned.count(),1);
+      await unpin.click();assert.equal(await pinned.count(),0);
+      await checked.locator('.pool-star').click();
+      assert.equal(await checked.count(),1);
+      assert.equal(await pinned.count(),1);
+      if(scope==='chain')assert.equal(await dialog.locator('.pool-exit-star').getAttribute('aria-pressed'),'false');
+      await panes.first().locator('.pool-line:not(:has(input:checked)) label').first().click();
+      assert.ok(await pin.isEnabled()&&await unpin.isEnabled());
+      await check('mixed');
+      await pin.click();assert.equal(await pinned.count(),2);
+      await unpin.click();assert.equal(await pinned.count(),0);
+      for(let i=0;i<5;i++)await undo.click();
+      assert.equal(await pinned.count(),0);
       await panes.first().locator('label').first().click();
       await dialog.locator('.pool-remove').click();
       assert.match(await dialog.locator('.pool-impact').innerText(),/−1/);
@@ -139,9 +177,11 @@ try{
         await dialog.locator('.pool-extra summary').click();
         await dialog.locator('.pool-extra select').first().selectOption('Exit1');
         assert.equal(await panes.first().locator('label').count(),4);
+        assert.equal(await checked.count(),4);
+        assert.equal(await pinned.count(),0);
         await dialog.locator('.pool-undo').click();
       }
-      const go=dialog.locator('footer .pool-primary');
+      const go=dialog.locator(':scope > footer .pool-primary');
       await go.click();
       await page.waitForSelector('.pool-impact strong');
       await dialog.locator('.pool-history').click();
@@ -151,6 +191,24 @@ try{
       await page.waitForSelector('.pool-impact strong');
       await page.keyboard.press('Escape');
       assert.equal((scope==='chain'?managePool(c,true):managePool(engine,false)).members.length,scope==='chain'?2:8);
+      await page.locator('#pool-manage').click();
+      await dialog.locator('.pool-extra summary').click();
+      await pref.check();
+      await page.keyboard.press('Escape');
+      await page.locator('#pool-manage').click();
+      assert.ok(await pref.isChecked());
+      await panes.nth(1).locator('label').first().click();
+      await dialog.locator('.pool-add').click();
+      assert.equal(await checked.locator('.pool-star[aria-pressed=true]').count(),1);
+      await go.click();
+      await page.waitForSelector('.pool-impact strong');
+      const read=()=>scope==='chain'?managePool(c,true):managePool(engine,false);
+      assert.equal(read().pins.length,1);
+      await dialog.locator('.pool-history').click();
+      await go.click();
+      await page.waitForSelector('.pool-impact strong');
+      assert.equal(read().pins.length,0);
+      await page.keyboard.press('Escape');
       if(scope==='chain')await page.locator('#scope').selectOption('combinations');
       await page.locator('#search').fill('Tokyo');
       await page.locator('#grid tbody input[type=checkbox]').first().check();

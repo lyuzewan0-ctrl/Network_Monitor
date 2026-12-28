@@ -82,8 +82,14 @@ export function readExportEvidence(root,window,asOf,onlyOrdinary=false,days){
  // transaction when it starts so a recently completed round isn't in the future.
  const chainNow=asOf??Date.now();
  const chain=chainReport({window,exportOnly:true,exportAdmissions:true,now:chainNow,exclusionFile:file},path.join(root,'runtime','chain.sqlite'));
- const ordinaryIssue=collectionIssue(report.collection);
- const issue=ordinaryIssue??chainIssue(chain,chainNow,true);
+ const {collection}=report,ordinaryIssue=collectionIssue(collection);
+ // Tree selection only admits measured chain paths. A partial or aborted
+ // ordinary round supplies no scores to it. Keep source, interface, freshness
+ // and liveness checks, and retain both pool checks for legacy recipes.
+ const ordinarySampleFailure=chain?.batch?.targets.length>0&&!collection.sourceErrors.length&&(
+  collection.code==='COLLECTION_ERRORS'||
+  collection.code==='INTERNAL_ERROR'&&collection.round?.error==='INTERNAL_ERROR');
+ const issue=chainIssue(chain,chainNow,true)??(ordinarySampleFailure?null:ordinaryIssue);
  const healthy=!ordinaryIssue&&!chainIssue(chain,chainNow);
  if(unreliable(chain?.ranking?.targets??[]))throw Error('EXPORT_EVIDENCE_UNAVAILABLE');
  if(policy.revision!==chain?.ruleRevision&&chain?.batch)throw Error('EXPORT_EVIDENCE_UNAVAILABLE');

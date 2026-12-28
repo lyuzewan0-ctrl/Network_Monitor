@@ -13,7 +13,8 @@ import {buildChainConfig,ChainTransport} from '../chain-transport.mjs';
 import {excludedSource} from '../source-catalog.mjs';
 import {chainReport,chainCSV} from '../chain-api.mjs';
 import {markRetainedSamples} from '../export-rotation.mjs';
-import {chainIssue} from '../export-manager.mjs';
+import {chainIssue,readExportEvidence} from '../export-manager.mjs';
+import {StabilityStore} from '../stability-store.mjs';
 const HOUR=3600000,BASE=1700000000000;
 function metadata(){return {fronts:Array.from({length:50},(_,i)=>({key:'front'+String(i).padStart(2,'0'),sourceId:'front-source',name:'前置'+i,configVersion:'fv'+i})),backs:Array.from({length:20},(_,i)=>({key:'back'+String(i).padStart(2,'0'),sourceId:'back-source',name:'后置'+i,configVersion:'bv'+i})),selected:Array.from({length:45},(_,i)=>'front'+String(i).padStart(2,'0'))};}
 function fixture(t,{file=':memory:',settings={stageMs:HOUR,rotationMs:HOUR}}={}){
@@ -45,6 +46,44 @@ function fill(f,{fail=()=>false,count=60,duration=HOUR}={}){
   for(const t of b.targets)f.store.db.prepare('INSERT INTO chain_exits VALUES (?,?,?,?,?)').run(randomUUID(),t.key,t.configVersion,b.startedAt+duration,JSON.stringify({key:t.key,version:t.configVersion,at:b.startedAt+duration,verified:true,ip:'192.0.2.'+(Number(t.backKey?.slice(4)??0)+1)}));
 }
 function passChecks(f){const checks=f.campaign.recheckTargets();f.campaign.finishRechecks(checks.map(t=>({...t,kind:'success',code:'HTTP_204_VERIFIED',exitVerified:true})));return checks;}
+test('chain tree health uses chain samples even when the ordinary round was abandoned',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'chain-export-')),dir=path.join(root,'runtime');
+ await fs.mkdir(dir);
+ const f=fixture(t,{file:path.join(dir,'chain.sqlite')});
+ const ordinary=new StabilityStore(path.join(dir,'stability.sqlite'));
+ t.after(async()=>{ordinary.close();await fs.rm(root,{recursive:true,force:true});});
+ fill(f,{count:3,duration:180000});
+ ordinary.start(f.now);
+ const {id:batchId,targets}=f.campaign.batch();
+ const round={session:f.store.session,batchId,completedAt:f.now,periodMs:60000,purpose:'sample',
+  targets:targets.length,valid:targets.length,collectionErrors:0};
+ f.store.meta('chainRound',round);
+ const read=()=>readExportEvidence(root,'24h',f.now);
+ const failed={session:ordinary.session,completedAt:f.now,total:0,valid:0,errors:0,error:'INTERNAL_ERROR'};
+ for(const r of [failed,{...failed,total:60,valid:59,errors:1,error:null}]){
+  ordinary.meta('collectionRound',r);
+  const evidence=read();
+  assert.equal(evidence.healthy,false);
+  assert.equal(evidence.treeHealthy,true);
+  assert.equal(evidence.issue,null);
+  const single=readExportEvidence(root,'24h',f.now,true);
+  assert.equal(single.healthy,false);
+  assert.match(single.issue,/普通池最近一轮检测不完整/);
+ }
+ f.store.meta('chainRound',{...round,collectionErrors:1});
+ assert.match(read().issue,/链式池最近一轮检测不完整/);
+ f.store.meta('chainRound',{...round,completedAt:f.now-91000});
+ assert.match(read().issue,/链式检测数据已过期/);
+ f.store.meta('chainRound',round);
+ ordinary.meta('collectionRound',{...failed,error:'PROBE_INTERFACE_UNAVAILABLE'});
+ assert.match(read().issue,/网卡不可用/);
+ ordinary.meta('collectionRound',failed);
+ ordinary.meta('sources',{sources:{s:{enabled:true,status:'stale'}}});
+ assert.match(read().issue,/普通池来源异常/);
+ ordinary.meta('sources',{sources:{}});
+ ordinary.stop(f.now);
+ assert.match(read().issue,/普通池采集已停止/);
+});
 test('subscription ranking preserves path scores and only bridges fresh same-version admitted expansion samples',t=>{
  const f=fixture(t),c=f.campaign,s=c.state();
  const first=c.open(s,'steady',s.fronts.slice(0,2).map(n=>n.key),[s.backs[0].key],f.now,'initial');

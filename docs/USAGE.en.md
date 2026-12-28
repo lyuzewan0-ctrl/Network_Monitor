@@ -2,6 +2,14 @@
 
 [简体中文](../使用说明.md) · [Install](INSTALL.en.md) · [Glossary](I18N.en.md)
 
+## Monitored time
+
+Single-hop and chain rankings automatically accumulate 6 hours, 24 hours or one week of monitoring. With eight hours of use per day, the 24-hour window usually fills on day three. Expand **Monitored time** in a node or pair’s details to compare elapsed time and wall-clock coverage. Results from evening sessions describe evening performance.
+
+Windows power transitions and confirmed loss of all physical default routes pause the clock. On return, recent good performers get priority within the usual probe budget. Real node failures count. Collector faults and unexplained gaps still reduce coverage. Earlier gaps are not reconstructed on upgrade.
+
+The three windows look back at most 3, 14 and 45 days respectively. Ranking still requires 30 samples and 90% of both the target span and expected samples. Changing the display window leaves rotation settings intact. Subscription refreshes, proof expiry, cooldowns, speed budgets, peak hours and calendar-day trends use real time.
+
 ## Manage a pool
 
 Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) page. You can also select active rows or queued nodes on the dashboard first. The full FlClash Monitor 3.2 client opens the same dialog from the page title menu.

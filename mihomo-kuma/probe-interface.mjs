@@ -13,13 +13,14 @@ export function selectInterface(rows, requested = 'auto') {
   return { name: best.name, key: JSON.stringify([best.guid, best.index, best.name, best.ipv4]) };
 }
 
-export async function readProbeInterface(adapter = platform, requested = config.probeNetwork.interfaceName) {
+export async function readProbeInterface(adapter = platform, requested = config.probeNetwork.interfaceName, onRoutes) {
   let rows;
   try { rows = await adapter.listRoutes(); }
   catch { throw fail('PROBE_INTERFACE_UNAVAILABLE'); }
   if (!Array.isArray(rows) || !rows.every(row => row && typeof row.name === 'string' && row.name &&
       typeof row.guid === 'string' && row.guid && Number.isInteger(row.index) &&
       typeof row.ipv4 === 'boolean' && Number.isFinite(row.cost))) throw fail('PROBE_INTERFACE_UNAVAILABLE');
+  onRoutes?.(rows.length>0);
   return selectInterface(rows, requested);
 }
 

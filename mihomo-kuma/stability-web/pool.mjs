@@ -241,7 +241,8 @@ export function openPool(scope,json,initial,onChange,options){
       const label=el('label',title),pick=picker(title,items,value);
       label.append(pick);tools.append(label);return pick;
     };
-    const windowPick=field(msg('workspace.analysisWindow'),periods,period);
+    const windowPick=field(msg('pool.clockWindow'),periods,period);
+    windowPick.title=msg('pool.clockHint');
     const preset=field(msg('pool.quick'),quickOptions,quick);
     const order=field(msg('pool.sort'),sortOptions,sort);
     const direction=field(msg('pool.direction'),[['1',msg('pool.asc')],['-1',msg('pool.desc')]],dir);

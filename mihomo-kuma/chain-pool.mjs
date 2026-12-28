@@ -44,7 +44,7 @@ export async function fairMapLimit(items,worker,{limit=3,offset=0,onActive=()=>{
   if(failure)throw failure;return results;
 }
 export class ChainPool{
-  constructor({store,campaign,transport,coordinator,regions=null,clock=Date.now,onProgress=()=>{},beforeRecheckCommit=async()=>{}}){Object.assign(this,{store,campaign,transport,coordinator,regions,clock,onProgress,beforeRecheckCommit});this.running=false;}
+  constructor({recovery,store,campaign,transport,coordinator,regions=null,clock=Date.now,onProgress=()=>{},beforeRecheckCommit=async()=>{}}){Object.assign(this,{recovery,store,campaign,transport,coordinator,regions,clock,onProgress,beforeRecheckCommit});this.running=false;}
   latestExit(target){const row=this.store.db.prepare('SELECT body FROM chain_exits WHERE node_key=? AND version=? ORDER BY at DESC,rowid DESC LIMIT 1').get(target.key,target.configVersion);return row?JSON.parse(row.body):null;}
   exitPlan(targets,s,now,batchStart){
     const exits=new Map(),checks=new Set(),due=[],deferred=new Set();
@@ -92,6 +92,7 @@ export class ChainPool{
         if(last?.kernel!==(this.transport.core?.kernel??null)||last?.probeInterface!==(this.transport.probeInterface?.name??null))
           plan=chainPlan(s.settings,batch,null,this.store.session,started);
         const {exits,checks,deferred}=this.exitPlan(targets,s,this.clock(),batch.startedAt);
+        const priority=new Set([...checks,...(this.recovery?.preferred(targets)??[])]);
         exitDeferred=deferred.size;
         // A repair may have no admitted fronts yet.
         plan.limit=Math.min(plan.tier,new Set(targets.map(t=>t.frontKey)).size);
@@ -137,10 +138,11 @@ export class ChainPool{
             await this.transport.ensure(chunk);
             if(this.transport.probeInterface?.key!==route)throw Error('PROBE_INTERFACE_CHANGED');
           }
-          const rows=await fairMapLimit(chunk,worker,{limit:plan.limit,priority:checks,offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
+          const rows=await fairMapLimit(chunk,worker,{limit:plan.limit,priority,offset:s.roundNumber,onActive:n=>{peak=Math.max(peak,n);}});
           results.push(...rows);
           await this.transport.confirmInterface?.();
         }
+        this.recovery?.check();
         this.store.transaction(()=>{
           const insert=this.store.db.prepare('INSERT INTO chain_exits VALUES (?,?,?,?,?)');
           for(const row of pendingExits)insert.run(...row);

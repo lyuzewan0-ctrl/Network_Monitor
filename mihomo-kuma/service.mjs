@@ -1,3 +1,4 @@
+import {MonitorRecovery} from './monitor-recovery.mjs';
 import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {roundHealth,collectionHealth} from './collection-health.mjs';
 import {acquireServiceLock} from '../platform/lock.mjs';
@@ -16,7 +17,7 @@ import {GeoDatabase} from './geo-database.mjs';
 import {Geolocation} from './geolocation.mjs';
 import {loadToken} from './geo-transport.mjs';
 import {openMultiSession} from './multi-geo.mjs';
-import {readProbeInterface,confirmProbeInterface} from './probe-interface.mjs';
+import {confirmProbeInterface} from './probe-interface.mjs';
 import {PROBE_KERNEL} from './kernel-policy.mjs';
 import {DEFAULT_CAPACITY} from './pool-capacity.mjs';
 import {FIXED_CONCURRENCY,concurrencyPlan,finishConcurrency} from './ordinary-concurrency.mjs';
@@ -26,7 +27,7 @@ let stopping = false;
 const wake = new AbortController();
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; wake.abort(); });
 
-export async function round({ coordinator,get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
+export async function round({ recovery, coordinator,get, binding, previous, discoverLive = () => discover(get, binding), probeNode=p=>probe(get,p), persist = saveStatus, onProgress = () => {}, recorder, rotation }) {
   const started = Date.now();
   const roundId = randomUUID();
   const settings=rotation?.beginRound(started);
@@ -90,13 +91,16 @@ export async function round({ coordinator,get, binding, previous, discoverLive =
       await progress(++completed, selected.length);
       return result;
     };
-    const results=await mapLimit(selected,plan.limit,p=>coordinator?coordinator.run(p.key,()=>sample(p)):sample(p));
+    const preferred=recovery?.preferred(selected);
+    const order=preferred?.size?selected.toSorted((a,b)=>Number(preferred.has(b.key))-Number(preferred.has(a.key))):selected;
+    const results=await mapLimit(order,plan.limit,p=>coordinator?coordinator.run(p.key,()=>sample(p)):sample(p));
     const after = await discoverLive();
     const stillPresent = new Map(after.nodes.map(p => [p.key,p]));
     if (after.profile !== live.profile) {
       recorder?.syncNodes(after.profile, []);
       throw fail('PROFILE_CHANGED');
     }
+    recovery?.check();
     recorder?.confirm(roundId, results.filter(r => stillPresent.get(r.key)?.id!==r.id).map(r => r.key),started);
     recorder?.syncNodes(after.profile, rotation ? rotation.selected(after) : selected.filter(n => stillPresent.has(n.key)));
     await mapLimit(results, plan.limit, async result => {
@@ -165,12 +169,14 @@ async function main() {
   try {
     coordinator=new ProbeCoordinator('ordinary');
     recorder = new StabilityStore();
+    const recovery=new MonitorRecovery(recorder);
+    await recovery.sync();
     recorder.start();
     rotation=new Rotation(recorder);
     rotation.recover();
     // Exit hooks are synchronous so SQLite can persist the boundary on normal shutdown.
     process.once('exit', stopRecorder);
-    heartbeat = setInterval(() => { try { recorder.touch(); } catch { log({ event: 'storage_error', code: 'SQLITE_WRITE_FAILED' }); process.exit(1); } }, 10000);
+    heartbeat = setInterval(() => { try { recovery.tick(); if(recovery.pending==null)recorder.touch(); } catch { log({ event: 'storage_error', code: 'SQLITE_WRITE_FAILED' }); process.exit(1); } }, 10000);
     database=new GeoDatabase(ROOT,{log}).start(()=>recorder.meta('geolocation')?.enabled!==false);
     const geo=new Geolocation(recorder,database);
     // UnifiedCatalog reads the encrypted library and starts isolated cores.
@@ -194,13 +200,14 @@ async function main() {
       };
       onProgress();
       try {
+        await recovery.sync();
         let live, route;
-        previous = await round({ previous, onProgress, recorder, rotation, coordinator,
+        previous = await round({ recovery, previous, onProgress, recorder, rotation, coordinator,
           // Freeze the inventory for a whole round. Changes are applied only
           // at its boundary; the source version accompanies every observation.
           discoverLive:async()=>{
-            if (live) { await confirmProbeInterface(route); return live; }
-            route = await readProbeInterface();
+            if (live) { await confirmProbeInterface(route,()=>recovery.route()); return live; }
+            route = await recovery.route();
             await catalog.setProbeInterface(route);
             live = {...await catalog.sync(),probeInterface:route.name};
             return live;

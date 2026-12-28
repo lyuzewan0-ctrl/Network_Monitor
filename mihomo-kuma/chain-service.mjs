@@ -1,3 +1,4 @@
+import {MonitorRecovery} from './monitor-recovery.mjs';
 import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {readClientChoice} from './chain-preferences.mjs';
 import {chainCapacity} from './pool-capacity.mjs';
@@ -12,7 +13,6 @@ import {ChainStore} from './chain-store.mjs';
 import {UnifiedChainSources as ChainSources} from './unified-chain-sources.mjs';
 import {ChainCampaign} from './chain-campaign.mjs';
 import {ChainTransport} from './chain-transport.mjs';
-import {readProbeInterface} from './probe-interface.mjs';
 import {ChainPool,runPool} from './chain-pool.mjs';
 import {GeoDatabase} from './geo-database.mjs';
 import {ChainRegions} from './chain-regions.mjs';
@@ -37,20 +37,24 @@ export async function main(){
   let store,transport,coordinator,heartbeat,watchdog,database;
   try{
     coordinator=new ProbeCoordinator('chain');
-    store=new ChainStore();store.start();heartbeat=setInterval(()=>store.touch(),10000);
+    store=new ChainStore();
+    const recovery=new MonitorRecovery(store);
+    await recovery.sync();
+    store.start();heartbeat=setInterval(()=>{recovery.tick();if(recovery.pending==null)store.touch();},10000);
     const sources=await initChainSources(new ChainSources(ROOT),abort.signal,{attempts:process.argv.includes('--once')?1:30});
     if(!sources||abort.signal.aborted)return;
     const campaign=new ChainCampaign(store);campaign.init(sources.metadata());campaign.updateMetadata(sources.metadata());
     database=new GeoDatabase(ROOT,{log}).start();
-    transport=new ChainTransport(sources,{readInterface:readProbeInterface});
+    transport=new ChainTransport(sources,{readInterface:()=>recovery.route()});
     const progress=()=>{clearTimeout(watchdog);watchdog=setTimeout(()=>{log({event:'chain_watchdog',code:'NO_PROGRESS_55S'});process.exit(1);},55000);};
-    const pool=new ChainPool({store,campaign,transport,coordinator,regions:new ChainRegions(store,{database}),onProgress:progress,beforeRecheckCommit:async()=>{
+    const pool=new ChainPool({recovery,store,campaign,transport,coordinator,regions:new ChainRegions(store,{database}),onProgress:progress,beforeRecheckCommit:async()=>{
       // Membership/version changes while verification was in flight must be
       // reconciled before selecting a replacement. This is a read, not a probe.
       await sources.refresh();campaign.updateMetadata(sources.metadata());
     }});
     const previous=store.meta('chainRoundStart')??store.meta('chainRound');if(previous)await sleep(Math.max(0,Math.min(60000,previous.startedAt+campaign.state().settings.periodMs-Date.now())),undefined,{signal:abort.signal}).catch(()=>{});
     const rawRun=pool.runRound.bind(pool);pool.runRound=async()=>{
+      await recovery.sync();
       try{await sources.refresh();const metadata=sources.metadata();metadata.clientChoice=await readClientChoice(campaign.state(),metadata.backs);campaign.updateMetadata(metadata);const s=campaign.state();s.sourceError=null;s.sourceRefreshedAt=sources.data.refreshedAt;campaign.save(s);}
       catch{const s=campaign.state();s.sourceError='SOURCE_REFRESH_UNAVAILABLE_USING_ENCRYPTED_SNAPSHOT';campaign.save(s);}
       progress();campaign.undoExclusions();try{return await rawRun();}finally{clearTimeout(watchdog);}

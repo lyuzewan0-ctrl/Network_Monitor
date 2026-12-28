@@ -1,3 +1,4 @@
+import {monitorWindow} from './monitor-time.mjs';
 import {editRoster} from './pool-edit.mjs';
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
@@ -391,7 +392,7 @@ export function poolHistory(rotation,{scope,window,back,check,now=Date.now()},fi
     const engine=chain?new ChainCampaign(store):rotation;
     const {basis,model,fronts,backs,lookup}=context(engine,chain,now);
     requirePool(!chain||backs.has(back));
-    const members=new Set(model.members),rows=[],start=now-duration;
+    const members=new Set(model.members),rows=[],clock=monitorWindow(store,now,duration),start=clock.start;
     const read=observationReader(store.db,{chain}),exclusions=activeRules(store);
     const events=store.db.prepare('SELECT * FROM events WHERE at>? AND at<=?').all(start,now);
     const delays=store.scheduleDelays(start,now);
@@ -411,7 +412,7 @@ export function poolHistory(rotation,{scope,window,back,check,now=Date.now()},fi
       }
       const node=chain?engine.policyNode(target,{fronts:[front],backs:[backs.get(back)]}):target;
       const boundaries=globalEvents.concat(byKey.get(target.key)??[]);
-      const score=analyzeNode({...node,active:false},records,boundaries,{now,duration,delays,exclusions});
+      const score=analyzeNode({...node,active:false},records,boundaries,{now,duration,delays,exclusions,clock});
       if(!score.samples){
         if(chain)rows.push({id,key:target.key,configVersion:target.configVersion});
         continue;

@@ -144,7 +144,7 @@ function candidates(s,plan,now,includeCooling=false){
 export function explorationView(s,plan,eligible,now,evaluation){
  const x=s.exploration;
  if(!x||!s.settings.preferences?.groups)return null;
- const due=x.lastSwap+period(s);
+ const due=x.lastSwap+(x.pausedMs??0)+period(s);
  const groups=plan.map(g=>{
   const e=x.active[g.key];if(!e)return {key:g.key,status:'missing'};
   const {tested,required}=depth(s,g,e,eligible);
@@ -168,7 +168,7 @@ export function explorationView(s,plan,eligible,now,evaluation){
 export function rotateExit(c,s,b,plan,now,eligible,evaluate,earlyExit){
  const x=s.exploration;
  if(s.sourceError||!eligible.length)return;
- if(!earlyExit&&(now<x.lastSwap+period(s)||
+ if(!earlyExit&&(now<x.lastSwap+(x.pausedMs??0)+period(s)||
     !plan.some(g=>movable(g)&&g.kind!=='client'&&x.active[g.key]?.validMs>=protection(s))))return;
  if(now<(x.retryAt??0)||!candidates(s,plan,now).length)return;
  const evaluation=evaluate();
@@ -182,7 +182,7 @@ export function rotateExit(c,s,b,plan,now,eligible,evaluate,earlyExit){
    (r.ruleFlags?.holdExplore||earlyExit&&r.ruleFlags?.holdEarly)))return;
  const priorPlan=structuredClone(plan);
  rememberScores(s,evaluation.targets,now);
- g.key=next.key;x.lastSwap=now;delete x.retryAt;
+ g.key=next.key;x.lastSwap=now;x.pausedMs=0;delete x.retryAt;
  s.cooldown.back[view.out]=now+s.settings.cooldownMs;
  syncResidencies(s,plan,now,x.revision);
  return {fromBatch:b.id,outBack:view.out,inBack:g.key,priorPlan,revision:s.settings.preferenceRevision,

@@ -145,6 +145,12 @@ export function performanceDetails(root,row,caption,period,days){
   if(n.manualExcluded)field(msg('presentation.manuallyExcludedSamples'),n.manualExcluded);
   field(metrics.coverage.label,fmt(v.coverage,2,'%'));
   field(msg('pool.coverageSpan'),fmt(n.coverage?.spanRatio*100,1,'%'));
+  if(n.coverage?.wallMs>n.coverage?.activeMs){
+    const hours=ms=>fmt(ms/3600000,2,' '+msg('node_filter.h'));
+    field(msg('pool.clockWindow'),hours(n.coverage.activeMs));
+    field(msg('pool.realSpan'),hours(n.coverage.wallMs));
+    field(msg('pool.wallCoverage'),fmt(n.coverage.wallRatio*100,1,'%'));
+  }
   field(msg('pool.lastSeen'),date(v.lastAt));
   if(n.enteredAt)field(msg('workspace.currentAdmission'),date(n.enteredAt));
   if(n.observationElapsedMs!=null)field(msg('pool.elapsed'),fmt(n.observationElapsedMs/3600000,2,' '+msg('node_filter.h')));

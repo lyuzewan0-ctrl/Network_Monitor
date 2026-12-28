@@ -1,3 +1,4 @@
+import {monitorWindow,observationDue} from './monitor-time.mjs';
 import {held,rememberMissing,reservations,returnReady} from './pool-policy.mjs';
 import {basicNotice} from './rule-model.mjs';
 import {finishQuality} from './quality-ordinary.mjs';
@@ -451,27 +452,30 @@ export class Rotation {
   }
   scores(s,now,check,custom=currentRules(this.store),only=null) {
     const p=s.profiles[s.currentProfile];if(!p)return [];
-    const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-WINDOWS[s.window],now);
-    const read=observationReader(this.store.db),rules=activeRules(this.store),delays=this.store.scheduleDelays(now-WINDOWS[s.window],now);
+    const clock=monitorWindow(this.store,now,WINDOWS[s.window]);
+    const events=this.store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(clock.start,now);
+    const read=observationReader(this.store.db),rules=activeRules(this.store),delays=this.store.scheduleDelays(clock.start,now);
     const producer=this.store.meta('producer');
     const rows=Object.entries(p.active).filter(([key])=>!only||only.has(key)).map(([key,entry])=>{
       check?.();
       const node=this.store.db.prepare('SELECT * FROM nodes WHERE key=?').get(key)??{...p.nodes[key],active:1,first_seen:now};
-      const start=evaluationStart(entry,now,WINDOWS[s.window]);
+      const start=evaluationStart(entry,now,clock.wallMs);
       const version=versionFilter(p.nodes[key]);const records=evaluationRecords(read(key,start,now,version),p.nodes[key],rules);
-      const score=withEvidence(analyzeNode({...node,...p.nodes[key]},records,events.filter(e=>e.at>start),{now,duration:WINDOWS[s.window],producer,delays,exclusions:rules}),records,p.nodes[key],now);
+      const score=withEvidence(analyzeNode({...node,...p.nodes[key]},records,events.filter(e=>e.at>start),{now,duration:WINDOWS[s.window],producer,delays,clock,exclusions:rules}),records,p.nodes[key],now);
       const fresh=records.filter(r=>r.detected_at>(s.recoveryAfter??0)&&r.admitted&&r.provenance==='production'&&VALID_TYPES.has(r.kind));
       const last=records.filter(r=>r.kind!=='acceptance'&&r.kind!=='in_progress').at(-1);
+      const excluded=excludedDuration(rules,p.nodes[key],entry.enteredAt??now,now,clock.pauses);
+      const observeUntil=observationDue(clock,entry.enteredAt,Math.max(entry.observeUntil??0,entry.enteredAt+WINDOWS[s.period])+excluded);
       let reason=null;
       if(excludedAt(rules,p.nodes[key],now))reason='manual_exclusion';
       else if(blocksEvaluation(this.store,start,now))reason='excluded_decision_window';
       else if(entry.pinned)reason='pinned';
-      else if(entry.enteredAt==null||now<Math.max(entry.observeUntil??0,entry.enteredAt+WINDOWS[s.period])+excludedDuration(rules,p.nodes[key],entry.enteredAt??now,now))reason='observation';
+      else if(entry.enteredAt==null||now<observeUntil)reason='observation';
       else if(score.insufficient)reason='samples';
       else if(fresh.length<30)reason='recovery';
       else if(!last?.admitted||!VALID_TYPES.has(last.kind)||now-last.detected_at>FRESH_MS+(delays.get(last.round_id)??0))reason='collection';
       else if(!score.evaluationEligible)reason=score.rankingReasons[0];
-      return {...score,...p.nodes[key],...entry,freshSamples:fresh.length,reason,eligible:!reason,scoreStart:start,scoredAt:now};
+      return {...score,...p.nodes[key],...entry,observeUntil,freshSamples:fresh.length,reason,eligible:!reason,scoreStart:start,scoredAt:now};
     });
     if(custom.custom){
       const geo=geoState(this.store);

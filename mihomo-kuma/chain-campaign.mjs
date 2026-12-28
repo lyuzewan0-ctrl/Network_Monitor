@@ -1,3 +1,4 @@
+import {monitorWindow,elapsed,observationDue} from './monitor-time.mjs';
 import {reviewMatrix} from './quality-chain.mjs';
 import {basicNotice} from './rule-model.mjs';
 import {currentRules,readBook} from './rule-store.mjs';
@@ -120,7 +121,7 @@ export class ChainCampaign{
     // A preferred path may survive many independent admissions. Keep its
     // observation start, but stop carrying batch ids beyond the longest view.
     const recent=pairs||previous?.focus?new Set(this.store.db.prepare(
-      'SELECT id FROM chain_batches WHERE ended_at>?').all(now-WINDOWS['1week']).map(r=>r.id)):null;
+      'SELECT id FROM chain_batches WHERE ended_at>?').all(monitorWindow(this.store,now,WINDOWS['1week']).start).map(r=>r.id)):null;
     const prior=new Map(carry?previous.targets.map(t=>[t.key,t]):[]);
     batch.targets=batch.targets.map(t=>{
       const old=prior.get(t.key),compatible=sameObservation(old,t);
@@ -268,7 +269,7 @@ export class ChainCampaign{
   }
   ranking(batch=this.batch(),now=this.clock(),window='24h',evaluation,pathsOnly=false){
     if(!Object.hasOwn(WINDOWS,window))throw Error('INVALID_CHAIN_WINDOW');
-    const end=batch.endedAt??now,start=end-WINDOWS[window];
+    const end=batch.endedAt??now,start=monitorWindow(this.store,end,WINDOWS[window]).start;
     const history=this.store.db.prepare('SELECT body,ended_at FROM chain_batches WHERE started_at<=? AND ended_at>? AND id<>? ORDER BY started_at DESC,rowid DESC').all(batch.startedAt,start,batch.id).map(r=>({...JSON.parse(r.body),endedAt:r.ended_at}));
     // Browsing can follow a continuously retained concrete path across normal
     // matrix rotations. Decision observations keep their original batch limits.
@@ -301,7 +302,7 @@ export class ChainCampaign{
   }
   summarize(batch,now,duration,pathsOnly=false){
     const s=this.state();
-    const end=batch.endedAt??now,start=end-duration,window={now:end,duration,producer:this.store.meta('producer'),delays:this.store.scheduleDelays(start,end)};
+    const end=batch.endedAt??now,clock=monitorWindow(this.store,end,duration),start=clock.start,window={now:end,duration,clock,producer:this.store.meta('producer'),delays:this.store.scheduleDelays(start,end)};
     // Use the covering (config_version,id) index before fetching batch metadata.
     const query=this.store.db.prepare(`SELECT r.id,r.round_id,r.detected_at,r.kind,r.raw_code,r.latency,r.admitted,r.provenance,r.exclusion,v.config_version
       FROM records r CROSS JOIN record_versions v INDEXED BY record_versions_config ON v.id=r.id CROSS JOIN chain_observations c ON c.id=r.id
@@ -327,7 +328,11 @@ export class ChainCampaign{
         indexRounds(rounds,records,paths.length,batch.targets.length);
         paths.push({target:t,since,raw:analysis,score});
       }
-      return {...analysis,protocol:s.backs.find(b=>b.key===t.backKey)?.protocol,...(realtime?{currentState:realtime.currentState,currentFailureStreak:realtime.currentFailureStreak}:{}),batchId:batch.id,observationElapsedMs:end-(t.observationSince??batch.startedAt)-excludedDuration(rules,t,t.observationSince??batch.startedAt,end),observationDueAt:(t.observationUntil??(t.observationSince??batch.startedAt)+batch.durationMs)+excludedDuration(rules,t,t.observationSince??batch.startedAt,end)};
+      const entered=t.observationSince??batch.startedAt;
+      const excluded=excludedDuration(rules,t,entered,end,clock.pauses);
+      const observationElapsedMs=elapsed(clock.pauses,entered,end)-excluded;
+      const observationDueAt=observationDue(clock,entered,(t.observationUntil??entered+batch.durationMs)+excluded);
+      return {...analysis,protocol:s.backs.find(b=>b.key===t.backKey)?.protocol,...(realtime?{currentState:realtime.currentState,currentFailureStreak:realtime.currentFailureStreak}:{}),batchId:batch.id,observationElapsedMs,observationDueAt};
     });
     const policy=currentRules(this.store);
     if(policy.custom){
@@ -353,7 +358,7 @@ export class ChainCampaign{
       new Set(rows.map(r=>r.frontKey+'::'+r.backKey)).size===rows.length;
     const decisionExclusionHold=blocksEvaluation(this.store,start,end);
     const complete=!decisionExclusionHold&&(batch.focus?rows.length>0:s.unified&&batch.phase==='back_screen'?commonMatrix:rows.length===(batch.phase==='steady'?(batch.targetFrontCount??9)*5:45)&&!s.repair&&!s.expansion)&&rows.every(r=>r.evaluationEligible&&r.observationElapsedMs>=duration&&end>=r.observationDueAt);
-    const context={...batch,windowStart:end-duration,windowEnd:end};
+    const context={...batch,windowStart:start,windowEnd:end};
     const fronts=batch.backs.length?aggregates(rows,'front',context,{latencies:latencies.front}):[];
     const backs=batch.backs.length?aggregates(rows,'back',context,{latencies:latencies.back}):[];
     if(paths.length){
@@ -370,7 +375,7 @@ export class ChainCampaign{
       correctPartners(backs,'back',paths,evidence,rescore);
     }
     const rotation=batch.phase==='steady'&&!batch.focus?rotationPlan({fronts:[...fronts].sort(compareAdjusted),backs:[...backs].sort(compareAdjusted)}):null;
-    return {batchId:batch.id,phase:batch.phase,windowStart:end-duration,windowEnd:end,durationMs:duration,elapsedMs:end-batch.startedAt,complete,decisionExclusionHold,
+    return {batchId:batch.id,phase:batch.phase,windowStart:start,windowEnd:end,durationMs:duration,activeMs:clock.activeMs,wallMs:clock.wallMs,elapsedMs:elapsed(clock.pauses,batch.startedAt,end),complete,decisionExclusionHold,
       coverage:Math.min(1,...rows.map(r=>r.coverage.ratio)),eligible:rows.filter(r=>r.evaluationEligible).length,targets:rows.sort(compare),
       fronts,backs,rotation,partnerPolicy};
   }
@@ -612,7 +617,7 @@ export class ChainCampaign{
       matrixPlan:batch.focus?{fronts:null,backs:s.focus?.plan.length??0,combinations:s.settings.preferences?.budget,
         currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,
         effective:batch.targets.length===s.settings.preferences?.budget,condition:'偏好后置按独立名额补位和轮换'}:{fronts:targetFronts(s),backs:5,combinations:targetFronts(s)*5,currentFronts:batch.fronts.length,currentBacks:batch.backs.length,currentCombinations:batch.targets.length,expanding:Boolean(s.expansion),missingFronts:Math.max(0,targetFronts(s)-batch.fronts.length),effective:batch.phase==='steady'&&batch.fronts.length===targetFronts(s)&&batch.backs.length===5,
-        after:batch.targets.length?Math.max(...batch.targets.map(t=>Math.max(t.observationUntil??0,(t.observationSince??batch.startedAt)+batch.durationMs))):batch.startedAt+batch.durationMs,condition:targetFronts(s)<batch.fronts.length?'等待当前完整观察、有效覆盖及排除时段保护条件满足后缩容':`已有组合继续采样；前置按 FIFO 逐个复核补齐 ${targetFronts(s)}×5；完整矩阵观察及覆盖达标后才常态轮换`},
+        after:evaluation?.targets?.length?Math.max(...evaluation.targets.map(t=>t.observationDueAt)):batch.startedAt+batch.durationMs,condition:targetFronts(s)<batch.fronts.length?'等待当前完整观察、有效覆盖及排除时段保护条件满足后缩容':`已有组合继续采样；前置按 FIFO 逐个复核补齐 ${targetFronts(s)}×5；完整矩阵观察及覆盖达标后才常态轮换`},
       backSelection,preview,
       pending:s.pending?{kind:s.pending.kind,needed:s.pending.needed,checked:Object.keys(s.pending.checks).length,passed:Object.values(s.pending.checks).filter(c=>c.up&&now-c.at<=s.settings.recheckFreshMs).length}:null,
       round,sourceError:s.sourceError,sourceRefreshedAt:s.sourceRefreshedAt,

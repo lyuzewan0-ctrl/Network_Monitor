@@ -1,3 +1,4 @@
+import {monitorWindow} from './monitor-time.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {isIP} from 'node:net';
 import {analyzeNode,observationReader,evaluationStart} from './stability-analysis.mjs';
@@ -7,7 +8,8 @@ import {measurements,normalizeQuality} from './rule-quality.mjs';
 
 const hour=3600000;
 function connections(store,pool,rows,now,windows){
-  const max=Math.max(...windows)*hour,db=store.db,ordinary=pool==='ordinary';
+  const clocks=new Map(windows.map(h=>[h,monitorWindow(store,now,h*hour)]));
+  const max=clocks.get(Math.max(...windows)).wallMs,db=store.db,ordinary=pool==='ordinary';
   const events=db.prepare('SELECT * FROM events WHERE at>? AND at<=?').all(now-max,now);
   const read=ordinary?observationReader(db):null;
   const chain=!ordinary&&db.prepare(`SELECT r.*,v.config_version FROM records r
@@ -23,9 +25,9 @@ function connections(store,pool,rows,now,windows){
     const samples=ordinary?read(row.key,start,now,version):
       chain.all(row.key,start,now,JSON.stringify(row.observationBatches??[row.batchId]),version);
     for(const h of windows){
-      const since=Math.max(start,now-h*hour);
+      const clock=clocks.get(h),since=Math.max(start,clock.start);
       const n=analyzeNode({...row,active:true},samples.filter(x=>x.detected_at>since),events.filter(x=>x.at>since),
-        {now,duration:h*hour,producer,exclusions});
+        {now,duration:h*hour,producer,exclusions,clock});
       const {riskScore,coverage,p95,currentFailureStreak,currentState,failureRate,consecutiveIntensity,availability,
         avgLatency,latencySD,failureMinutes,onlineMinutes}=n;
       data.get(h).push({riskScore,coverage,p95,currentFailureStreak,currentState,failureRate,consecutiveIntensity,

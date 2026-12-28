@@ -1,3 +1,4 @@
+import {monitorWindow,elapsed,observationDue} from './monitor-time.mjs';
 import {activeRules,matches,excludedAt,excludedDuration,evaluationRecords,exclusionEvents} from './manual-exclusions.mjs';
 import {decorate} from './rule-quality.mjs';
 import {currentRules} from './rule-store.mjs';
@@ -18,8 +19,8 @@ export const RANKING_POLICY = Object.freeze({version:'full-window-90-v2',minSamp
 export const evaluationStart = (entry, now, duration) => entry && !entry.preserveHistory
   ? Math.max(now-duration,entry.enteredAt??now) : now-duration;
 
-export function analyzeNode(node, records, events, { now, duration, producer, delays, exclusions=[] }) {
-  const start = now - duration;
+export function analyzeNode(node, records, events, { now, duration, producer, delays, exclusions=[],clock }) {
+  const start=clock?.start??now-duration,pauses=clock?.pauses??[],wallMs=now-start;
   const applicable=exclusions.filter(r=>!r.revokedAt&&matches(r,node));
   const manualExcluded=records.filter(r=>r.detected_at>start&&r.detected_at<=now&&excludedAt(applicable,node,r.detected_at)).length;
   records=evaluationRecords(records,node,applicable);
@@ -42,9 +43,9 @@ export function analyzeNode(node, records, events, { now, duration, producer, de
   let onlineSince=null,scheduleDelayMs=0;
   let lastValid = null, lastDetection = null, missingMs = 0, lastObservation = null;
   const latencies = [], validTimes = [];
-  const timeline = Array.from({length: 60}, (_, i) => ({ at: start + duration * i / 60, success: 0, failure: 0, excluded: 0, boundary: 0 }));
+  const timeline = Array.from({length: 60}, (_, i) => ({ at: start + wallMs * i / 60, success: 0, failure: 0, excluded: 0, boundary: 0 }));
   for (const row of rows) {
-    const bucket = timeline[Math.min(59, Math.floor((row.at - start) / duration * 60))];
+    const bucket = timeline[Math.min(59, Math.floor((row.at - start) / wallMs * 60))];
     if (!row.raw_code) { if (BREAK_TYPES.has(row.kind)) { onlineSince=null; resetRun(); bucket.boundary++; lastObservation = row; } continue; }
     lastDetection = row;
     const valid = Boolean(row.admitted) && row.provenance !== 'acceptance' && VALID_TYPES.has(row.kind);
@@ -57,7 +58,7 @@ export function analyzeNode(node, records, events, { now, duration, producer, de
     const delay=delays?.get(row.round_id)??0;
     scheduleDelayMs+=delay;
     const gap=GAP_MS+Math.max(delay,delays?.get(lastValid?.round_id)??0);
-    if (lastValid && row.at - lastValid.at > gap) missingMs += row.at - lastValid.at - 60000;
+    if (lastValid && row.at - lastValid.at > gap) missingMs += Math.max(0,elapsed(pauses,lastValid.at,row.at)-60000);
     if(row.kind!=='success'||!lastValid||row.at-lastValid.at>gap)onlineSince=null;
     if(row.kind==='success')onlineSince??=row.at;
     lastValid = row; lastObservation = row; samples++; validTimes.push(row.at);
@@ -76,12 +77,12 @@ export function analyzeNode(node, records, events, { now, duration, producer, de
   const threePlusFailureExtraRate = samples ? threePlusFailureExtra / samples : null;
   const extra = twoFailureExtra + threePlusFailureExtra;
   const extraRate = samples ? extra / samples : null;
-  const observedMs = validTimes.length > 1 ? validTimes.at(-1) - validTimes[0] : 0;
+  const observedMs = validTimes.length > 1 ? elapsed(pauses,validTimes[0],validTimes.at(-1)) : 0;
   const spanRatio = observedMs / duration;
   // Include trailing missing time: an old dense burst must not look complete.
   // Only confirmed production samples count; failures are valid observations too.
   const expectedMs=Math.max(60000,duration-scheduleDelayMs);
-  const observationExpected = validTimes.length ? Math.max(1,Math.floor((now-validTimes[0]-scheduleDelayMs)/60000)+1) : 0;
+  const observationExpected = validTimes.length ? Math.max(1,Math.floor((elapsed(pauses,validTimes[0],now)-scheduleDelayMs)/60000)+1) : 0;
   const collectionRatio = observationExpected ? Math.min(1,samples/observationExpected) : 0;
   const rankingReasons = [];
   if(excludedAt(applicable,node,now))rankingReasons.push('manual_exclusion');
@@ -102,13 +103,14 @@ export function analyzeNode(node, records, events, { now, duration, producer, de
     // Keep this sample-only flag for existing rotation/early-eviction guards.
     insufficient: samples < RANKING_POLICY.minSamples,
     rankingEligible: rankingReasons.length === 0, rankingReasons,
+    resumedAt:pauses.at(-1)?.[1]??null,
     p95: latencies.length ? latencies[Math.ceil(latencies.length * .95) - 1] : null,
     excluded, firstDetection: validTimes[0] ?? null, lastDetection: lastDetection ? {
       at: lastDetection.at, kind: lastDetection.kind, code: lastDetection.raw_code, latency: lastDetection.latency,
       admitted: Boolean(lastDetection.admitted), id: lastDetection.id } : null,
     currentState, currentFailureStreak: node.active && !stopped ? run : 0,
     lastKnownFailureStreak: run, continuityUnknown: stale || missingMs > 0,
-    coverage: { scheduleDelayMs, expected: Math.floor(expectedMs / 60000), ratio: samples / (expectedMs / 60000),
+    coverage: { wallMs,activeMs:clock?.activeMs??duration,wallRatio:samples/(wallMs/60000),scheduleDelayMs, expected: Math.floor(expectedMs / 60000), ratio: samples / (expectedMs / 60000),
       historyInsufficient: node.first_seen > start,
       observedMs, spanRatio, observationExpected, collectionRatio, missingMs }, timeline };
 }
@@ -146,9 +148,9 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
   // A single read transaction prevents a completion/confirmation race across tables.
   store.db.exec('BEGIN');
   try {
-    const producer = store.meta('producer');
-    const events = store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(now-duration,now);
-    const read = observationReader(store.db), exclusions=activeRules(store),delays=store.scheduleDelays(now-duration,now);
+    const producer = store.meta('producer'),clock=monitorWindow(store,now,duration);
+    const events = store.db.prepare('SELECT * FROM events WHERE at>? AND at<=? ORDER BY at,id').all(clock.start,now);
+    const read = observationReader(store.db), exclusions=activeRules(store),delays=store.scheduleDelays(clock.start,now);
     const rotation=store.meta('rotation'),geo=geoState(store);
     const sourceState=store.meta('sources'),sources=sourceState?.nodes??{};
     const catalog=store.db.prepare('SELECT * FROM nodes').all().map(n=>({...n,...(sources[n.key]?{sourceId:sources[n.key].sourceId,sourceName:sources[n.key].sourceName,protocol:sources[n.key].type,configVersion:sources[n.key].configVersion,observationVersion:sources[n.key].observationVersion,observationVersions:sources[n.key].observationVersions,versionSince:sources[n.key].versionSince,entryAddress:sources[n.key].entryAddress}:{} )}));
@@ -156,13 +158,13 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
       .map(n => {
         check?.();
         const entry=rotation?.profiles[rotation.currentProfile]?.active[n.key];
-        const since=evaluationStart(n.active?entry:null,now,duration);
+        const since=evaluationStart(n.active?entry:null,now,clock.wallMs);
         const version=sourceState?.version===2?n.configVersion??null:null;
         const filter=sourceState?.version===2?versionFilter(n):null,records=read(n.key,since,now,filter);
-        const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions,delays}),records,n,now);
+        const score=withEvidence(analyzeNode(n,records,events.filter(e=>e.at>since),{now,duration,producer,exclusions,delays,clock}),records,n,now);
         if(table){delete score.timeline;delete score.failureSegments;delete score.manualExclusions;}
         return {...score,
-          ...currentState(store,n,producer,now,version,delays),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null,pinned:entry?.pinned,observeUntil:entry?.observeUntil};
+          ...currentState(store,n,producer,now,version,delays),...regionDetails(n,geo,now),enteredAt:entry?.enteredAt??null,pinned:entry?.pinned,observeUntil:observationDue(clock,entry?.enteredAt,entry?.observeUntil)};
       });
     const rules=currentRules(store);
     decorate(store,'ordinary',nodes.filter(n=>n.active),now,rules);
@@ -174,7 +176,8 @@ export function snapshot(store, { window = '6h', mode = 'weighted', region = 'al
     return { now, window, mode, region, strict, scoreVersion: rules.custom?SCORE_VERSION+'+rules-'+rules.revision:SCORE_VERSION,lastRotationAt,
       rankingPolicy: {...RANKING_POLICY,minObservedMs:duration*RANKING_POLICY.minSpanRatio},
       historyStart: store.meta('historyStart'), producer, collection:collectionHealth(store,now),
-      retentionDays: 15, historyPolicy: '仅使用直接留存的真实检测；旧 Kuma 心跳缺少检测身份与原始检测时间，未计入。',
+      windowStart:clock.start,activeMs:clock.activeMs,wallMs:clock.wallMs,
+      retentionDays: Math.max(15,Math.ceil(monitorWindow(store,now,WINDOWS['1week']).wallMs/86400000)), historyPolicy: '仅使用直接留存的真实检测；旧 Kuma 心跳缺少检测身份与原始检测时间，未计入。',
       ...rankNodes(nodes.filter(n=>n.active),mode,strict), paused:nodes.filter(n=>!n.active),
       regions:[...new Set(catalog.map(n=>n.region??'OTHER'))].sort(),totalNodes:nodes.filter(n=>n.active).length };
   } finally { store.db.exec('COMMIT'); }
@@ -198,7 +201,7 @@ function currentState(store, node, producer, now, version=null,delays) {
     AND admitted=1 AND kind IN ('timeout','connection_failure','http_status') AND (? IS NULL OR EXISTS (SELECT 1 FROM record_versions WHERE id=records.id AND config_version=?))`).get(node.key,since,now,version,version).n;
   const stopped = !producer || producer.state !== 'running' || now-producer.heartbeat>70000;
   const stale = !last || now-last.detected_at>GAP_MS+(delays.get(last.round_id)??0);
-  const status = !node.active ? 'paused' : stopped ? 'service_stop' : event && event.at >= (last?.detected_at??0) ? event.kind :
+  const status = !node.active ? 'paused' : stopped ? 'service_stop' : event && event.at >= (last?.detected_at??0) ? (event.kind==='monitor_resume'?'missing':event.kind) :
     stale ? 'missing' : last?.admitted ? last.kind : 'collection_error';
   return { currentState:status, currentFailureStreak:!node.active||stopped?0:streak, lastKnownFailureStreak:streak,
     lastDetection:latest ? { at:latest.detected_at,kind:latest.kind,code:latest.raw_code,latency:latest.latency,
@@ -212,7 +215,7 @@ export function csv(report) {
     'consecutiveExtraRate','failureSegments','longestFailure','strictUnstable','insufficient','p95','currentState','currentFailureStreak',
     'manualExcluded','exclusionActive','excludedDurationMs','lastDetectionTime','lastDetectionKind','lastConfirmation','lastLatency','coverageRatio','historyInsufficient','excluded',
     'rankingPolicyVersion','rankingEligible','rankingReasons','observedMs','spanRatio','observationExpected','collectionRatio',
-    'minRankingSamples','minObservedMs','minWindowCoverageRatio','scoreScope','currentConfigSamples','currentConfigFailureRate','currentConfigState','currentConfigSince'];
+    'minRankingSamples','minObservedMs','minWindowCoverageRatio','scoreScope','currentConfigSamples','currentConfigFailureRate','currentConfigState','currentConfigSince','activeMs','wallMs','wallCoverageRatio'];
   const escape = value => '"' + String(value ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"','""') + '"';
   const lines = [columns.map(escape).join(',')];
   for (const group of ['ranked','unstable','insufficient','paused']) for (const n of report[group]??[]) {
@@ -220,6 +223,7 @@ export function csv(report) {
       lookupRegion:n.lookup?.region,exitIP:n.lookup?.ip,lookupSource:n.lookup?.source,lookupTime:n.lookup?.queriedAt?new Date(n.lookup.queriedAt).toISOString():'',lookupVerified:n.lookup?.verified,
       lastDetectionTime: n.lastDetection ? new Date(n.lastDetection.at).toISOString() : '',
       lastDetectionKind: n.lastDetection?.kind, lastConfirmation:n.lastDetection?.confirmation, lastLatency: n.lastDetection?.latency,
+      activeMs:n.coverage.activeMs,wallMs:n.coverage.wallMs,wallCoverageRatio:n.coverage.wallRatio,
       coverageRatio: n.coverage.ratio, historyInsufficient: n.coverage.historyInsufficient,
       rankingPolicyVersion:report.rankingPolicy.version,rankingReasons:n.rankingReasons.join(';'),
       observedMs:n.coverage.observedMs,spanRatio:n.coverage.spanRatio,

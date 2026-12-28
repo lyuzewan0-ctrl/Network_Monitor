@@ -1,3 +1,4 @@
+import {elapsed} from './monitor-time.mjs';
 import {randomUUID} from 'node:crypto';
 
 export const POLICY_KEY='manualExclusions';
@@ -11,10 +12,10 @@ export function matches(rule,node){
 export const contains=(rule,at)=>at>=rule.startAt&&(rule.endAt===null||at<rule.endAt);
 export const excludedAt=(rules,node,at)=>rules.some(r=>!r.revokedAt&&matches(r,node)&&contains(r,at));
 export const proofAllowed=(rules,node,at,now)=>Number.isFinite(at)&&!excludedAt(rules,node,now)&&!excludedAt(rules,node,at)&&excludedDuration(rules,node,at,now)===0;
-export function excludedDuration(rules,node,start,end){
+export function excludedDuration(rules,node,start,end,pauses=[]){
   const intervals=rules.filter(r=>!r.revokedAt&&matches(r,node)).map(r=>[Math.max(start,r.startAt),Math.min(end,r.endAt??end)]).filter(([a,b])=>b>a).sort((a,b)=>a[0]-b[0]);
   let total=0,last=start;
-  for(const [a,b]of intervals){total+=Math.max(0,b-Math.max(last,a));last=Math.max(last,b);}return total;
+  for(const [a,b]of intervals){total+=elapsed(pauses,Math.max(last,a),b);last=Math.max(last,b);}return total;
 }
 export function evaluationRecords(records,node,rules){
   return records.map(r=>excludedAt(rules,node,r.detected_at)?{...r,admitted:0,exclusion:'MANUAL_EXCLUSION'}:r);

@@ -1,3 +1,4 @@
+import {monitorWindow} from './monitor-time.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 export const DB_FILE = new URL('./runtime/stability.sqlite', import.meta.url);
 export const RETENTION_MS = 15 * 86400000;
 export const VALID_TYPES = new Set(['success', 'timeout', 'connection_failure', 'http_status']);
-export const BREAK_TYPES = new Set(['collection_error', 'config_change', 'paused', 'service_start', 'service_stop']);
+export const BREAK_TYPES = new Set(['collection_error', 'config_change', 'paused', 'monitor_resume', 'service_start', 'service_stop']);
 
 // The status returned by Kuma is deliberately never an input to this function.
 // In pinned Mihomo v1.19.29, /delay returns 504 for its deadline and 503 for
@@ -148,11 +149,12 @@ export class StabilityStore {
   }
   prune(now = Date.now()) {
     this.transaction(() => {
-      const cutoff=now-RETENTION_MS;
+      // Keep the weekly window through confirmed breaks, bounded to 45 days.
+      const cutoff=Math.min(now-RETENTION_MS,monitorWindow(this,now,7*86400000).start);
       this.db.prepare('DELETE FROM schedule_delays WHERE ended < ?').run(cutoff);
       this.db.prepare('DELETE FROM record_versions WHERE id IN (SELECT id FROM records WHERE detected_at < ?)').run(cutoff);
       this.db.prepare('DELETE FROM records WHERE detected_at < ?').run(cutoff);
-      this.db.prepare('DELETE FROM events WHERE at < ?').run(now - RETENTION_MS);
+      this.db.prepare('DELETE FROM events WHERE at < ?').run(cutoff);
     });
   }
   close() { this.db.close(); }

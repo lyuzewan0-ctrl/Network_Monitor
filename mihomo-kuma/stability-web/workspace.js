@@ -419,6 +419,17 @@ function details(n){
   summary[msg('workspace.finalExitIp')]=n.exit?.ip?n.exit.ip+(n.exit.current?'':msg('presentation.historicalNoLongerValid')):'—';
  }
  fields(root,summary);
+ if(n.coverage?.wallMs){
+  const clock=section(root,msg('pool.clockWindow'));
+  const hours=ms=>num(ms/3600000)+' '+msg('node_filter.h');
+  fields(clock,{
+    [msg('pool.clockWindow')]:hours(n.coverage.activeMs),
+    [msg('pool.realSpan')]:hours(n.coverage.wallMs),
+    [msg('workspace.windowCoverage')]:pct(n.coverage.ratio),
+    [msg('pool.wallCoverage')]:pct(n.coverage.wallRatio)
+  });
+  clock.append(E('p',msg('pool.clockHint')));
+ }
  if(state.reputation?.enabled&&(n.role==='active'||n.backKey&&n.exitStatus)){
   const result=exitReputation(n,state.reputation),v=result?.record;
   root.append(E('h3',msg('workspace.exitIpReputationIppure')));

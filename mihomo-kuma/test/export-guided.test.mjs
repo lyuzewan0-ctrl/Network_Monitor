@@ -71,6 +71,44 @@ test('live exit scope is rechecked before issue and re-resolved in automation wi
  assert.equal(m.publishedLast,before);
 });
 
+test('manual publication validates and serves the reviewed group order and Smart weights across scoring rounds',async()=>{
+ const {data,evidence,rows}=setup();
+ let validated;
+ const m=await new ExportManager('.',{target:'concord',profileId:'a'.repeat(24),
+  library:()=>data,evidence:()=>evidence,clock:()=>now,
+  vault:{read:async()=>({}),write:async()=>{}},publish:async()=>{},
+  validate:async config=>{validated=structuredClone(config);rows[2].riskScore=20;}
+ }).init();
+ const {editVersion}=await m.draft({settings:m.current()});
+ const p=await m.prepare();
+ assert.deepEqual(p.public.errors,[]);
+ assert.equal(p.public.counts.pairs,4);
+ rows[0].riskScore=0;
+ const fresh=await m.prepare();
+ assert.notDeepEqual(fresh.public.policies[0].members.map(n=>n.id),p.public.policies[0].members.map(n=>n.id));
+ await m.generate(p.public.token,p.public.token,{editVersion});
+ assert.deepEqual(validated,p.config);
+ assert.deepEqual(m.publishedLast.config,p.config);
+ assert.notDeepEqual((await m.prepare()).config,fresh.config);
+});
+
+test('refreshed scores cannot hide changed paths, exit proofs or definitions during manual publication',async()=>{
+ for(const change of ['eligibility','exit','definition']){
+  const {data,evidence,rows}=setup();
+  const m=await new ExportManager('.',{target:'concord',library:()=>data,evidence:()=>evidence,clock:()=>now,
+   vault:{read:async()=>({}),write:async()=>{}},publish:async()=>{},validate:async()=>{
+    rows[0].riskScore=0;
+    if(change==='eligibility')rows[1].rankingEligible=false;
+    if(change==='exit')evidence.chain.exits[0].ip='192.0.2.99';
+    if(change==='definition')data.sources.s.nodes[0].config.password='changed';
+   }}).init();
+  const p=await m.prepare();
+  assert.deepEqual(p.public.errors,[]);
+  await assert.rejects(m.generate(p.public.token,p.public.token),/EXPORT_PREVIEW_CHANGED/);
+  assert.equal(m.publishedLast,null);
+ }
+});
+
 test('editor ignores stale and insufficient evidence and freezing keeps only reviewed paths',async()=>{
  const {data,evidence,rows}=setup();
  const m=await new ExportManager('.',{library:()=>data,evidence:()=>evidence,clock:()=>now,

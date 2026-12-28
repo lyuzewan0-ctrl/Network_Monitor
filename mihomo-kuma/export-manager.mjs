@@ -338,7 +338,14 @@ export class ExportManager{
   if(s.templateId&&!template)selection.errors.push('所选模板快照已缺失，请重新选择或导入');
   const last=this.state.last;
   const oldNames=Object.entries(last?.aliases??{}).some(([id,name])=>name.endsWith(pathSuffix(id)));
-  const built=buildExport(data,selection,template,last?.aliases,automatic&&oldNames);
+  // Manual publication must validate the exact group order and weights shown
+  // in the preview. Replay only ranking inputs, after live filters and quotas.
+  // Keep the current evidence on the selected records and in the token checks.
+  const render=reviewed?.ranking?{...selection,selected:selection.selected.map(row=>{
+   const rank=reviewed.ranking.get(row.id);
+   return rank&&rank.policySource===row.policySource?{...row,...rank}:row;
+  })}:selection;
+  const built=buildExport(data,render,template,last?.aliases,automatic&&oldNames);
   if(!automatic&&oldNames&&this.state.automation?.enabled)
    selection.warnings.push('自动发布沿用旧名称。手动发布后将改用简洁名称，客户端可能需要重新选择一次出口。');
   const routes=applyScene(built,s,selection.selected);
@@ -437,7 +444,9 @@ export class ExportManager{
   const guard=automatic&&s.routingMode==='per-back'?rankingGuard(review):null;
   if(!reviewed&&remember){
    for(const [key,value]of this.previews)if(this.clock()-value.at>=900000)this.previews.delete(key);
-   this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:reviewIds});
+   const ranking=s.routingMode==='per-back'?new Map(current.map(({id,policyScore,policySource,p95})=>
+    [id,{policyScore,policySource,p95}])):null;
+   this.previews.delete(token);this.previews.set(token,{at:this.clock(),nonce,ids:reviewIds,ranking});
    while(this.previews.size>20)this.previews.delete(this.previews.keys().next().value);
   }
   // The editor also needs paths outside the current selection. Limit the

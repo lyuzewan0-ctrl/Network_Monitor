@@ -73,3 +73,7 @@
   .category > summary small { order: 2; flex-basis: 100%; max-inline-size: 100%; text-align: start; padding: 0; }
   .category > summary::after { margin-inline-start: auto; }
 }
+@media (min-width: 601px) {
+  #grid td:has(.name-button) { white-space: normal; text-overflow: clip; }
+  #grid td .region-code + .name-button { max-width: calc(100% - 44px); }
+}

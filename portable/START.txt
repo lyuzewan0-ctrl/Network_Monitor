@@ -1,0 +1,48 @@
+Network Monitor 1.0.0  |  Windows x64  |  简体中文 / English
+
+完整解压到本机个人账户下可写的 NTFS 文件夹，双击 Network Monitor.exe。
+请使用 Windows 10/11 x64、Windows PowerShell 5.1 和 .NET Framework 4.8。
+启动器未签名。请从本项目 GitHub Releases 下载，核对 SHA256SUMS.txt。
+无需另装 Node.js、npm、FlClash 或 PM2。请勿以管理员权限启动。
+
+首次运行需要联网，自动从 GitHub 下载并校验 Concord。自检和加密库初始化可能需要几分钟。
+打开看板后点「订阅管理」，添加并启用普通 / 前置 HTTPS 订阅，等待首轮采集。
+看板 http://127.0.0.1:3012/    订阅 http://127.0.0.1:3012/subscriptions
+订阅校验默认需能够直连来源。不要把本机管理端口开放给外网。
+右键任务栏通知区蓝色图标，可切换链式监控、暂停全部服务、设置登录启动或退出。
+链式监控还需要后置来源。关闭浏览器不会停止服务。退出时请等待托盘图标消失。
+「检查更新」打开 GitHub 最新发布页。移动目录前先取消登录启动。
+默认开启定时下载测速（滚动 24 小时预算 1152 MiB）、出口 IP 核验和 DB-IP 地区库下载。
+流量有限时，请在添加订阅前到监控设置中调整。选装 Mihomo 和系统网络采集请参阅源码文档。
+
+PORT 表示 3012、3013 或 3014 已被占用。不要覆盖已有源码部署或同时使用同一份数据。
+如需独立端口，在 app\network-monitor.local.json 中设置三个不同的空闲端口，例如
+{"ports":{"web":13012,"subscriptions":13013,"publication":13014}}
+DOWNLOAD / KERNEL 请检查网络、代理和校验值，或手动下载下列文件，保留文件名，放入
+app\mihomo-kuma\runtime\kernel\ 后从托盘启动。校验不符的文件不会自动覆盖。
+https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe
+SHA-256  6ddccdbb94b4fb5de537ea2f649142a4fca306826711729fd099ef42cbb94d42
+
+升级前先退出并在私有目录备份整个旧目录。新版本解压到新目录，首次启动前在同一台电脑、
+同一 Windows 账户下，复制旧版 app\mihomo-kuma\runtime 整个目录和已有的
+app\network-monitor.local.json、app\mihomo-kuma\publication-network.json 到新版本对应位置。
+确认历史、订阅、采集和发布链接后再切换自启。保留原备份，不要混用不同时间的 SQLite 和 WAL。
+运行后的目录含敏感信息，切勿上传或分享。已有源码部署请按原项目升级手册操作。
+
+Extract to a private, writable local NTFS folder on Windows 10/11 x64 with Windows PowerShell 5.1
+and .NET Framework 4.8. Verify the ZIP against SHA256SUMS.txt. The launcher is unsigned.
+Run Network Monitor.exe as a normal user. Node.js and the application dependencies are included.
+First start downloads and verifies Concord from GitHub. Allow a few minutes for setup.
+Open Subscriptions and enable a reachable HTTPS front source. Add a back source for chains.
+Right-click the tray icon for chains, pause, start at sign-in, release notes or quit.
+Closing the browser leaves monitoring running. Wait for the tray icon to disappear before moving files.
+Speed tests (1152 MiB per rolling day), IP verification and DB-IP downloads are enabled by default.
+Review monitoring settings before adding sources on a metered network. Do not expose local ports.
+For PORT conflicts see the JSON example above. For DOWNLOAD or KERNEL errors check the hash above.
+To upgrade, disable start at sign-in, quit, back up the old folder privately, then extract separately.
+Before first launch, copy the entire stopped runtime and both optional JSON files listed above on the
+same PC and account. Check subscriptions, history and publication links before enabling sign-in again.
+Never share a used installation. Use the source upgrade guide for existing source installations.
+
+https://github.com/lyuzewan0-ctrl/Network_Monitor/releases
+https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.0/AI_GUIDE.md

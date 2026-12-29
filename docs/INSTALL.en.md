@@ -2,6 +2,12 @@
 
 [简体中文](INSTALL.zh-CN.md) · [User guide](USAGE.en.md)
 
+## Windows portable edition
+
+Download the `win-x64.zip` asset and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest). Verify the ZIP with `Get-FileHash`, extract it to a private folder and run `Network Monitor.exe`. The launcher is unsigned. First launch downloads and verifies Concord. Use the tray for subscriptions, chains, pause and sign-in settings. Read the [startup and upgrade instructions](../portable/START.txt).
+
+## Install from source
+
 1. Install [Node.js 24+](https://nodejs.org/en/download) and extract a [source archive](https://github.com/lyuzewan0-ctrl/Network_Monitor/archive/refs/heads/main.zip) to a writable directory. Open PowerShell in the directory containing package.json.
 2. Create `mihomo-kuma/runtime/kernel`. Download the [Concord v0.1.0+3 x64 executable](https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe) there without renaming it. Check the hash against [the kernel table](../AI_GUIDE.md#内核校验表). For Mihomo, use the matching pinned build and set `probeNetwork.kernel` to `mihomo` in the local configuration.
 3. Run `npm ci --ignore-scripts` and `npm run doctor -- --require=subscriptions,collectors`. Resolve missing dashboard, subscription or collector dependencies before proceeding. The optional system network monitor needs `npm ci --prefix proxy-sync --ignore-scripts`.

@@ -2,6 +2,12 @@
 
 [English](INSTALL.en.md) · [使用说明](../使用说明.md)
 
+## Windows 便携版
+
+在 [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest) 下载以 `win-x64.zip` 结尾的附件和 `SHA256SUMS.txt`。用 PowerShell 的 `Get-FileHash` 核对 ZIP 后解压到个人文件夹，双击 `Network Monitor.exe`。启动器未签名。首次需联网下载并校验 Concord。订阅管理、链式监控、暂停和登录启动都在托盘菜单里。[首次运行、端口冲突与保留数据升级](../portable/START.txt)
+
+## 从源码安装
+
 1. 安装 [Node.js 24 或更高版本](https://nodejs.org/zh-cn/download)，解压[源码](https://github.com/lyuzewan0-ctrl/Network_Monitor/archive/refs/heads/main.zip)，在含 package.json 的目录打开 PowerShell。
 2. 新建 `mihomo-kuma/runtime/kernel`，放入[指定的 Concord x64 独立版](https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe)，保留文件名，按[内核校验表](../AI_GUIDE.md#内核校验表)核对。也可按表准备 Mihomo 并将本机 `probeNetwork.kernel` 设为 `mihomo`。
 3. 依次运行 `npm ci --ignore-scripts`、`npm run doctor -- --require=subscriptions,collectors`，核对看板、订阅库和采集器。使用系统网络时另运行 `npm ci --prefix proxy-sync --ignore-scripts`。

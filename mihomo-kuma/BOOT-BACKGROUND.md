@@ -12,4 +12,6 @@
 
 boot-launch.ps1 会检查凭据并启动后台监督进程。监督进程定期检查 PM2 和进程身份，异常时尝试恢复。关机、睡眠或休眠时无法采样。
 
+Windows 计划任务默认优先级 7 会让子进程继承低于正常的调度优先级。CPU 繁忙时，物理网卡查询可能超过 12 秒，导致两池报 `PROBE_INTERFACE_UNAVAILABLE`。后台启动程序和两个采集器在启动时会将自身的 BelowNormal 调回 Normal，其他优先级保持不变。若系统拒绝调整，日志会出现 `MONITOR_PRIORITY_UNAVAILABLE`，采集仍要求每轮前后确认物理网卡。已运行的 PM2 守护进程不会被自动调整。
+
 检查 runtime/boot-preflight.json、runtime/background-status.json 和实际采集时间戳确认状态。维护时先暂停计划任务的自动恢复，在原会话中操作，勿从交互会话另启守护进程。维护完成后再恢复任务。不要在生产机器上运行故障模拟脚本。

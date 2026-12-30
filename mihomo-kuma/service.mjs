@@ -1,4 +1,5 @@
 import {MonitorRecovery} from './monitor-recovery.mjs';
+import {normalizeMonitorPriority} from '../platform/windows/priority.mjs';
 import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {roundHealth,collectionHealth} from './collection-health.mjs';
 import {acquireServiceLock} from '../platform/lock.mjs';
@@ -160,6 +161,7 @@ export async function round({ recovery, coordinator,get, binding, previous, disc
 
 async function main() {
   const lock = await acquireServiceLock('mihomo-kuma', ROOT);
+  normalizeMonitorPriority();
   let recorder;
   let rotation;
   let heartbeat;

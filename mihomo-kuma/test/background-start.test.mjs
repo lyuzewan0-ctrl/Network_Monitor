@@ -2,6 +2,44 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ensureBackground,validateSaved,isolatedCheck} from '../background-start.mjs';
 import {EventEmitter} from 'node:events';
+import os from 'node:os';
+import {execFileSync} from 'node:child_process';
+import {normalizeMonitorPriority} from '../../platform/windows/priority.mjs';
+
+test('only a below-normal Windows monitor returns to normal before spawning helpers',()=>{
+ const calls=[],reads=[];
+ const {PRIORITY_NORMAL,PRIORITY_BELOW_NORMAL}=os.constants.priority;
+ const system={platform:()=>'win32',setPriority:(...args)=>calls.push(args)};
+ for(const priority of Object.values(os.constants.priority)){
+  normalizeMonitorPriority({...system,getPriority:pid=>{reads.push(pid);return priority;}});
+ }
+ assert.deepEqual(calls,[[0,PRIORITY_NORMAL]]);
+ normalizeMonitorPriority({...system,platform:()=>'linux',getPriority:pid=>reads.push(pid)});
+ assert.deepEqual(reads,Object.values(os.constants.priority).map(()=>0));
+});
+test('Windows helpers inherit normal scheduling from a corrected monitor',{skip:process.platform!=='win32'},()=>{
+ const moduleURL=new URL('../../platform/windows/priority.mjs',import.meta.url);
+ // Use a disposable process so the test runner keeps its original priority.
+ const result=execFileSync(process.execPath,['--input-type=module','-e',`
+   import os from 'node:os';
+   import {execFileSync} from 'node:child_process';
+   import {normalizeMonitorPriority} from ${JSON.stringify(moduleURL.href)};
+   os.setPriority(0,os.constants.priority.PRIORITY_BELOW_NORMAL);
+   const before=os.getPriority();
+   normalizeMonitorPriority();
+   const child=execFileSync(process.execPath,['-e',"console.log(require('node:os').getPriority())"],{windowsHide:true});
+   console.log(JSON.stringify([before,os.getPriority(),Number(child)]));
+ `],{windowsHide:true,encoding:'utf8'});
+ const {PRIORITY_BELOW_NORMAL,PRIORITY_NORMAL}=os.constants.priority;
+ assert.deepEqual(JSON.parse(result),[PRIORITY_BELOW_NORMAL,PRIORITY_NORMAL,PRIORITY_NORMAL]);
+});
+test('a restricted Windows job can still start monitoring',t=>{
+ const warning=t.mock.method(console,'warn',()=>{});
+ const denied=()=>{throw Error('access denied');};
+ normalizeMonitorPriority({platform:()=>'win32',getPriority:denied});
+ normalizeMonitorPriority({platform:()=>'win32',getPriority:()=>os.constants.priority.PRIORITY_BELOW_NORMAL,setPriority:denied});
+ assert.deepEqual(warning.mock.calls.map(c=>c.arguments),[['MONITOR_PRIORITY_UNAVAILABLE'],['MONITOR_PRIORITY_UNAVAILABLE']]);
+});
 const expected={alpha:'C:/monitor/alpha.mjs',beta:'C:/monitor/beta.mjs'};
 const row=(name,status='online')=>({name,pid:name==='alpha'?101:102,pm2_env:{status,autorestart:true,pm_exec_path:expected[name]}});
 test('watchdog terminates a stuck PM2 client even if its reconnect socket stays alive',async()=>{

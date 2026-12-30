@@ -1,4 +1,5 @@
 import {installation} from '../network-monitor.config.cjs';
+import {normalizeMonitorPriority} from '../platform/windows/priority.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createRequire} from 'node:module';
@@ -52,6 +53,7 @@ export async function ensureBackground(pm,{expected=expectedProcesses,checkOnly=
 }
 async function main(){
  const checkOnly=process.argv.includes('--check'),watch=process.argv.includes('--watch'),home=installation.pm2Home;
+ if(!checkOnly)normalizeMonitorPriority();
  if(watch)return supervise();
  process.env.PM2_HOME=home;
  const saved=JSON.parse(await fs.readFile(path.join(home,'dump.pm2'),'utf8'));validateSaved(saved);

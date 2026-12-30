@@ -1,4 +1,5 @@
 import {MonitorRecovery} from './monitor-recovery.mjs';
+import {normalizeMonitorPriority} from '../platform/windows/priority.mjs';
 import {ProbeCoordinator} from './probe-coordinator.mjs';
 import {readClientChoice} from './chain-preferences.mjs';
 import {chainCapacity} from './pool-capacity.mjs';
@@ -33,6 +34,7 @@ export async function initChainSources(sources,signal,{attempts=30,delay=2000}={
 }
 export async function main(){
   const lock = await acquireServiceLock('mihomo-chain', ROOT);
+  normalizeMonitorPriority();
   const abort=new AbortController();for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>abort.abort());
   let store,transport,coordinator,heartbeat,watchdog,database;
   try{

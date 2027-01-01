@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>Network Monitor</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--paper:#f3f6f8;--ink:#122e41;--soft:#526a7d;--panel:white;--edge:#d8e2e9;--blue:#1461c9;--faint:#e5f0ff;--green:#08765e;--warning:#98601c}
+:root.dark{color-scheme:dark;--paper:#101922;--ink:#e7f1fa;--soft:#a5bbca;--panel:#182632;--edge:#324757;--blue:#8ebeff;--faint:#223e5e;--green:#58dabe;--warning:#ffc57c}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "Segoe UI Variable","Microsoft YaHei UI",sans-serif}
+main{width:min(1040px,92%);margin:clamp(20px,5vh,64px) auto}
+header,footer,.actions,.status,nav,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+.brand{font-weight:650;font-size:17px;letter-spacing:-.2px}
+svg{width:33px;height:33px}
+small,p,footer{color:var(--soft)}
+small{font-size:13px;font-weight:450}
+h1{font-size:clamp(26px,3vw,38px);line-height:1.25;letter-spacing:-.7px;margin:16px 0 8px;font-weight:650}
+h2{font-size:18px;margin:0;font-weight:650}
+p{margin:6px 0 19px;max-width:72ch}
+button{border:1px solid var(--edge);border-radius:7px;padding:8px 15px;color:var(--ink);background:var(--panel);font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+button:hover:enabled{border-color:var(--blue);color:var(--blue);background:var(--faint)}
+button:disabled{cursor:default;opacity:.45}
+button.primary{color:white;background:#155fca;border-color:#155fca;font-weight:600;padding-inline:24px}
+button.plain{border-color:transparent;background:transparent;color:var(--blue);padding-inline:8px}
+section{border:1px solid var(--edge);background:var(--panel);border-radius:14px;padding:25px 28px}
+.hero{margin:22px 0 16px;padding:30px 32px;background:linear-gradient(110deg,var(--panel) 54%,var(--faint));position:relative;overflow:hidden}
+.hero>*{position:relative}
+.graph{position:absolute;right:0;bottom:0;width:30%;height:100%;opacity:.23;pointer-events:none}
+.status{color:var(--warning);font-size:14px;font-weight:600}
+.status::before{content:"";height:9px;width:9px;background:currentColor;border-radius:50%}
+.status.up{color:var(--green)}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:16px}
+section p{font-size:14px}
+.hero p{max-width:70%;font-size:15px}
+footer{font-size:13px;margin:12px 0 30px}
+[hidden]{display:none!important}
+@media(max-width:820px){.grid{grid-template-columns:1fr}.hero p{max-width:96%}.graph{opacity:.08}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle fill="#1461c9" cx="16" cy="16" r="16"/><path d="M3 17H10L13 8L18 24L21 14L24 17H29" fill="none" stroke="white" stroke-width="2.5" stroke-linejoin="round"/></svg>Network Monitor <small>1.0.1</small></div>
+<nav><button id="theme"></button><button id="language"></button></nav></header>
+<section class="hero">
+<svg class="graph" viewBox="0 0 300 170" preserveAspectRatio="none" aria-hidden="true"><path d="M0 114H59L86 83L117 105L164 35L205 129L236 90H300" stroke="var(--blue)" stroke-width="2" fill="none"/><g fill="var(--blue)"><circle cx="86" cy="83" r="5"/><circle cx="164" cy="35" r="5"/><circle cx="236" cy="90" r="5"/></g></svg>
+<div id="state" class="status" role="status"></div><h1 id="title"></h1><p id="guide"></p>
+<div class="actions"><button id="dashboard"></button><button id="add"></button><button id="open" class="plain"></button></div>
+</section>
+<div class="grid">
+<section><h2 id="services"></h2><p id="detail"></p>
+<div class="actions"><button id="diagnose"></button><button id="repair"></button><button id="stop"></button><button id="chain"></button><button id="login"></button></div></section>
+<section><h2 id="data"></h2><p id="policy"></p>
+<div class="actions"><button id="backup"></button><button id="restore"></button><button id="folder" class="plain"></button></div></section>
+</div>
+<footer><span id="tip"></span><div><button class="plain" id="update"></button><button class="plain" id="release">GitHub ↗</button></div></footer>
+</main>
+<script src="welcome.js"></script>
+</body></html>

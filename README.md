@@ -1,6 +1,8 @@
 [English](README.en.md) · [安装与升级](docs/INSTALL.zh-CN.md) · [使用说明](使用说明.md) · [翻译贡献与术语表](docs/I18N.zh-CN.md)
 
-**[下载 Windows x64 便携版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest)**　选择名称以 `win-x64.zip` 结尾的附件，完整解压后双击 `Network Monitor.exe`。首次联网下载并校验 Concord，自动打开看板。无需安装 Node.js。请先阅读[启动、隐私与升级说明](portable/START.txt)。
+**[下载 Windows x64 桌面安装版 v1.0.1](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/Network-Monitor-v1.0.1-win-x64-Setup.exe)**　双击安装到当前账户。内置 Node.js，自动准备 WebView2，新装首次联网下载并校验 Concord。已有监控请先保持原服务运行。桌面窗口、Web 和 FlClash 增强版共享后台。[安装和回滚](docs/INSTALL.zh-CN.md) · [校验文件](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/SHA256SUMS.txt)
+
+**[下载 Windows x64 便携版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.0)**　选择名称以 `win-x64.zip` 结尾的附件，完整解压后双击 `Network Monitor.exe`。首次联网下载并校验 Concord，自动打开看板。无需安装 Node.js。请先阅读[启动、隐私与升级说明](portable/START.txt)。
 
 **[管理普通池](http://127.0.0.1:3012/?pool=1) · [管理链式池](http://127.0.0.1:3012/chain?pool=1)**　用中央箭头或拖拽移动成员，统一保存。新成员默认不固定。点左栏 ☆ 固定、★ 取消固定，或勾选后批量调整。默认混合管理，未固定名额自动探索。[批量操作、暂停与撤销](使用说明.md#管理监控池)
 

@@ -1,5 +1,5 @@
 #requires -Version 7.2
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$OutputDirectory,[switch]$StageDesktop)
 $ErrorActionPreference='Stop'
 $out=[IO.Path]::GetFullPath($OutputDirectory,$PWD.Path)
 if(Test-Path -LiteralPath $out){throw 'Use a new output directory'}
@@ -49,6 +49,7 @@ try {
     $ico=[Drawing.Icon]::FromHandle($bmp.GetHicon())
     $stream=[IO.File]::Create("$out\monitor.ico")
     try{$ico.Save($stream)}finally{$stream.Dispose();$g.Dispose();$bmp.Dispose();$ico.Dispose()}
+    if($StageDesktop){return}
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/win32icon:$out\monitor.ico" "/out:$root\Network Monitor.exe" "$PSScriptRoot\Tray.cs"
     if($LASTEXITCODE){throw 'Launcher build failed'}
     foreach($f in Get-ChildItem -LiteralPath $root -Force -Recurse){

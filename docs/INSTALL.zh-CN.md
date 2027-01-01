@@ -2,9 +2,22 @@
 
 [English](INSTALL.en.md) · [使用说明](../使用说明.md)
 
+## 桌面安装版 v1.0.1
+
+1. 使用 Windows 10/11 x64、.NET Framework 4.8 和系统自带的 Windows PowerShell。以日常账户从[正式版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.1)获取 `Network-Monitor-v1.0.1-win-x64-Setup.exe` 和 `SHA256SUMS.txt`。安装包未签名。可用 7-Zip 的 SHA-256 菜单核对摘要，不一致时不要启动。
+2. 已有源码部署或便携版时，先完整备份并保持原服务在线。双击安装包，程序放入 `%LOCALAPPDATA%\Programs\Network Monitor Desktop`，创建开始菜单和桌面快捷方式。缺少 WebView2 时会运行 Microsoft 在线安装程序。内置 Node.js 和依赖，不需要运行命令。
+3. 看到「已找到现有监控」时，核对本机地址，打开看板检查旧历史和订阅。原启动器继续负责启动、升级与备份。保留它的登录任务，尤其是旧版便携托盘。多个可识别实例同时运行时，先保留目标实例再重新连接。无法确认身份或端口冲突时检查原进程和配置，不要同时启动两套采集。
+4. 新装需能访问 GitHub。首次联网准备约 45 MB 的 Concord，校验通过后启动订阅、普通采集、Web 和系统网络监控。按向导添加并启用 HTTPS 来源。链式采集可在控制中心开启。使用需要 Mihomo 校验的目标时，按[内核表](../AI_GUIDE.md#内核校验表)另行准备对应版本。系统网络默认探测 Google，测速和出口核验可能消耗流量。
+
+### 保留数据升级与恢复
+
+控制中心可切换登录自启、检查版本和打开发布页。下载校验后直接运行新安装包。自管模式会先退出窗口、停止后台并备份，再覆盖程序。备份失败时停止升级。保留足够空间容纳运行数据、快照和恢复暂存文件。数据在安装目录的 `app` 下，快照在 `Backups`。快照包含凭据，仅限同机原账户使用，不要上传。
+
+自管模式点击「回滚」会先验证最近快照，保留当前数据再切换。回滚会同时恢复令牌和当时的历史，回滚之后新增的记录不会自动合并。要回退程序，先备份，再运行兼容的旧桌面安装包。v1.0.0 是独立便携包，不可直接覆盖安装。Windows「已安装的应用」卸载会停止自管后台并保留数据，下次安装可复用。外部接入模式只需卸载桌面客户端，原后台不受影响。原部署的恢复遵循[整机恢复说明](../mihomo-kuma/DUAL-PUBLICATION.md#存储和整机恢复)。
+
 ## Windows 便携版
 
-在 [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest) 下载以 `win-x64.zip` 结尾的附件和 `SHA256SUMS.txt`。用 PowerShell 的 `Get-FileHash` 核对 ZIP 后解压到个人文件夹，双击 `Network Monitor.exe`。启动器未签名。首次需联网下载并校验 Concord。订阅管理、链式监控、暂停和登录启动都在托盘菜单里。[首次运行、端口冲突与保留数据升级](../portable/START.txt)
+在 [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.0) 下载以 `win-x64.zip` 结尾的附件和 `SHA256SUMS.txt`。用 PowerShell 的 `Get-FileHash` 核对 ZIP 后解压到个人文件夹，双击 `Network Monitor.exe`。启动器未签名。首次需联网下载并校验 Concord。订阅管理、链式监控、暂停和登录启动都在托盘菜单里。[首次运行、端口冲突与保留数据升级](../portable/START.txt)
 
 ## 从源码安装
 

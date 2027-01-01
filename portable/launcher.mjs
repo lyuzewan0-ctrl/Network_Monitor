@@ -90,11 +90,11 @@ async function bootstrap() {
 
 // Wait for each service's own readiness event, never a response from an
 // unrelated instance on the same port. No child output is written to disk.
-function start(name, event, code) {
+function start(name, event, code, folder = 'mihomo-kuma') {
   abort.signal.throwIfAborted();
   stage = code;
   say(code);
-  const child = fork('./mihomo-kuma/'+name+'.mjs',[],{
+  const child = fork('./'+folder+'/'+name+'.mjs',[],{
     windowsHide:true, execArgv:['--require','./portable/control.cjs'],
     stdio:['ignore','pipe','ignore','ipc']
   });
@@ -139,6 +139,9 @@ async function run() {
   for (const page of ['/','/subscriptions','/chain','/node_modules/i18next/dist/esm/i18next.js']) {
     const res = await fetch(base+page,{signal:AbortSignal.timeout(10000),redirect:'error'});
     if (!res.ok || !(await res.text()).length) throw Error('HTTP');
+  }
+  if (process.argv.includes('--desktop')) {
+    await start('proxy-sync','connectivity_started','CONNECTIVITY','proxy-sync');
   }
   let chain;
   const enable = () => start('chain-service','chain_started','CHAIN');

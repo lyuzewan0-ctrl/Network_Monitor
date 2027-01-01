@@ -4,7 +4,9 @@
 
 Compare proxy reliability, latency and download speeds on your Windows PC. Open a node to inspect its history, exit IP and speed trends. Compare a single hop with an entry–exit pair before publishing a client profile.
 
-**[Download for Windows x64](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest)** · Extract the entire `win-x64.zip` asset and run `Network Monitor.exe`. The first launch downloads and verifies Concord, then opens the dashboard. Node.js is bundled. Read the [startup, privacy and upgrade notes](portable/START.txt).
+**[Install Network Monitor Desktop v1.0.1 for Windows x64](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/Network-Monitor-v1.0.1-win-x64-Setup.exe)** · Run Setup as your normal user. Node.js is included. Setup checks WebView2 and a fresh installation fetches and verifies Concord. Leave existing services running for automatic detection. [Install and recover](docs/INSTALL.en.md) · [Checksums](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/SHA256SUMS.txt)
+
+**[Portable v1.0.0 for Windows x64](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.0)** · Extract the entire `win-x64.zip` asset and run `Network Monitor.exe`. The first launch downloads and verifies Concord, then opens the dashboard. Node.js is bundled. Read the [startup, privacy and upgrade notes](portable/START.txt).
 
 Choose **Manage pool** on the [single-hop](http://127.0.0.1:3012/?pool=1) or [chain](http://127.0.0.1:3012/chain?pool=1) dashboard. Move entries with the center arrows or drag them, then save once. New entries start unpinned. Click ☆ to pin or ★ to unpin, or select members to change them together. Adaptive concurrency is enabled unless you opted out. [Managing members, pauses and undo](docs/USAGE.en.md#manage-a-pool)
 

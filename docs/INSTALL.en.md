@@ -2,9 +2,22 @@
 
 [简体中文](INSTALL.zh-CN.md) · [User guide](USAGE.en.md)
 
+## Windows desktop v1.0.1
+
+1. Use Windows 10/11 x64 with .NET Framework 4.8 and Windows PowerShell. Download the x64 Setup executable and SHA256SUMS.txt from the [official release](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.1). The installer is unsigned. Compare SHA-256 using the 7-Zip context menu before launching.
+2. Back up an existing installation and keep its services running for detection. Double-click Setup as your normal user. Setup installs in `%LOCALAPPDATA%\Programs\Network Monitor Desktop`, adds shortcuts and runs the Microsoft online installer if WebView2 is missing. Node.js and dependencies are included.
+3. For an existing installation, check the detected address and history. Keep its original manager and sign-in task, including the portable tray if used. If detection is ambiguous, leave only the intended instance running and reconnect. Never run concurrent collectors against the same files.
+4. A fresh start downloads Concord from GitHub (about 45 MB) and verifies its pinned hash. Add an HTTPS front source and enable it. Chain monitoring is optional. Targets requiring Mihomo need the additional [pinned binary](../AI_GUIDE.md#内核校验表). Review Google connectivity checks, speed tests and exit IP verification on metered networks.
+
+### Updates and recovery
+
+Use Control center to check releases. Verify the new installer and run it in place. For managed installations, Setup stops the workers and takes a snapshot before replacement. A failed snapshot blocks the upgrade. Keep room for the data, backup and staging copies. Private runtime files live under `app`, snapshots in `Backups`. Keep them on this machine under the same account. Never share them.
+
+Roll back verifies the latest snapshot and preserves current data before switching. History and publication tokens revert together. Newer records are not merged automatically. To revert binaries, back up and install a compatible earlier desktop build. The v1.0.0 ZIP is a separate portable product. Uninstall through Windows Settings to stop managed workers and retain data for reinstallation. External services remain running and use their own [recovery procedure](../mihomo-kuma/DUAL-PUBLICATION.md).
+
 ## Windows portable edition
 
-Download the `win-x64.zip` asset and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/latest). Verify the ZIP with `Get-FileHash`, extract it to a private folder and run `Network Monitor.exe`. The launcher is unsigned. First launch downloads and verifies Concord. Use the tray for subscriptions, chains, pause and sign-in settings. Read the [startup and upgrade instructions](../portable/START.txt).
+Download the `win-x64.zip` asset and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.0). Verify the ZIP with `Get-FileHash`, extract it to a private folder and run `Network Monitor.exe`. The launcher is unsigned. First launch downloads and verifies Concord. Use the tray for subscriptions, chains, pause and sign-in settings. Read the [startup and upgrade instructions](../portable/START.txt).
 
 ## Install from source
 

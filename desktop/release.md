@@ -1,21 +1,21 @@
-## Windows x64 桌面安装版
+## Windows 11 风格的桌面客户端
 
-下载 **Network-Monitor-v1.0.1-win-x64-Setup.exe**，与 SHA256SUMS.txt 核对后双击安装。适用于 Windows 10/11 x64、.NET Framework 4.8。安装包未签名。无需管理员权限或手工安装 Node.js。缺少 WebView2 时由微软引导程序在线准备。全新安装首次启动需联网下载并验证 Concord。
+- 左侧导航取代重复的顶部菜单。窗口变窄时自动收起文字，悬停可查看名称，左上角菜单可以展开。左下角齿轮打开控制中心。
+- 控制中心按「个性化与启动」「服务与数据」「关于」分组。主题可选跟随系统、浅色和深色。看板、命令栏、表格、托盘和标题栏使用一致的配色。
+- 紧凑窗口优先显示监控数据。筛选、管理监控池、监控设置、显示选项和帮助仍在列表上方。
+- 独立 Web、FlClash 增强版和桌面客户端继续共享后台。此版没有数据库迁移。
 
-- 在控制中心添加订阅、切换中英文和明暗主题、管理登录自启、检查更新和诊断故障。支持系统托盘与原生状态通知。
-- 关闭窗口收至托盘。退出桌面客户端后，后台仍可继续运行。独立 Web 和 FlClash 增强版继续使用相同接口。
-- 已有部署请先完整备份，保持原服务在线，首次启动时核对识别出的地址。原后台仍由原启动器管理，历史、配置、密文和发布链接留在原目录。
-- 新装支持自管后台、升级前快照与数据回滚。卸载保留数据。v1.0.0 便携版继续在原发布页提供。
+**安装或升级**　下载 `Network-Monitor-v1.0.2-win-x64-Setup.exe` 与 `SHA256SUMS.txt`，核对 SHA-256 后双击安装。安装包未签名。支持 Windows 10/11 x64 和 .NET Framework 4.8，Windows 10 的系统图标和标题栏效果可能略有不同。升级前请备份并退出旧客户端，保持外部监控服务运行。
 
-[安装与恢复](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.1/docs/INSTALL.zh-CN.md) · [使用说明](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.1/使用说明.md)
+[安装与恢复](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.2/docs/INSTALL.zh-CN.md) · [使用说明](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.2/使用说明.md)
 
-## Windows x64 desktop installer
+## A Windows 11–style desktop experience
 
-Download **Network-Monitor-v1.0.1-win-x64-Setup.exe**, compare its hash with SHA256SUMS.txt and run it as your normal user. Requires Windows 10/11 x64 with .NET Framework 4.8. The installer is unsigned. Node.js is bundled. Microsoft’s bootstrapper installs WebView2 online when needed. A fresh installation downloads and verifies Concord on first launch.
+- Use the left navigation pane to switch views. At smaller widths, hover over an icon for its label or expand the menu. The bottom gear opens Control center.
+- Find appearance, language and sign-in preferences together. Choose system, light or dark mode across the dashboard, commands, tables, tray and window caption.
+- A more compact command bar leaves room for data. Filters, pool management, monitoring settings, columns and help remain above the list.
+- Desktop, web and enhanced FlClash share the same backend. This release requires no database migration.
 
-- Manage subscriptions, language, appearance, sign-in, update checks and diagnostics in Control center. Includes a tray menu and native status notifications.
-- Closing hides the window. Quitting the desktop UI keeps monitoring active. The browser and enhanced FlClash continue to share the same backend.
-- Back up existing deployments first and leave services running for detection. Check the address on first launch. The original launcher retains control of services and data. History, configuration, credentials and publication links stay in place.
-- Fresh installations support managed workers, pre-upgrade snapshots and data rollback. Uninstall retains data. The v1.0.0 portable edition remains available separately.
+**Install or upgrade**　Download `Network-Monitor-v1.0.2-win-x64-Setup.exe` and `SHA256SUMS.txt`, check the SHA-256 digest and run Setup. The installer is unsigned. Windows 10/11 x64 with .NET Framework 4.8 is supported. Windows 10 uses fallback icons and native caption colors. Back up before upgrading. Quit the previous desktop client and leave externally managed services running.
 
-[Install and recover](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.1/docs/INSTALL.en.md) · [User guide](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.1/docs/USAGE.en.md)
+[Install and recover](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.2/docs/INSTALL.en.md) · [User guide](https://github.com/lyuzewan0-ctrl/Network_Monitor/blob/v1.0.2/docs/USAGE.en.md)

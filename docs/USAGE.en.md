@@ -4,7 +4,7 @@
 
 ## Desktop control center
 
-After [installation](INSTALL.en.md), open Control center for language, appearance, services, sign-in and updates. Choose Add subscription, open a front source's settings, enter an HTTPS URL, enable and save. Add a back source before enabling chains. Close to the tray, double-click to restore, or right-click to quit while monitoring continues. The browser dashboard stays available.
+After [installation](INSTALL.en.md), use the left navigation pane to switch views. At narrow widths, hover over icons for labels or expand the menu at the top left. The bottom gear opens Control center. Select system, light or dark appearance, language and sign-in behavior under Personalization and startup. Scroll down for services, recovery and update checks. Choose Add subscription, open a front source's settings, enter an HTTPS URL, enable and save. Add a back source before enabling chains. Close to the tray, double-click to restore, or right-click to quit while monitoring continues. The browser dashboard stays available.
 
 Diagnose checks WebView2 and local endpoints. Managed installations also check Node, SQLite, interfaces, credential protection and Concord. For DOWNLOAD check GitHub access and proxy settings. For PORT check conflicts. For KERNEL check the pinned binary. Then choose Start & check or Restart & repair. For an external installation, restore the original services and reconnect. Stopping managed services also pauses publication.
 

@@ -23,7 +23,7 @@ try {
     foreach($name in 'proxy-sync.mjs','monitor.mjs','monitor-store.mjs','monitor-notifications.mjs','system-proxy.mjs','http-check.mjs','package.json','package-lock.json'){
         Copy-Item -LiteralPath "proxy-sync\$name" -Destination "$app\proxy-sync"
     }
-    foreach($prefix in "$app\proxy-sync","$PSScriptRoot"){
+    foreach($prefix in "$app\proxy-sync"){
         npm.cmd ci --prefix $prefix --ignore-scripts --no-audit --no-fund --prefer-offline
         if($LASTEXITCODE){throw 'Dependency install failed'}
     }
@@ -31,8 +31,7 @@ try {
         $style="$app\proxy-sync\node_modules\$module\.prettierrc.yaml"
         if(Test-Path -LiteralPath $style){Remove-Item -LiteralPath $style}
     }
-    Copy-Item -LiteralPath desktop/welcome.html,desktop/welcome.js,desktop/node_modules/darkreader/darkreader.js -Destination $root
-    Copy-Item -LiteralPath desktop/node_modules/darkreader/LICENSE -Destination "$root\DarkReader-LICENSE.txt"
+    Copy-Item -LiteralPath desktop/welcome.html,desktop/welcome.js,desktop/fluent.css,desktop/fluent.js -Destination $root
     $files=@{
         'lib\net462\Microsoft.Web.WebView2.Core.dll'='2B999D1775004E98B32F281F4518F3952DF650970748527EF5B54FA9979D6C9C'
         'lib\net462\Microsoft.Web.WebView2.WinForms.dll'='BBC50575B6A191FD433DF854227921937F256E91A81B47C697D95EA8ED027FF6'
@@ -43,7 +42,7 @@ try {
         Copy-Item -LiteralPath "$sdk\$f" -Destination $root
     }
     Copy-Item -LiteralPath "$sdk\LICENSE.txt","$sdk\NOTICE.txt" -Destination $root
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Web.Extensions.dll /r:System.Management.dll "/r:$root\Microsoft.Web.WebView2.Core.dll" "/r:$root\Microsoft.Web.WebView2.WinForms.dll" "/win32icon:$stage\monitor.ico" "/out:$root\Network Monitor.exe" "$PSScriptRoot\Desktop.cs" "$PSScriptRoot\Services.cs"
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /r:System.Web.Extensions.dll /r:System.Management.dll "/r:$root\Microsoft.Web.WebView2.Core.dll" "/r:$root\Microsoft.Web.WebView2.WinForms.dll" "/win32icon:$stage\monitor.ico" "/out:$root\Network Monitor.exe" "$PSScriptRoot\Desktop.cs" "$PSScriptRoot\Services.cs" "$PSScriptRoot\Navigation.cs"
     if($LASTEXITCODE){throw 'Desktop compilation failed'}
     $entries=Get-ChildItem -LiteralPath $root -Force -Recurse
     $cleanup=foreach($f in $entries){
@@ -55,7 +54,7 @@ try {
         'RMDir "$INSTDIR\'+[IO.Path]::GetRelativePath($root,$f.FullName)+'"'
     }
     $cleanup | Set-Content "$stage\cleanup.nsh" -Encoding utf8BOM
-    $name='Network-Monitor-v1.0.1-win-x64-Setup.exe'
+    $name='Network-Monitor-v1.0.2-win-x64-Setup.exe'
     & $compiler /INPUTCHARSET UTF8 /V2 "/DSTAGE=$stage" "/DSETUP=$name" "/DBOOT=$bootstrap" "$PSScriptRoot\installer.nsi"
     if($LASTEXITCODE){throw 'Installer compilation failed'}
     ((Get-FileHash -LiteralPath "$stage\$name").Hash.ToLowerInvariant()+'  '+$name) | Set-Content "$stage\SHA256SUMS.txt" -Encoding ascii

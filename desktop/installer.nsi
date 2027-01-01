@@ -9,9 +9,9 @@ Name "Network Monitor"
 OutFile "${STAGE}\${SETUP}"
 InstallDir "$LOCALAPPDATA\Programs\Network Monitor Desktop"
 SetCompressor /SOLID lzma
-VIProductVersion "1.0.1.0"
+VIProductVersion "1.0.2.0"
 VIAddVersionKey "FileDescription" "Network Monitor Desktop"
-VIAddVersionKey "FileVersion" "1.0.1"
+VIAddVersionKey "FileVersion" "1.0.2"
 VIAddVersionKey "LegalCopyright" "Network Monitor contributors"
 !define MUI_ICON "${STAGE}\monitor.ico"
 !insertmacro MUI_PAGE_INSTFILES
@@ -53,7 +53,7 @@ Section
     CreateShortcut "$SMPROGRAMS\Network Monitor Desktop.lnk" "$INSTDIR\Network Monitor.exe"
     CreateShortcut "$DESKTOP\Network Monitor Desktop.lnk" "$INSTDIR\Network Monitor.exe"
     WriteRegStr HKCU "${KEY}" "DisplayName" "${PRODUCT}"
-    WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.1"
+    WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.2"
     WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\Network Monitor.exe"
     WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

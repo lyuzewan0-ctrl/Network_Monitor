@@ -13,8 +13,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Reflection;
 [assembly: AssemblyTitle("Network Monitor")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 internal sealed class Desktop : Form {
     const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -23,7 +23,7 @@ internal sealed class Desktop : Form {
     readonly string hub=new Uri(Path.Combine(Services.Home,"welcome.html")).AbsoluteUri;
     readonly WebView2 view=new WebView2{Dock=DockStyle.Fill};
     readonly NotifyIcon tray=new NotifyIcon{Text="Network Monitor"};
-    readonly MenuStrip bar=new MenuStrip{GripStyle=ToolStripGripStyle.Hidden};
+    readonly Navigation rail;
     readonly System.Windows.Forms.Timer tick=new System.Windows.Forms.Timer{Interval=500};
     readonly EventWaitHandle quit=Services.Channel("quit"),show=Services.Channel("show");
     readonly JavaScriptSerializer json=new JavaScriptSerializer();
@@ -76,7 +76,14 @@ internal sealed class Desktop : Form {
         StartPosition=FormStartPosition.CenterScreen;
         Size=new Size(1320,860);MinimumSize=new Size(800,550);
         Font=new Font("Segoe UI",10);
-        Controls.Add(view);Controls.Add(bar);
+        rail=new Navigation(Navigate);
+        // Start keyboard navigation on the pane, not the web page's skip link.
+        rail.TabIndex=0;
+        view.TabIndex=1;
+        Controls.Add(view);Controls.Add(rail);
+        ActiveControl=rail.Controls[0];
+        Resize+=(s,e)=>FitNavigation();
+        FitNavigation();
         tray.Icon=Icon;tray.DoubleClick+=(s,e)=>Reveal();tray.Visible=true;
         Menus();
         FormClosing+=(s,e)=>{
@@ -96,9 +103,12 @@ internal sealed class Desktop : Form {
                 await view.EnsureCoreWebView2Async(env);
                 if(closing)return;
                 var core=view.CoreWebView2;
+                core.SourceChanged+=(a,b)=>MarkPage();
+                core.HistoryChanged+=(a,b)=>MarkPage();
                 core.Settings.AreHostObjectsAllowed=false;
                 core.Settings.AreDevToolsEnabled=false;
                 core.Settings.IsWebMessageEnabled=true;
+                PaintTheme();
                 await ApplyLanguage();
                 core.NewWindowRequested+=(a,b)=>{
                     b.Handled=true;
@@ -124,7 +134,7 @@ internal sealed class Desktop : Form {
                                 await ApplyLanguage();
                             }
                         }
-                        if(Dark)await core.ExecuteScriptAsync(File.ReadAllText(Path.Combine(Services.Home,"darkreader.js"))+"\nDarkReader.enable({brightness:100,contrast:95});");
+                        MarkPage();
                     }catch(Exception){if(!closing)Notify(L("显示设置未能应用","Display preference unavailable"));}
                 };
                 core.Navigate(hub);
@@ -133,37 +143,94 @@ internal sealed class Desktop : Form {
         };
     }
     bool Dark{get{return theme=="dark" || (theme=="auto" && Equals(0,Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)));}}
-    bool Local(string url){return origin!=null && url.StartsWith(origin+"/",StringComparison.OrdinalIgnoreCase);}
-    void Reveal(){Show();view.Visible=true;WindowState=FormWindowState.Normal;Activate();}
+    bool Local(string url){return origin!=null && url!=null && url.StartsWith(origin+"/",StringComparison.OrdinalIgnoreCase);}
+    void Reveal(){
+        if(!Visible)ActiveControl=rail.Controls[0];
+        Show();view.Visible=true;
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        Activate();
+    }
     void ExitApp(){closing=true;Close();}
     void Notify(string message){tray.ShowBalloonTip(4500,"Network Monitor",message,ToolTipIcon.Info);}
     void Browse(string uri){try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch{Notify(L("无法打开链接","Cannot open link"));}}
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int data,int size);
+    void FitNavigation(){
+        if(rail==null || closing)return;
+        using(var g=CreateGraphics())rail.Fit(ClientSize.Width,(int)g.DpiX);
+    }
+    void PaintTheme(){
+        int value=Dark?1:0;
+        if(DwmSetWindowAttribute(Handle,20,ref value,4)!=0)DwmSetWindowAttribute(Handle,19,ref value,4);
+        rail.Theme(Dark,lang=="zh-CN");
+        BackColor=rail.BackColor;
+        // Windows 11 caption and text colors. Older systems keep their native caption.
+        int caption=SystemInformation.HighContrast?-1:ColorTranslator.ToWin32(BackColor);
+        int ink=SystemInformation.HighContrast?-1:ColorTranslator.ToWin32(rail.ForeColor);
+        DwmSetWindowAttribute(Handle,35,ref caption,4);
+        DwmSetWindowAttribute(Handle,36,ref ink,4);
+        view.DefaultBackgroundColor=BackColor;
+        var menu=tray.ContextMenuStrip;
+        if(menu!=null){
+            menu.ForeColor=rail.ForeColor;
+            menu.Renderer=SystemInformation.HighContrast?(ToolStripRenderer)new ToolStripSystemRenderer():
+                new ToolStripProfessionalRenderer(new TrayColors(Dark)){RoundedEdges=false};
+        }
+        if(view.CoreWebView2!=null)
+            view.CoreWebView2.Profile.PreferredColorScheme=Dark?CoreWebView2PreferredColorScheme.Dark:CoreWebView2PreferredColorScheme.Light;
+    }
+    protected override void WndProc(ref Message m){
+        base.WndProc(ref m);
+        if(closing || rail==null || !IsHandleCreated)return;
+        if(m.Msg==0x02E0)FitNavigation();
+        if(m.Msg==0x001A && theme=="auto"){
+            BeginInvoke(new MethodInvoker(async delegate{
+                if(closing || view.CoreWebView2==null)return;
+                try{
+                    PaintTheme();Render();await ApplyLanguage();
+                    if(!closing && Local(view.CoreWebView2.Source))
+                        await view.CoreWebView2.ExecuteScriptAsync("document.documentElement.classList.toggle('nm-dark',"+json.Serialize(Dark)+")");
+                }catch(InvalidOperationException){}
+            }));
+        }
+    }
+    void Navigate(string route){
+        if(closing || view.CoreWebView2==null)return;
+        switch(route){
+            case "back":if(view.CanGoBack)view.GoBack();break;
+            case "hub":Center();break;
+            case "browser":if(online)Browse(origin+(Local(view.CoreWebView2.Source)?new Uri(view.CoreWebView2.Source).AbsolutePath:"/"));break;
+            default:Go(route);break;
+        }
+    }
+    void MarkPage(){
+        if(closing || view.CoreWebView2==null)return;
+        string url=view.CoreWebView2.Source;
+        rail.Mark(url==hub?"hub":Local(url)?new Uri(url).AbsolutePath:"",view.CanGoBack,online);
+    }
     void Menus(){
-        Color bg=Dark?Color.FromArgb(25,35,46):Color.White,fg=Dark?Color.WhiteSmoke:Color.FromArgb(26,51,68);
-        BackColor=bar.BackColor=bg;bar.ForeColor=fg;
-        bar.RenderMode=ToolStripRenderMode.System;bar.Font=Font;
-        bar.Items.Clear();
-        bar.Items.Add("◉  "+L("控制中心","Control center"),null,(s,e)=>Center());
-        bar.Items.Add("‹  "+L("返回","Back"),null,(s,e)=>{if(view.CanGoBack)view.GoBack();});
-        bar.Items.Add(L("看板","Dashboard"),null,(s,e)=>Go("/"));
-        bar.Items.Add(L("订阅","Subscriptions"),null,(s,e)=>Go("/subscriptions"));
-        bar.Items.Add(L("浏览器打开","Open in browser"),null,(s,e)=>{if(online)Browse(origin+"/");});
         var menu=new ContextMenuStrip();
         menu.Items.Add(L("打开窗口","Show window"),null,(s,e)=>Reveal());
         menu.Items.Add(L("控制中心","Control center"),null,(s,e)=>{Reveal();Center();});
         menu.Items.Add(L("添加订阅","Add subscription"),null,(s,e)=>{Reveal();Go("/subscriptions");});
         menu.Items.Add(L("登录时启动","Start at sign-in"),null,(s,e)=>Action("login"));
         ((ToolStripMenuItem)menu.Items[3]).Checked=Login;
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(L("退出客户端，保留后台","Quit and keep monitoring"),null,(s,e)=>ExitApp());
+        foreach(ToolStripItem item in menu.Items)if(item is ToolStripMenuItem)item.Padding=new Padding(6,6,10,6);
         var old=tray.ContextMenuStrip;tray.ContextMenuStrip=menu;if(old!=null)old.Dispose();
+        PaintTheme();
     }
     void Center(){waiting=false;if(view.CoreWebView2!=null)view.CoreWebView2.Navigate(hub);}
     void Go(string path){
         if(!online || view.CoreWebView2==null){Center();return;}
+        var current=view.CoreWebView2.Source;
+        if(Local(current) && new Uri(current).PathAndQuery==path){view.Focus();return;}
         first=waiting=false;Services.Save("welcome","done");page=path;
         view.CoreWebView2.Navigate(origin+path+"#nm-language="+lang);
     }
     void Render(){
+        MarkPage();
         if(closing || view.CoreWebView2==null || view.CoreWebView2.Source!=hub)return;
         view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new{lang,theme,dark=Dark,first,online,busy,external,phase,login=Login,origin,host=Services.Signal("stop",false),chain=phase.EndsWith(" 1")}));
     }
@@ -207,9 +274,12 @@ internal sealed class Desktop : Form {
     async Task ApplyLanguage(){
         var core=view.CoreWebView2;
         if(languageScript!=null)core.RemoveScriptToExecuteOnDocumentCreated(languageScript);
+        string skin=File.ReadAllText(Path.Combine(Services.Home,"fluent.js"));
+        string css=File.ReadAllText(Path.Combine(Services.Home,"fluent.css"));
         languageScript=await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "if(window===top && location.hostname==='127.0.0.1' && location.hash.startsWith('#nm-language='))"+
-            "localStorage.setItem('network-monitor-language',"+json.Serialize(lang)+");");
+            "localStorage.setItem('network-monitor-language',"+json.Serialize(lang)+");"+
+            "if(window===top && location.hostname==='127.0.0.1')("+skin+")("+json.Serialize(css)+","+json.Serialize(Dark)+");");
     }
     string Diagnostics(){
         var result=new List<string>();
@@ -250,7 +320,7 @@ internal sealed class Desktop : Form {
             string tag=(string)json.Deserialize<Dictionary<string,object>>(body)["tag_name"];
             Version next;
             if(!Version.TryParse(tag.TrimStart('v'),out next))throw new IOException();
-            if(next>new Version("1.0.1")){
+            if(next>new Version("1.0.2")){
                 if(MessageBox.Show(this,L("打开新版下载页？","Open the new release?")+" "+tag,Text,MessageBoxButtons.YesNo)==DialogResult.Yes)Browse(Latest);
             }else MessageBox.Show(this,L("当前已是最新版本。","You have the latest release."),Text);
         }
@@ -263,12 +333,12 @@ internal sealed class Desktop : Form {
                 case "dashboard":Go("/");break;
                 case "add":Go("/subscriptions");break;
                 case "login":Login=!Login;Services.Save("loginSet","1");Menus();break;
-                case "language":lang=lang=="en"?"zh-CN":"en";Services.Save("language",lang);Menus();await ApplyLanguage();break;
+                case "en":case "zh-CN":lang=op;Services.Save("language",lang);Menus();await ApplyLanguage();break;
                 case "diagnose":
                     string report=await Task.Run(()=>Diagnostics());
                     if(!closing)MessageBox.Show(this,report,L("诊断结果","Diagnostics"));
                     break;
-                case "theme":theme=theme=="auto"?"dark":theme=="dark"?"light":"auto";Services.Save("theme",theme);Menus();break;
+                case "auto":case "light":case "dark":theme=op;Services.Save("theme",theme);PaintTheme();await ApplyLanguage();break;
                 case "update":await Updates();break;
                 case "release":Browse(Latest);break;
                 case "open":if(online)Browse(origin+"/");break;

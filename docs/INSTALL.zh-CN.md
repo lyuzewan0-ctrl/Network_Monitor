@@ -2,9 +2,9 @@
 
 [English](INSTALL.en.md) · [使用说明](../使用说明.md)
 
-## 桌面安装版 v1.0.1
+## 桌面安装版 v1.0.2
 
-1. 使用 Windows 10/11 x64、.NET Framework 4.8 和系统自带的 Windows PowerShell。以日常账户从[正式版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.1)获取 `Network-Monitor-v1.0.1-win-x64-Setup.exe` 和 `SHA256SUMS.txt`。安装包未签名。可用 7-Zip 的 SHA-256 菜单核对摘要，不一致时不要启动。
+1. 使用 Windows 10/11 x64、.NET Framework 4.8 和系统自带的 Windows PowerShell。以日常账户从[正式版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.2)获取 `Network-Monitor-v1.0.2-win-x64-Setup.exe` 和 `SHA256SUMS.txt`。安装包未签名。可用 7-Zip 的 SHA-256 菜单核对摘要，不一致时不要启动。
 2. 已有源码部署或便携版时，先完整备份并保持原服务在线。双击安装包，程序放入 `%LOCALAPPDATA%\Programs\Network Monitor Desktop`，创建开始菜单和桌面快捷方式。缺少 WebView2 时会运行 Microsoft 在线安装程序。内置 Node.js 和依赖，不需要运行命令。
 3. 看到「已找到现有监控」时，核对本机地址，打开看板检查旧历史和订阅。原启动器继续负责启动、升级与备份。保留它的登录任务，尤其是旧版便携托盘。多个可识别实例同时运行时，先保留目标实例再重新连接。无法确认身份或端口冲突时检查原进程和配置，不要同时启动两套采集。
 4. 新装需能访问 GitHub。首次联网准备约 45 MB 的 Concord，校验通过后启动订阅、普通采集、Web 和系统网络监控。按向导添加并启用 HTTPS 来源。链式采集可在控制中心开启。使用需要 Mihomo 校验的目标时，按[内核表](../AI_GUIDE.md#内核校验表)另行准备对应版本。系统网络默认探测 Google，测速和出口核验可能消耗流量。

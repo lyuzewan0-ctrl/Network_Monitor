@@ -2,9 +2,9 @@
 
 [简体中文](INSTALL.zh-CN.md) · [User guide](USAGE.en.md)
 
-## Windows desktop v1.0.1
+## Windows desktop v1.0.2
 
-1. Use Windows 10/11 x64 with .NET Framework 4.8 and Windows PowerShell. Download the x64 Setup executable and SHA256SUMS.txt from the [official release](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.1). The installer is unsigned. Compare SHA-256 using the 7-Zip context menu before launching.
+1. Use Windows 10/11 x64 with .NET Framework 4.8 and Windows PowerShell. Download the x64 Setup executable and SHA256SUMS.txt from the [official release](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.2). The installer is unsigned. Compare SHA-256 using the 7-Zip context menu before launching.
 2. Back up an existing installation and keep its services running for detection. Double-click Setup as your normal user. Setup installs in `%LOCALAPPDATA%\Programs\Network Monitor Desktop`, adds shortcuts and runs the Microsoft online installer if WebView2 is missing. Node.js and dependencies are included.
 3. For an existing installation, check the detected address and history. Keep its original manager and sign-in task, including the portable tray if used. If detection is ambiguous, leave only the intended instance running and reconnect. Never run concurrent collectors against the same files.
 4. A fresh start downloads Concord from GitHub (about 45 MB) and verifies its pinned hash. Add an HTTPS front source and enable it. Chain monitoring is optional. Targets requiring Mihomo need the additional [pinned binary](../AI_GUIDE.md#内核校验表). Review Google connectivity checks, speed tests and exit IP verification on metered networks.

@@ -1,6 +1,6 @@
 [English](README.en.md) · [安装与升级](docs/INSTALL.zh-CN.md) · [使用说明](使用说明.md) · [翻译贡献与术语表](docs/I18N.zh-CN.md)
 
-**[下载 Windows x64 桌面安装版 v1.0.1](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/Network-Monitor-v1.0.1-win-x64-Setup.exe)**　双击安装到当前账户。内置 Node.js，自动准备 WebView2，新装首次联网下载并校验 Concord。已有监控请先保持原服务运行。桌面窗口、Web 和 FlClash 增强版共享后台。[安装和回滚](docs/INSTALL.zh-CN.md) · [校验文件](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.1/SHA256SUMS.txt)
+**[下载 Windows x64 桌面安装版 v1.0.2](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.2/Network-Monitor-v1.0.2-win-x64-Setup.exe)**　双击安装到当前账户。内置 Node.js，自动准备 WebView2，新装首次联网下载并校验 Concord。已有监控请先保持原服务运行。桌面窗口、Web 和 FlClash 增强版共享后台。[安装和回滚](docs/INSTALL.zh-CN.md) · [校验文件](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/download/v1.0.2/SHA256SUMS.txt)
 
 **[下载 Windows x64 便携版](https://github.com/lyuzewan0-ctrl/Network_Monitor/releases/tag/v1.0.0)**　选择名称以 `win-x64.zip` 结尾的附件，完整解压后双击 `Network Monitor.exe`。首次联网下载并校验 Concord，自动打开看板。无需安装 Node.js。请先阅读[启动、隐私与升级说明](portable/START.txt)。
 
